@@ -55,17 +55,17 @@ export function DiagnoseScreen({
       </Card>
 
       <Card id="tips-heading" heading="Other things to try" icon="help">
-        <ul className="list">
+        <div className="tips">
           {GENERAL_TIPS.map((tip) => (
-            <ListItem
-              key={tip.id}
-              icon="info-fill"
-              avatarClass="tone-info"
-              headline={`${tip.title}.`}
-              supporting={tip.help}
-            />
+            <details key={tip.id} className="disclosure tip">
+              <summary>
+                <span>{tip.title}</span>
+                <Icon name="keyboard_arrow_down" />
+              </summary>
+              <p className="supporting">{tip.help}</p>
+            </details>
           ))}
-        </ul>
+        </div>
       </Card>
 
       {view.phase === "ready" && (

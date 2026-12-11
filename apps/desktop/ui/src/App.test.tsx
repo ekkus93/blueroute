@@ -113,6 +113,14 @@ function button(name: string): HTMLElement {
 }
 
 const findButton = (name: string) => waitFor(() => button(name));
+
+/** Opens the "?" explanation for `topic` and returns its text. */
+async function help(topic: string): Promise<string> {
+  fireEvent.click(await screen.findByLabelText(`About ${topic}`));
+  const text = document.querySelector("md-dialog")?.textContent ?? "";
+  fireEvent.click(button("Got it"));
+  return text;
+}
 const isDisabled = (element: HTMLElement) => element.hasAttribute("disabled");
 
 /** Moves to a page through the navigation rail. */
@@ -165,7 +173,8 @@ test("shows plain-language state, never offers Internet sharing, and disables th
   render(<App api={fakeApi(notInNetwork)} subscribe={fakeSubscribe().subscribe} />);
   const join = await findButton("Join a nearby network");
   expect(isDisabled(join)).toBe(true);
-  expect(screen.getByText(/Joining \(Ready\) from this app is coming soon/)).toBeTruthy();
+  expect(await help("joining")).toContain("coming soon");
+  expect(document.querySelector("md-dialog")).toBeNull();
 });
 
 test("keeps technical identifiers inside the collapsed technical details", async () => {
@@ -202,14 +211,12 @@ test("refreshes on daemon signals and shows a reconnecting banner when the link 
   act(() => bus.send("changed"));
   await screen.findByRole("heading", { name: "Lab 2" });
   act(() => bus.send("disconnected"));
-  expect(screen.getByText(/Trying to reconnect/)).toBeTruthy();
+  expect(screen.getByText("Reconnecting to BlueRoute…")).toBeTruthy();
   // Retained data stays visible but is labelled as possibly stale (WATCH-3).
-  expect(screen.getByText(/What is shown below may be out of date/)).toBeTruthy();
+  expect(screen.getByText("What you see may be out of date.")).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Lab 2" })).toBeTruthy();
   act(() => bus.send("connected"));
-  await waitFor(() =>
-    expect(screen.queryByText(/What is shown below may be out of date/)).toBeNull(),
-  );
+  await waitFor(() => expect(screen.queryByText("What you see may be out of date.")).toBeNull());
 });
 
 test("rereads once the live subscription is up, so an earlier change is not missed", async () => {
@@ -291,7 +298,7 @@ test("does not offer creation when the computer cannot start a network", async (
   expect(isDisabled(start)).toBe(true);
   fireEvent.click(start);
   expect(screen.queryByLabelText("Network name")).toBeNull();
-  expect(screen.getByText(/Starting a network: Not available on this computer/)).toBeTruthy();
+  expect(screen.getByText("Not available on this computer")).toBeTruthy();
   expect(screen.getByRole("list", { name: "Things to fix" }).textContent).toContain(
     "Bluetooth is turned off",
   );
@@ -412,7 +419,7 @@ test("there is no leave button when not in a network", async () => {
       subscribe={fakeSubscribe().subscribe}
     />,
   );
-  expect(await screen.findByText("You are not part of a network yet")).toBeTruthy();
+  expect(await screen.findByText("No network yet")).toBeTruthy();
   expect(queryButton("Leave this network")).toBeNull();
 });
 
@@ -427,14 +434,16 @@ test("a connecting or connected client link has no retry button", async () => {
   render(
     <App api={fakeApi({ clientLink: connectingLink })} subscribe={fakeSubscribe().subscribe} />,
   );
-  expect(await screen.findByText(/Connecting to the computer/)).toBeTruthy();
+  const connecting = await screen.findByRole("region", { name: "Connection to the host" });
+  expect(connecting.textContent).toContain("Connecting");
   expect(queryButton("Try connecting again")).toBeNull();
   cleanup();
 
   render(
     <App api={fakeApi({ clientLink: establishedLink })} subscribe={fakeSubscribe().subscribe} />,
   );
-  expect(await screen.findByText(/^Connected to the computer/)).toBeTruthy();
+  const connected = await screen.findByRole("region", { name: "Connection to the host" });
+  expect(connected.textContent).toContain("Connected");
   expect(queryButton("Try connecting again")).toBeNull();
 });
 
@@ -473,7 +482,7 @@ test("a client needing attention shows the daemon's reason and a refused retry e
 
 test("explains BlueRoute plainly and shows health as a labelled badge", async () => {
   render(<App api={fakeApi(notInNetwork)} subscribe={fakeSubscribe().subscribe} />);
-  expect(await screen.findByText(/share a small private network over Bluetooth/)).toBeTruthy();
+  expect(await help("BlueRoute")).toContain("share a small private network over Bluetooth");
   cleanup();
 
   const degraded = fakeApi({
@@ -507,11 +516,10 @@ test("settings rename this computer, say identity is unchanged, and list remembe
     />,
   );
   const computer = await screen.findByRole("region", { name: "This computer" });
-  expect(computer.textContent).toContain("This computer is called BlueRoute Device");
-  expect(computer.textContent).toContain("identity never changes");
+  expect(computer.textContent).toContain("BlueRoute Device");
+  expect(await help("This computer")).toContain("identity never changes");
   expect(screen.getByRole("list", { name: "Remembered networks" }).textContent).toContain("Lab");
   fireEvent.click(button("Rename"));
-  expect(screen.getByText(/identity stays the same/)).toBeTruthy();
   // Empty or unchanged names cannot be submitted.
   expect(isDisabled(rename())).toBe(true);
   typeInto("New name", " BlueRoute Device ");
@@ -538,12 +546,12 @@ test("a refused rename explains why and keeps the old name", async () => {
   typeInto("New name", "New");
   fireEvent.submit(screen.getByRole("form", { name: "Rename this computer" }));
   expect((await screen.findByRole("alert")).textContent).toContain("do not have permission");
-  expect(screen.getByText(/This computer is called/).textContent).toContain("Old name");
+  expect(screen.getByRole("region", { name: "This computer" }).textContent).toContain("Old name");
 });
 
 test("a remembered network this computer is not in shows only in settings, with no leave", async () => {
   render(<App api={fakeApi(notInNetwork)} subscribe={fakeSubscribe().subscribe} />);
-  expect(await screen.findByText("You are not part of a network yet")).toBeTruthy();
+  expect(await screen.findByText("No network yet")).toBeTruthy();
   expect(queryButton("Leave this network")).toBeNull();
   expect(screen.queryByText("Lab")).toBeNull();
   goTo("Settings");
@@ -551,16 +559,19 @@ test("a remembered network this computer is not in shows only in settings, with 
   expect(remembered.textContent).toContain("Lab");
   expect(remembered.textContent).not.toContain("Current");
   // A limit the daemon does not report is shown as such, never as a number.
-  expect(screen.getByRole("region", { name: "Advanced" }).textContent).toContain("not reported");
+  expect(screen.getByRole("region", { name: "Connection limit" }).textContent).toContain(
+    "Not reported",
+  );
 });
 
 test("settings show the client limit as a labelled setting, not a measured limit", async () => {
   render(
     <App api={fakeApi()} subscribe={fakeSubscribe().subscribe} initialDestination="settings" />,
   );
-  const advanced = await screen.findByRole("region", { name: "Advanced" });
-  expect(advanced.textContent).toContain("4 (BlueRoute's cautious default)");
-  expect(advanced.textContent).toContain("not a measured Bluetooth limit");
+  const limit = await screen.findByRole("region", { name: "Connection limit" });
+  expect(limit.textContent).toContain("4");
+  expect(limit.textContent).toContain("BlueRoute's cautious default");
+  expect(await help("Connection limit")).toContain("not a measured Bluetooth limit");
 });
 
 test("the appearance choice applies at once and is remembered", async () => {

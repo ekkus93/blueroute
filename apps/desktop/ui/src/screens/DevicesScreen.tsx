@@ -27,9 +27,7 @@ export function DevicesScreen({ snapshot }: { snapshot: Snapshot }) {
   return (
     <Card id="devices-heading" heading="Devices" icon="devices">
       {devices.length === 0 ? (
-        <EmptyState icon="devices" title="No other devices are shown yet">
-          When computers join your network, they appear here.
-        </EmptyState>
+        <EmptyState icon="devices" title="No other devices yet" />
       ) : (
         <ul className="list" aria-label="Devices">
           {devices.map((device) => (

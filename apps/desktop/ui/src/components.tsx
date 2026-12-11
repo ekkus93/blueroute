@@ -22,6 +22,7 @@ export function Card({
   heading,
   icon,
   action,
+  help,
   className,
   children,
 }: {
@@ -29,6 +30,8 @@ export function Card({
   heading: string;
   icon?: IconName;
   action?: ReactNode;
+  /** An explanation behind a "?" button next to the heading, instead of text on the card. */
+  help?: ReactNode;
   className?: string;
   children: ReactNode;
 }) {
@@ -39,6 +42,8 @@ export function Card({
         <h2 id={id} className="card-title">
           {heading}
         </h2>
+        {help && <HelpButton topic={heading}>{help}</HelpButton>}
+        <span className="card-header-fill" />
         {action}
       </div>
       {children}
@@ -242,6 +247,41 @@ export function Dialog({
 
 export interface DialogHandle {
   close: () => void;
+}
+
+/**
+ * A small "?" button that opens a short explanation. The screen itself stays free of
+ * explanatory text; whoever wants the details asks for them.
+ */
+export function HelpButton({ topic, children }: { topic: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const dialog = useRef<DialogHandle | null>(null);
+  return (
+    <>
+      <md-icon-button
+        className="help-button"
+        aria-label={`About ${topic}`}
+        onClick={() => setOpen(true)}
+      >
+        <Icon name="help" />
+      </md-icon-button>
+      {open && (
+        <Dialog
+          headline={topic}
+          icon="help"
+          onClosed={() => setOpen(false)}
+          dialogRef={dialog}
+          actions={
+            <Button variant="text" onClick={() => dialog.current?.close()}>
+              Got it
+            </Button>
+          }
+        >
+          {children}
+        </Dialog>
+      )}
+    </>
+  );
 }
 
 export function EmptyState({

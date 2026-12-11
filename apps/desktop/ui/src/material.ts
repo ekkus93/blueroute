@@ -6,6 +6,7 @@ import { MdFilledTonalButton } from "@material/web/button/filled-tonal-button.js
 import { MdOutlinedButton } from "@material/web/button/outlined-button.js";
 import { MdTextButton } from "@material/web/button/text-button.js";
 import { MdDialog } from "@material/web/dialog/dialog.js";
+import { MdIconButton } from "@material/web/iconbutton/icon-button.js";
 import { MdCircularProgress } from "@material/web/progress/circular-progress.js";
 import { MdRadio } from "@material/web/radio/radio.js";
 import { MdRipple } from "@material/web/ripple/ripple.js";
@@ -18,6 +19,7 @@ const MATERIAL_ELEMENTS: Readonly<Record<string, CustomElementConstructor>> = {
   "md-outlined-button": MdOutlinedButton,
   "md-text-button": MdTextButton,
   "md-dialog": MdDialog,
+  "md-icon-button": MdIconButton,
   "md-circular-progress": MdCircularProgress,
   "md-radio": MdRadio,
   "md-ripple": MdRipple,

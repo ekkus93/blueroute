@@ -276,8 +276,58 @@ code {
   color: var(--md-sys-color-primary);
 }
 
-.card-title {
+.card-header-fill {
   flex: 1;
+}
+
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.help-button {
+  --md-icon-button-icon-color: currentColor;
+  --md-icon-button-hover-icon-color: currentColor;
+  --md-icon-button-focus-icon-color: currentColor;
+  --md-icon-button-pressed-icon-color: currentColor;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.hero .help-button {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.big-value {
+  margin-bottom: 8px;
+  font-family: var(--md-ref-typeface-brand);
+  font-size: 36px;
+  line-height: 44px;
+  font-weight: 700;
+}
+
+.link-detail {
+  margin-left: 8px;
+}
+
+.tips {
+  display: grid;
+}
+
+.tip {
+  padding: 12px 4px;
+}
+
+.tip + .tip {
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 60%, transparent);
+}
+
+.tip > summary {
+  justify-content: space-between;
+}
+
+.card-title {
   font-family: var(--md-ref-typeface-brand);
   font-size: 18px;
   line-height: 24px;

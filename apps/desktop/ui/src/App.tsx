@@ -109,17 +109,11 @@ function ServicePill({ link, view }: { link: LinkState; view: View }) {
   );
 }
 
-const TITLES: Record<Destination, { title: string; subtitle: string }> = {
-  network: {
-    title: "Network",
-    subtitle: "Connect nearby Linux computers over Bluetooth.",
-  },
-  devices: { title: "Devices", subtitle: "Computers BlueRoute knows about." },
-  diagnose: {
-    title: "Diagnose a problem",
-    subtitle: "What BlueRoute has noticed, and what to try.",
-  },
-  settings: { title: "Settings", subtitle: "This computer and how BlueRoute looks." },
+const TITLES: Record<Destination, string> = {
+  network: "Network",
+  devices: "Devices",
+  diagnose: "Diagnose a problem",
+  settings: "Settings",
 };
 
 function Page({
@@ -137,7 +131,7 @@ function Page({
   refresh: () => void;
   navigate: (destination: Destination) => void;
 }) {
-  const { title, subtitle } = TITLES[destination];
+  const title = TITLES[destination];
   const headingId = `${destination}-title`;
   useEffect(() => {
     document.title = `${title} · BlueRoute`;
@@ -146,21 +140,14 @@ function Page({
   return (
     <section className="page" aria-labelledby={headingId}>
       <header className="page-header">
-        <div>
-          <h1 id={headingId} className="page-title">
-            {title}
-          </h1>
-          <p className="page-subtitle">{subtitle}</p>
-        </div>
+        <h1 id={headingId} className="page-title">
+          {title}
+        </h1>
       </header>
 
       {link === "disconnected" && (
-        <Notice
-          className="banner"
-          tone="warning"
-          title="Lost contact with the BlueRoute service. Trying to reconnect…"
-        >
-          <p>What is shown below may be out of date until the service is back.</p>
+        <Notice className="banner" tone="warning" title="Reconnecting to BlueRoute…">
+          What you see may be out of date.
         </Notice>
       )}
 

@@ -4,7 +4,7 @@
 import React, { useState } from "react";
 import type { HealthLevel, NetworkSummary } from "../daemon";
 import { AVAILABILITY_TEXT, HEALTH_TEXT, ISSUE_TEXT, REACHABILITY_TEXT } from "../text";
-import { Button, Card, ListItem, StatusBadge } from "../components";
+import { Button, Card, HelpButton, ListItem, StatusBadge } from "../components";
 import type { Tone } from "../components";
 import { Icon } from "../icons";
 import type { DaemonApi, Snapshot } from "../useDaemon";
@@ -78,47 +78,52 @@ function NotInNetwork({
       <section className="hero" aria-labelledby="start-heading">
         <div>
           <p className="hero-overline">Get started</p>
-          <h2 id="start-heading" className="hero-title">
-            You are not part of a network yet
-          </h2>
-          <p className="hero-body">
-            BlueRoute lets nearby Linux computers share a small private network over Bluetooth, with
-            no Wi-Fi or router needed. One computer starts a network and the others join it.
-          </p>
+          <div className="title-row">
+            <h2 id="start-heading" className="hero-title">
+              No network yet
+            </h2>
+            <HelpButton topic="BlueRoute">
+              <p>
+                BlueRoute lets nearby Linux computers share a small private network over Bluetooth,
+                with no Wi-Fi or router needed. One computer starts a network and the others join
+                it.
+              </p>
+            </HelpButton>
+          </div>
           <div className="actions">
             <Button
               variant="filled"
               icon="add"
               disabled={!canCreate}
               onClick={() => setCreating(true)}
-              aria-describedby="create-note"
             >
               Start a network
             </Button>
-            <Button
-              variant="outlined"
-              icon="bluetooth_searching"
-              disabled
-              aria-describedby="join-note"
-            >
+            <Button variant="outlined" icon="bluetooth_searching" disabled>
               Join a nearby network
             </Button>
+            <HelpButton topic="joining">
+              <p>
+                Joining from this app is coming soon. For now, use the <code>blueroute</code>{" "}
+                command.
+              </p>
+            </HelpButton>
           </div>
-          <p id="create-note" className="supporting">
-            {canCreate
-              ? "You may be asked for your password to allow this."
-              : `Starting a network: ${AVAILABILITY_TEXT[platform.create]}.`}
-          </p>
-          <p id="join-note" className="supporting">
-            Joining ({AVAILABILITY_TEXT[platform.join]}) from this app is coming soon. For now, use
-            the <code>blueroute</code> command.
-          </p>
         </div>
         <HeroArt />
       </section>
 
-      <Card id="ready-heading" heading="Is this computer ready?" icon="computer">
-        <p className="supporting">{platform.summary}</p>
+      <Card
+        id="ready-heading"
+        heading="This computer"
+        icon="computer"
+        help={
+          <>
+            <p>What this computer needs before it can start a network.</p>
+            <p className="supporting">{platform.summary}</p>
+          </>
+        }
+      >
         <ul className="list" aria-label="Readiness">
           <ListItem
             icon="bluetooth"
@@ -145,7 +150,6 @@ function NotInNetwork({
           <ListItem
             icon="bluetooth_searching"
             headline="Join a network"
-            supporting="From this app: coming soon"
             trailing={<StatusBadge tone="neutral">Coming soon</StatusBadge>}
           />
           <ListItem

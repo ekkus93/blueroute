@@ -32,17 +32,22 @@ export function SettingsScreen({
 
   return (
     <div className="stack">
-      <Card id="computer-heading" heading="This computer" icon="computer">
+      <Card
+        id="computer-heading"
+        heading="This computer"
+        icon="computer"
+        help={
+          <p>
+            The name is only what people see. This computer's identity never changes, so networks
+            and trusted devices are not affected by a rename.
+          </p>
+        }
+      >
         <ul className="list">
           <ListItem
             icon="computer"
             avatarClass="primary"
-            headline={
-              <>
-                This computer is called <strong>{name ?? "(not reported yet)"}</strong>.
-              </>
-            }
-            supporting="Only the name people see. Its identity never changes."
+            headline={name ?? "Name not reported yet"}
             trailing={
               <Button variant="tonal" icon="edit" onClick={() => setRenaming(true)}>
                 Rename
@@ -66,27 +71,34 @@ export function SettingsScreen({
           </div>
         </Card>
 
-        <Card id="limit-heading" heading="Advanced" icon="group">
-          <dl className="stack">
-            <dt className="supporting">
-              Computers that can connect at once while this computer runs a network
-            </dt>
-            <dd className="list-headline">
-              {overview.client_limit === null
-                ? "not reported"
-                : `${overview.client_limit.value} (${LIMIT_SOURCE_TEXT[overview.client_limit.source]})`}
-            </dd>
-          </dl>
-          <p className="supporting">
-            This is a setting that keeps networks stable, not a measured Bluetooth limit. Your
-            administrator can change it.
-          </p>
+        <Card
+          id="limit-heading"
+          heading="Connection limit"
+          icon="group"
+          help={
+            <p>
+              How many computers can connect at once while this computer runs a network. It is a
+              setting that keeps networks stable, not a measured Bluetooth limit. Your administrator
+              can change it.
+            </p>
+          }
+        >
+          {overview.client_limit === null ? (
+            <p className="big-value">Not reported</p>
+          ) : (
+            <>
+              <p className="big-value">{overview.client_limit.value}</p>
+              <StatusBadge tone="neutral">
+                {LIMIT_SOURCE_TEXT[overview.client_limit.source]}
+              </StatusBadge>
+            </>
+          )}
         </Card>
       </div>
 
       <Card id="remembered-heading" heading="Remembered networks" icon="lan">
         {networks.length === 0 ? (
-          <EmptyState icon="lan">No networks are remembered on this computer.</EmptyState>
+          <EmptyState icon="lan" title="No remembered networks" />
         ) : (
           <ul className="list" aria-label="Remembered networks">
             {networks.map((network) => (

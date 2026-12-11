@@ -90,15 +90,8 @@ export function CreateNetworkDialog({
         </>
       }
     >
-      <p>Give your network a name. Nearby computers see it when they look for a network to join.</p>
       <form onSubmit={submit} aria-label="Create a network">
-        <TextField
-          label="Network name"
-          value={name}
-          onChange={setName}
-          disabled={busy}
-          supportingText="You may be asked for your password to allow this."
-        />
+        <TextField label="Network name" value={name} onChange={setName} disabled={busy} />
       </form>
       {error && <Failure error={error} />}
     </Dialog>
@@ -139,10 +132,7 @@ export function LeaveNetworkDialog({
         </>
       }
     >
-      <p>
-        Other devices lose their connection through this computer. You may be asked for your
-        password.
-      </p>
+      <p>Other devices lose their connection through this computer.</p>
       {error && <Failure error={error} />}
     </Dialog>
   );
@@ -190,18 +180,8 @@ export function RenameDialog({
         </>
       }
     >
-      <p>
-        This only changes the name people see. This computer's identity stays the same, so networks
-        and trusted devices are not affected.
-      </p>
       <form onSubmit={submit} aria-label="Rename this computer">
-        <TextField
-          label="New name"
-          value={name}
-          onChange={setName}
-          disabled={busy}
-          supportingText="You may be asked for your password."
-        />
+        <TextField label="New name" value={name} onChange={setName} disabled={busy} />
       </form>
       {error && <Failure error={error} />}
     </Dialog>
@@ -254,24 +234,17 @@ export function ClientLink({
         <output>
           <StatusBadge tone={badge.tone} icon={badge.icon}>
             {badge.label}
-          </StatusBadge>{" "}
-          <span>{clientLinkText(link)}</span>
+          </StatusBadge>
+          {link.type !== "established" && link.type !== "connecting" && (
+            <span className="link-detail">{clientLinkText(link)}</span>
+          )}
         </output>
       </p>
       {canRetry && (
         <div className="actions">
-          <Button
-            variant="filled"
-            icon="refresh"
-            onClick={retry}
-            disabled={busy}
-            aria-describedby="retry-note"
-          >
+          <Button variant="filled" icon="refresh" onClick={retry} disabled={busy}>
             {busy ? "Connecting…" : "Try connecting again"}
           </Button>
-          <span id="retry-note" className="supporting">
-            You may be asked for your password.
-          </span>
         </div>
       )}
       {error && <Failure error={error} />}
