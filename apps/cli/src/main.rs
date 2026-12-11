@@ -6,6 +6,7 @@ mod failure;
 mod format;
 mod local_key;
 mod run;
+mod support_bundle;
 
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();

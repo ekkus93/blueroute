@@ -52,6 +52,13 @@ enum DiagnosticsCommand {
         #[arg(long, conflicts_with = "json")]
         summary: bool,
     },
+    /// Write a support bundle for a bug report: status and diagnostics with IDs, names,
+    /// Bluetooth addresses and keys replaced by placeholders. Never overwrites a file.
+    Export {
+        /// Where to write it.
+        #[arg(default_value = "blueroute-support.json")]
+        path: std::path::PathBuf,
+    },
 }
 #[derive(Debug, Subcommand)]
 enum NetworkCommand {
@@ -133,6 +140,10 @@ pub(super) enum Operation {
     Diagnostics {
         json: bool,
         summary: bool,
+    },
+    ExportSupportBundle {
+        path: std::path::PathBuf,
+        json: bool,
     },
     LocalKey {
         json: bool,
@@ -250,6 +261,9 @@ pub(super) fn parse(args: &[String]) -> Result<Operation, String> {
         Some(CliCommand::Diagnostics {
             command: DiagnosticsCommand::Show { summary },
         }) => Operation::Diagnostics { json, summary },
+        Some(CliCommand::Diagnostics {
+            command: DiagnosticsCommand::Export { path },
+        }) => Operation::ExportSupportBundle { path, json },
         Some(CliCommand::Network {
             command: NetworkCommand::List,
         }) => Operation::NetworkList { json },
@@ -598,6 +612,25 @@ mod tests {
         assert!(parse(&args(&["network", "create", "bad\nname"])).is_err());
         assert!(parse(&args(&["discover"])).is_err());
     }
+    #[test]
+    fn support_bundle_export_takes_an_optional_path() {
+        assert_eq!(
+            parse(&args(&["diagnostics", "export"])),
+            Ok(Operation::ExportSupportBundle {
+                path: "blueroute-support.json".into(),
+                json: false,
+            })
+        );
+        assert_eq!(
+            parse(&args(&["--json", "diagnostics", "export", "/tmp/b.json"])),
+            Ok(Operation::ExportSupportBundle {
+                path: "/tmp/b.json".into(),
+                json: true,
+            })
+        );
+        assert!(parse(&args(&["diagnostics", "export", "a", "b"])).is_err());
+    }
+
     #[test]
     fn diagnostic_summary_is_opt_in_and_preserves_unknown_vs_empty() {
         assert_eq!(

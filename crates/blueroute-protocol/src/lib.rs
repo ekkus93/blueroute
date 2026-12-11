@@ -9,6 +9,7 @@ pub mod session;
 pub mod session_activity;
 pub mod session_stream;
 pub mod session_writer;
+pub mod support_bundle;
 
 use std::fmt;
 

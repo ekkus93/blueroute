@@ -1,0 +1,326 @@
+//! Support bundle redaction (P13-009). A bundle is the daemon's read-only answers (status,
+//! diagnostics, networks, devices, a joined client's link) as JSON, with everything that
+//! identifies a person, a computer or a key replaced by a placeholder before it is written.
+//!
+//! The daemon API never returns private keys or secret-store contents, so what is redacted is
+//! identifying data:
+//!
+//! - node and network IDs (32 hex digits) and every 8-digit prefix of one, which default device
+//!   names and interface names contain, become `id-N`;
+//! - key fingerprints (64 hex digits) become `key-N`;
+//! - Bluetooth/MAC addresses, with `:`, `_` or `-` separators (as in BlueZ object paths) or
+//!   without (as in `enx…` interface names), become `mac-N`;
+//! - display names (the `name` of any record that also has an `id`) become `name-N`.
+//!
+//! The same value always gets the same placeholder within one bundle, so the structure stays
+//! readable. Versions, health, capabilities and the IP addresses on BlueRoute's own interfaces
+//! are kept: diagnosing a problem needs them.
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+/// The bundle format, written as `format` at the top of every bundle.
+pub const SUPPORT_BUNDLE_FORMAT: &str = "blueroute-support-bundle/1";
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Kind {
+    Id,
+    Key,
+    Mac,
+    Name,
+}
+
+impl Kind {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Id => "id",
+            Self::Key => "key",
+            Self::Mac => "mac",
+            Self::Name => "name",
+        }
+    }
+}
+
+#[derive(Default)]
+struct Pseudonyms {
+    /// Canonical (lowercase, separator-free) value → placeholder.
+    known: BTreeMap<(Kind, String), String>,
+    next: BTreeMap<Kind, usize>,
+}
+
+impl Pseudonyms {
+    fn get(&mut self, kind: Kind, canonical: String) -> String {
+        if let Some(placeholder) = self.known.get(&(kind, canonical.clone())) {
+            return placeholder.clone();
+        }
+        let next = self.next.entry(kind).or_insert(0);
+        *next += 1;
+        let placeholder = format!("{}-{}", kind.prefix(), next);
+        self.known.insert((kind, canonical), placeholder.clone());
+        placeholder
+    }
+
+    /// The placeholder of a known ID that starts with this 8-digit prefix.
+    fn id_with_prefix(&self, prefix: &str) -> Option<String> {
+        self.known
+            .iter()
+            .find(|((kind, value), _)| *kind == Kind::Id && value.starts_with(prefix))
+            .map(|(_, placeholder)| placeholder.clone())
+    }
+}
+
+/// Replace every identifying value in `bundle`, in place.
+pub fn redact(bundle: &mut Value) {
+    let mut names = Pseudonyms::default();
+    // First pass: learn every full ID, so their 8-digit prefixes in names can be matched.
+    collect_ids(bundle, &mut names);
+    redact_value(bundle, &mut names);
+}
+
+fn collect_ids(value: &Value, names: &mut Pseudonyms) {
+    match value {
+        Value::String(text) => {
+            for run in hex_runs(text) {
+                if run.len() == 32 {
+                    names.get(Kind::Id, run.to_ascii_lowercase());
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| collect_ids(item, names)),
+        Value::Object(map) => map.values().for_each(|item| collect_ids(item, names)),
+        _ => {}
+    }
+}
+
+fn redact_value(value: &mut Value, names: &mut Pseudonyms) {
+    match value {
+        Value::String(text) => *text = redact_text(text, names),
+        Value::Array(items) => items.iter_mut().for_each(|item| redact_value(item, names)),
+        Value::Object(map) => {
+            // A record with an ID carries a display name chosen by a person.
+            let named_record = map.contains_key("id");
+            for (key, item) in map.iter_mut() {
+                match item {
+                    Value::String(text) if named_record && key == "name" => {
+                        *text = names.get(Kind::Name, text.clone());
+                    }
+                    _ => redact_value(item, names),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Maximal runs of ASCII hex digits.
+fn hex_runs(text: &str) -> Vec<&str> {
+    let mut runs = Vec::new();
+    let mut start = None;
+    for (index, ch) in text.char_indices() {
+        match (ch.is_ascii_hexdigit(), start) {
+            (true, None) => start = Some(index),
+            (false, Some(begin)) => {
+                runs.push(&text[begin..index]);
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(begin) = start {
+        runs.push(&text[begin..]);
+    }
+    runs
+}
+
+/// A MAC address with separators starting at `index`: six hex pairs joined by one of `:_-`.
+/// Returns its byte length.
+fn separated_mac_at(bytes: &[u8], index: usize) -> Option<usize> {
+    const LENGTH: usize = 17;
+    let candidate = bytes.get(index..index + LENGTH)?;
+    let separator = candidate[2];
+    if !matches!(separator, b':' | b'_' | b'-') {
+        return None;
+    }
+    let pairs_ok = (0..6).all(|pair| {
+        candidate[pair * 3].is_ascii_hexdigit() && candidate[pair * 3 + 1].is_ascii_hexdigit()
+    });
+    let separators_ok = (0..5).all(|gap| candidate[gap * 3 + 2] == separator);
+    // Not the middle of a longer hex sequence.
+    let before_ok = index == 0 || !bytes[index - 1].is_ascii_hexdigit();
+    let after_ok = bytes
+        .get(index + LENGTH)
+        .is_none_or(|next| !next.is_ascii_hexdigit());
+    (pairs_ok && separators_ok && before_ok && after_ok).then_some(LENGTH)
+}
+
+fn redact_text(text: &str, names: &mut Pseudonyms) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if let Some(length) = separated_mac_at(bytes, index) {
+            let canonical: String = text[index..index + length]
+                .chars()
+                .filter(char::is_ascii_hexdigit)
+                .map(|ch| ch.to_ascii_lowercase())
+                .collect();
+            out.push_str(&names.get(Kind::Mac, canonical));
+            index += length;
+            continue;
+        }
+        if bytes[index].is_ascii_hexdigit() {
+            let end = bytes[index..]
+                .iter()
+                .position(|byte| !byte.is_ascii_hexdigit())
+                .map_or(bytes.len(), |offset| index + offset);
+            let run = &text[index..end];
+            let lower = run.to_ascii_lowercase();
+            let replacement = match run.len() {
+                64 => Some(names.get(Kind::Key, lower)),
+                32 => Some(names.get(Kind::Id, lower)),
+                12 => Some(names.get(Kind::Mac, lower)),
+                8 => names.id_with_prefix(&lower),
+                _ => None,
+            };
+            out.push_str(replacement.as_deref().unwrap_or(run));
+            index = end;
+            continue;
+        }
+        // Copy one whole character.
+        let ch_len = text[index..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&text[index..index + ch_len]);
+        index += ch_len;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    const NODE: &str = "c08c46e0a45a5c7ee1c3a5fca7bdb1e5";
+    const PEER: &str = "ae6aec543bd547d1dd6dd479f36f5bfd";
+    const NETWORK: &str = "93ec2e76624d7312e76ecec16a46cc5d";
+    const KEY: &str = "886aeb3b3f4d187592fc04a2de24993715d2f9c55f8b0002ebd48d99435800c2";
+
+    /// Every field the daemon's read-only answers carry that identifies someone, as observed on
+    /// a live host with a joined client (2026-12-11), plus free-text reasons that embed them.
+    fn sample() -> Value {
+        json!({
+            "status": {"local_node": NODE, "current_network": NETWORK, "health": "healthy"},
+            "diagnostics": {
+                "current_network": NETWORK,
+                "local_control_tls_spki_sha256": KEY,
+                "system": {
+                    "daemon_version": "0.1.0", "kernel_release": "6.12.118+deb13-amd64",
+                    "bluez_version": "5.82",
+                    "adapters": [{"id": "/org/bluez/hci0", "powered": true,
+                                  "address": "98:5F:41:11:AB:74", "driver": "btusb"}]
+                },
+                "interfaces": [
+                    {"name": "brb-93ec2e76", "addresses": ["10.201.118.1/24"]},
+                    {"name": "enx5076af6f41f3", "addresses": ["10.201.118.2/24"]}
+                ],
+                "authenticated_control_peers": [PEER],
+                "recent_errors": [{"operation": "join",
+                    "message": "failed at /org/bluez/hci0/dev_98_5F_41_11_AB_74"}]
+            },
+            "networks": [{"id": NETWORK, "name": "Phil's lab", "member_count": 1}],
+            "nodes": [
+                {"id": NODE, "name": "kawa", "reachability": "local"},
+                {"id": PEER, "name": "Device ae6aec54", "reachability": "direct_link"}
+            ],
+            "client_link": {"type": "needs_attention",
+                "data": {"reason": format!("host {PEER} key {KEY} not confirmed")}}
+        })
+    }
+
+    #[test]
+    fn every_known_identifying_field_is_replaced() {
+        let mut bundle = sample();
+        redact(&mut bundle);
+        let text = bundle.to_string();
+        for secret in [
+            NODE,
+            PEER,
+            NETWORK,
+            KEY,
+            "c08c46e0",
+            "ae6aec54",
+            "93ec2e76",
+            "98:5F:41:11:AB:74",
+            "98_5F_41_11_AB_74",
+            "5076af6f41f3",
+            "Phil's lab",
+            "kawa",
+        ] {
+            assert!(!text.contains(secret), "{secret} survived: {text}");
+        }
+    }
+
+    #[test]
+    fn the_same_value_gets_the_same_placeholder_and_useful_detail_is_kept() {
+        let mut bundle = sample();
+        redact(&mut bundle);
+        let id_of = |pointer: &str| {
+            bundle
+                .pointer(pointer)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let network = id_of("/status/current_network");
+        assert!(network.starts_with("id-"));
+        assert_eq!(id_of("/diagnostics/current_network"), network);
+        assert_eq!(id_of("/networks/0/id"), network);
+        assert_eq!(
+            id_of("/diagnostics/interfaces/0/name"),
+            format!("brb-{network}")
+        );
+        let peer = id_of("/nodes/1/id");
+        let name = id_of("/nodes/1/name");
+        assert!(
+            name.starts_with("name-") && name != id_of("/nodes/0/name"),
+            "{name}"
+        );
+        assert_eq!(id_of("/diagnostics/authenticated_control_peers/0"), peer);
+        // A BlueZ path and the adapter's own address are the same MAC.
+        let mac = id_of("/diagnostics/system/adapters/0/address");
+        assert!(id_of("/diagnostics/recent_errors/0/message").ends_with(&format!("dev_{mac}")));
+        let reason = id_of("/client_link/data/reason");
+        assert_eq!(reason, format!("host {peer} key key-1 not confirmed"));
+        // Kept: versions, kernel, health, adapter path, IP addresses, the interface kind.
+        assert_eq!(
+            id_of("/diagnostics/system/kernel_release"),
+            "6.12.118+deb13-amd64"
+        );
+        assert_eq!(
+            id_of("/diagnostics/system/adapters/0/id"),
+            "/org/bluez/hci0"
+        );
+        assert_eq!(
+            id_of("/diagnostics/interfaces/1/addresses/0"),
+            "10.201.118.2/24"
+        );
+        assert!(id_of("/diagnostics/interfaces/1/name").starts_with("enxmac-"));
+        assert_eq!(id_of("/status/health"), "healthy");
+    }
+
+    #[test]
+    fn hex_that_is_not_an_identifier_is_left_alone() {
+        let mut names = Pseudonyms::default();
+        assert_eq!(
+            redact_text("btusb 5.82 deadbeef abc", &mut names),
+            "btusb 5.82 deadbeef abc"
+        );
+        // A MAC-shaped run inside a longer hex sequence is not a MAC.
+        assert_eq!(
+            redact_text("0198:5F:41:11:AB:74", &mut names),
+            "0198:5F:41:11:AB:74"
+        );
+        assert_eq!(redact_text("ünïcode ✓", &mut names), "ünïcode ✓");
+    }
+}

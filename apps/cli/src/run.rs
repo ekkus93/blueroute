@@ -72,6 +72,9 @@ pub(super) fn run(args: &[String]) -> i32 {
                     _ => Err("daemon returned an unexpected diagnostics response".into()),
                 })
         }
+        Operation::ExportSupportBundle { path, json } => {
+            super::support_bundle::export(&client, &path, json)
+        }
         Operation::LocalKey { json } => futures_lite::future::block_on(client.status())
             .map_err(CliFailure::from)
             .and_then(|status| {
