@@ -23,10 +23,14 @@ pub struct ReconnectPolicy {
     pub max_delay: Duration,
 }
 
+/// 25 attempts, 2 s doubling to a 60 s cap: about 20 minutes of waits plus the attempts
+/// themselves (20–30 s each on the rig when the host is unreachable), so about 30 minutes before
+/// it stops and waits for the user. Enough to ride out a host rebooting or briefly out of range;
+/// 8 attempts gave up after about 6.5 minutes on the rig (2026-12-11).
 impl Default for ReconnectPolicy {
     fn default() -> Self {
         Self {
-            max_attempts: 8,
+            max_attempts: 25,
             initial_delay: Duration::from_secs(2),
             max_delay: Duration::from_secs(60),
         }
@@ -395,6 +399,18 @@ mod tests {
         assert_eq!(end, ReconnectEnd::Stopped);
         assert_eq!(runtime.observed(), 1);
         assert!(harness.slept.get() <= Duration::from_millis(250));
+    }
+
+    #[test]
+    fn the_default_keeps_trying_for_about_twenty_minutes_of_waits() {
+        let policy = ReconnectPolicy::default();
+        assert_eq!(policy.max_attempts, 25);
+        // Waits come between attempts only: one fewer than the attempts.
+        let waits: Duration = (1..policy.max_attempts)
+            .map(|failed| policy.delay_after(failed))
+            .sum();
+        assert_eq!(waits, Duration::from_secs(2 + 4 + 8 + 16 + 32 + 60 * 19));
+        assert!(waits >= Duration::from_secs(19 * 60) && waits <= Duration::from_secs(21 * 60));
     }
 
     #[test]
