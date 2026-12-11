@@ -1023,7 +1023,8 @@ These should be answered with prototypes/ADRs rather than assumptions:
 - Which BlueZ/NetworkManager API boundary is most reliable for PANU/NAP lifecycle? (Partly
   answered on one rig, 2026-12-11: NAP through BlueZ `NetworkServer1`, PANU through a
   NetworkManager-owned Bluetooth profile; see RIG-05 in
-  [CR-QUALIFY-B-EVIDENCE-2026-12-11.md](CR-QUALIFY-B-EVIDENCE-2026-12-11.md).)
+  [CR-QUALIFY-B-EVIDENCE-2026-12-11.md](CR-QUALIFY-B-EVIDENCE-2026-12-11.md) and the
+  [P1-004 ADR](P1-004-PAN-BOUNDARY-ADR.md).)
 - How consistently do common Linux Bluetooth controllers expose PAN roles?
 - What capability probes can reliably distinguish supported/unsupported role combinations?
 - How should BlueRoute choose a conservative connection ceiling before hardware-specific measurements exist?

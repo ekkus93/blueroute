@@ -4,6 +4,7 @@ This index lists accepted architecture decisions and their remaining implementat
 
 | ID | Decision | Record | Status |
 | --- | --- | --- | --- |
+| P1-004 | BlueZ owns the PAN roles (NAP through `NetworkServer1`), NetworkManager owns the bridge, the client's PANU link and every address, all as BlueRoute-tagged profiles; teardown disconnects clients explicitly. | [P1-004-PAN-BOUNDARY-ADR.md](P1-004-PAN-BOUNDARY-ADR.md) | Accepted 2026-12-11; implemented; tested on one two-machine rig only. |
 | P7-001 | Use TCP over PAN with mutually authenticated TLS 1.3 and explicit per-node SPKI pinning for inter-node control. | [P7-001-CONTROL-TRANSPORT.md](P7-001-CONTROL-TRANSPORT.md) | Accepted. Implemented in software: the host's inbound pinned listener, the joiner's supervised pinned session (behind the closed join gate), and typed key enrollment on both sides (`EnrollPeerKey`, `RecordJoinHost`). Not physically qualified: no join has run on hardware. |
 | P8-009 | Keep BlueRoute-owned, authenticated, deterministic route planning; do not deploy Babel or another routing daemon by default. | [P8-009-DYNAMIC-ROUTING-ADR.md](P8-009-DYNAMIC-ROUTING-ADR.md) | Accepted (design decision only, 2026-10-17). No live routing exists. |
 

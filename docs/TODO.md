@@ -73,7 +73,7 @@ authority for those (RLC-01/02).
 | P0-003 | `[x]` | Rust formatting/lint policy is configured; `cargo fmt --all -- --check` and locked Clippy with `-D warnings` are green on `master`. |
 | P0-004 | `[-]` | CI runs on pull requests and `master`; formatting failure was previously demonstrated, and a deliberately failing *ignored* Rust integration test is now verified as a failure signal by the live CI workflow ([exact-head CI 39920496143](https://github.com/ekkus93/blueroute/actions/runs/39920496143) passed at `0706756c`). Frontend-specific checks remain pending frontend introduction. |
 | P0-005 | `[x]` | Development documentation complete. |
-| P1-001..P1-007 | `[ ]` | **HARDWARE DEFERRED** for remaining characterization; preserve relevant prior hardware evidence, but do not claim these specific P1 criteria satisfied without linked results. Software can proceed. |
+| P1-001..P1-007 | `[-]` | **PARTIAL (2026-12-11, one two-machine rig):** the inventory, basic stability, manual PAN connectivity, the NetworkManager/BlueZ boundary ([P1-004 ADR](P1-004-PAN-BOUNDARY-ADR.md)) and the single-link baseline are recorded with linked results ([rig reports](platforms/RIG-2026-12-11.md)). Still open: a Dell Chromebook 3100 fixture, a reboot test, traffic with Wi-Fi off, sustained transfer, distance, and every multi-client limit. One pair of adapters is not a general claim. |
 | P1-008 | `[x]` | Capability-matrix format complete. |
 | P1-009 | `[ ]` | **HARDWARE DEFERRED** pending a materially different Bluetooth controller/system class. |
 | P2-001..P2-008 | `[x]` | Domain implementation and tests are complete; the full locked workspace test suite is green on `master`. **Code review (2026-11-13):** CR-F3 (P2-005): graph reinsertion/rebinding consistency fixed at `4583c6e`. |
@@ -270,12 +270,12 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 
 ## P1-001 — Inventory initial test systems
 
-- [ ] Record every available Linux test machine used for early work.
-- [ ] Record vendor/model only for reproducibility.
-- [ ] Record Bluetooth controller/chipset identifiers.
-- [ ] Record kernel driver/module and firmware information where useful.
-- [ ] Record distribution, kernel, BlueZ, NetworkManager, and systemd versions.
-- [ ] Capture relevant `bluetoothctl show`, `btmgmt info`, `lsusb`/`lspci`, and network information.
+- [x] Record every available Linux test machine used for early work. (2026-12-11: the two rig machines, [rig reports](platforms/RIG-2026-12-11.md); the August P4 machines are in their own evidence files)
+- [x] Record vendor/model only for reproducibility. (2026-12-11, [rig reports](platforms/RIG-2026-12-11.md))
+- [x] Record Bluetooth controller/chipset identifiers. (2026-12-11, [rig reports](platforms/RIG-2026-12-11.md))
+- [x] Record kernel driver/module and firmware information where useful. (2026-12-11, [rig reports](platforms/RIG-2026-12-11.md); H's firmware not recorded, it needs root)
+- [x] Record distribution, kernel, BlueZ, NetworkManager, and systemd versions. (2026-12-11, [rig reports](platforms/RIG-2026-12-11.md))
+- [x] Capture relevant `bluetoothctl show`, `btmgmt info`, `lsusb`/`lspci`, and network information. (2026-12-11, [rig reports](platforms/RIG-2026-12-11.md), without addresses)
 - [ ] Include Dell Chromebook 3100 units as initial fixtures if available.
 
 **Acceptance**
@@ -285,12 +285,12 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 
 ## P1-002 — Verify basic Bluetooth stability
 
-- [ ] Confirm adapter power state changes reliably.
-- [ ] Confirm discovery.
-- [ ] Pair two compatible Linux nodes.
-- [ ] Disconnect/reconnect repeatedly.
+- [x] Confirm adapter power state changes reliably. (2026-12-11: adapter off/on and unplug/replug on both roles, B2 and P13-004 in [join evidence](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md))
+- [x] Confirm discovery. (2026-12-11: a join finds the host by scanning, RIG-19 in [join evidence](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md))
+- [x] Pair two compatible Linux nodes. (2026-12-11, several times; [rig reports](platforms/RIG-2026-12-11.md))
+- [x] Disconnect/reconnect repeatedly. (2026-12-11: link drops, `bluetoothd` and daemon restarts, blocks and unplugs, each followed by a reconnect; [join evidence](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md))
 - [ ] Test after reboot.
-- [ ] Record driver/firmware quirks.
+- [x] Record driver/firmware quirks. (2026-12-11, quirks in [rig reports](platforms/RIG-2026-12-11.md))
 
 **Acceptance**
 
@@ -298,13 +298,13 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 
 ## P1-003 — Prove manual PANU/NAP connectivity
 
-- [ ] Create one NAP and one PANU with existing Linux tooling/APIs.
-- [ ] Confirm BNEP interface creation.
-- [ ] Assign working IPv4 configuration.
-- [ ] Ping both directions.
-- [ ] Run TCP traffic.
-- [ ] Run UDP traffic.
-- [ ] Disable Wi-Fi during acceptance to prove the data path.
+- [x] Create one NAP and one PANU with existing Linux tooling/APIs. (2026-12-11: BlueZ `NetworkServer1` NAP and `Network1` PANU, B1 in [Part B evidence](CR-QUALIFY-B-EVIDENCE-2026-12-11.md))
+- [x] Confirm BNEP interface creation. (2026-12-11, B1 in [Part B evidence](CR-QUALIFY-B-EVIDENCE-2026-12-11.md))
+- [x] Assign working IPv4 configuration. (2026-12-11: by hand in B1, from a NetworkManager profile when joining, RIG-05)
+- [x] Ping both directions. (2026-12-11, [join evidence](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md))
+- [x] Run TCP traffic. (2026-12-11: 16 MiB each way with matching hashes, iperf3; [join evidence](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md))
+- [x] Run UDP traffic. (2026-12-11, [join evidence](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md))
+- [ ] Disable Wi-Fi during acceptance to prove the data path. (Not run 2026-12-11: C's Wi-Fi must stay up. Traffic was addressed to the PAN addresses only.)
 
 **Acceptance**
 
@@ -313,10 +313,10 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 
 ## P1-004 — Determine NetworkManager vs direct BlueZ responsibility
 
-- [ ] Prototype PAN setup through NetworkManager.
-- [ ] Prototype/inspect BlueZ network APIs where relevant.
-- [ ] Record ownership of NAP registration, PANU connection, IP configuration, and teardown.
-- [ ] Write an ADR.
+- [x] Prototype PAN setup through NetworkManager. (2026-12-11: RIG-05)
+- [x] Prototype/inspect BlueZ network APIs where relevant. (`NetworkServer1`, `Network1`, `Device1`)
+- [x] Record ownership of NAP registration, PANU connection, IP configuration, and teardown. ([P1-004 ADR](P1-004-PAN-BOUNDARY-ADR.md))
+- [x] Write an ADR. ([P1-004-PAN-BOUNDARY-ADR.md](P1-004-PAN-BOUNDARY-ADR.md), 2026-12-11)
 
 **Acceptance**
 
@@ -327,7 +327,7 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 - [x] TCP throughput. (2026-12-11, one adapter pair: 1.62/1.64 Mbit/s each way; [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md))
 - [x] UDP behavior. (2026-12-11: paced 256 × 1 KiB lost 0; unpaced bursts lost 1–5)
 - [x] latency/loss. (2026-12-11: idle RTT 28–32 ms, 1–3 s under bulk load; ping 100/100)
-- [ ] CPU/memory. (2026-12-11: daemon CPU only, 1.5–2% idle, about 9% with a live session)
+- [x] CPU/memory. (2026-12-11, after RIG-20/23/27/28: daemon CPU 0.07% idle, 0.58% hosting one client, 0.67% joined; resident memory 7.5 MiB hosting, 10.9 MiB joined; [rig reports](platforms/RIG-2026-12-11.md))
 - [ ] sustained transfer.
 - [ ] practical distances/radio conditions.
 
