@@ -13,27 +13,17 @@ use blueroute_core::{
 };
 use blueroute_linux::{
     BackendFuture, BluezBackend, InterfaceAddress, IpNetworkBackend, IpNetworkObservationBackend,
-    NetworkManagerBackend, NetworkStateBackend, PanBackend, PeerHandle,
+    NetworkManagerBackend, NetworkStateBackend, PeerHandle,
 };
 
 use crate::join_network::{
-    RetainedLinks, establish_panu_with, require_hardware_verified, start_supervised_control,
+    RetainedLinks, connect_managed_panu, managed_panu_lease, require_hardware_verified,
+    start_supervised_control,
 };
 use crate::{
-    ClientHost, ClientRuntime, ControlSupervisors, JoinControlConfig, JoinIpLease,
-    JoinNetworkFuture, JoinPanLink, ObservedClient, PeerLocator, PinnedControlTlsPeer,
+    ClientHost, ClientRuntime, ControlSupervisors, JoinControlConfig, JoinIpLease, JoinPanLink,
+    ObservedClient, PeerLocator, PinnedControlTlsPeer,
 };
-
-/// A "locator" that names the recorded device. It is a hint: connecting to it proves nothing,
-/// the pinned handshake does.
-struct HintLocator(PeerHandle);
-
-impl PeerLocator for HintLocator {
-    fn locate(&self, _network: NetworkId) -> JoinNetworkFuture<'_, PeerHandle> {
-        let hint = self.0.clone();
-        Box::pin(async move { Ok(hint) })
-    }
-}
 
 pub struct SystemClientRuntime {
     pool: Ipv4AddressPool,
@@ -127,33 +117,15 @@ impl ClientRuntime for SystemClientRuntime {
     ) -> BackendFuture<'_, JoinPanLink> {
         Box::pin(async move {
             self.require_open()?;
-            let bluez = BluezBackend::connect_system().await?;
-            if let Some(hint) = hint {
-                // The recorded device first. A stale hint just fails over to the locator.
-                let attempt = establish_panu_with(
-                    &HintLocator(hint),
-                    network,
-                    |peer| bluez.connect_panu(peer),
-                    |attachment| {
-                        let bluez = &bluez;
-                        async move { bluez.disconnect_matching_panu(&attachment).await }
-                    },
-                )
-                .await;
-                if let Ok(link) = attempt {
-                    return Ok(link);
-                }
+            // The recorded device first: it is a hint, connecting to it proves nothing (the
+            // pinned handshake does). A stale hint just fails over to the locator.
+            if let Some(hint) = hint
+                && let Ok(link) = connect_managed_panu(self.pool, network, hint).await
+            {
+                return Ok(link);
             }
-            establish_panu_with(
-                self.locator.as_ref(),
-                network,
-                |peer| bluez.connect_panu(peer),
-                |attachment| {
-                    let bluez = &bluez;
-                    async move { bluez.disconnect_matching_panu(&attachment).await }
-                },
-            )
-            .await
+            let host = self.locator.locate(network).await?;
+            connect_managed_panu(self.pool, network, host).await
         })
     }
 
@@ -162,20 +134,11 @@ impl ClientRuntime for SystemClientRuntime {
         network: NetworkId,
         link: &JoinPanLink,
     ) -> BackendFuture<'_, JoinIpLease> {
-        let interface = link.interface().clone();
+        let link = link.clone();
         Box::pin(async move {
             self.require_open()?;
-            let plan = Ipv4StarAddressPlan::for_network(network, self.pool)?;
-            let address = InterfaceAddress {
-                interface,
-                prefix: plan.first_client,
-                owner: network,
-            };
-            NetworkManagerBackend::connect_system()
-                .await?
-                .ensure_address(address.clone())
-                .await?;
-            Ok(JoinIpLease::new(address))
+            // NetworkManager put the address up with the link (RIG-05); confirm it is there.
+            managed_panu_lease(self.pool, network, &link).await
         })
     }
 

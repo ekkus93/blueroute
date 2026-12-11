@@ -2,19 +2,22 @@
 //! closed parsing, foreign-claim rejection and deterministic profile identity. Only profiles proven
 //! owned here may be changed or deleted.
 
+use super::addresses::set_address_prefixes;
+use super::dbus::setting_string;
 use super::dbus::{network_error, owned_string, settings_proxy};
 use super::inventory::{connection_from_settings, get_settings, list_connections};
 use super::profile::device_by_interface;
 use super::{
-    CONNECTION_SETTING, IPV4_SETTING, IPV6_SETTING, KIND_BRIDGE, KIND_INTERFACE, KIND_KEY,
-    NmSettings, OWNER_KEY, OWNERSHIP_SCHEMA, SCHEMA_KEY, USER_DATA_PROPERTY, USER_SETTING,
+    BLUETOOTH_SETTING, CONNECTION_SETTING, IPV4_SETTING, IPV6_SETTING, KIND_BRIDGE, KIND_INTERFACE,
+    KIND_KEY, KIND_PANU, NmSettings, OWNER_KEY, OWNERSHIP_SCHEMA, SCHEMA_KEY, USER_DATA_PROPERTY,
+    USER_SETTING,
 };
 use crate::{NetworkConnection, NetworkDevice, NetworkInterfaceHandle};
-use blueroute_core::{CoreError, ErrorKind, NetworkId};
+use blueroute_core::{CoreError, ErrorKind, IpPrefix, NetworkId};
 use std::collections::HashMap;
 use std::str::FromStr;
 use zbus::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 pub(super) struct OwnedProfile {
     pub(super) path: String,
@@ -147,6 +150,81 @@ pub(super) fn base_owned_settings(
             ));
         }
     };
+    let mut settings = owned_profile_skeleton(owner, interface.as_str(), kind, connection_type);
+    settings
+        .get_mut(CONNECTION_SETTING)
+        .expect("skeleton has connection settings")
+        .insert(
+            "interface-name".to_owned(),
+            owned_string(interface.as_str()),
+        );
+    if kind == KIND_BRIDGE {
+        // NetworkManager enables STP by default, which holds every new client port in the
+        // listening and learning states for about 30 seconds before it forwards (RIG-06). A
+        // BlueRoute bridge only ever has point-to-point PAN ports, so there is no loop to break.
+        let mut bridge = HashMap::new();
+        bridge.insert("stp".to_owned(), OwnedValue::from(false));
+        settings.insert(KIND_BRIDGE.to_owned(), bridge);
+    }
+    Ok(settings)
+}
+
+/// A joined client's PANU link to `host`, made and owned by NetworkManager (RIG-05): NetworkManager
+/// only manages a Bluetooth PAN interface it connected itself, so the address lives on this
+/// profile, not on the interface.
+pub(super) fn panu_owned_settings(
+    owner: NetworkId,
+    host: [u8; 6],
+    address: IpPrefix,
+) -> Result<NmSettings, CoreError> {
+    let host_text = bd_address_text(host);
+    let mut settings = owned_profile_skeleton(owner, &host_text, KIND_PANU, BLUETOOTH_SETTING);
+    let mut bluetooth = HashMap::new();
+    let bdaddr = Value::from(host.to_vec())
+        .try_into_owned()
+        .map_err(|error| {
+            CoreError::with_diagnostic(
+                ErrorKind::Internal,
+                "failed to encode a NetworkManager Bluetooth address",
+                error.to_string(),
+            )
+        })?;
+    bluetooth.insert("bdaddr".to_owned(), bdaddr);
+    bluetooth.insert("type".to_owned(), owned_string("panu"));
+    settings.insert(BLUETOOTH_SETTING.to_owned(), bluetooth);
+    set_address_prefixes(&mut settings, &[address])?;
+    Ok(settings)
+}
+
+/// The host device a BlueRoute PANU profile connects to.
+pub(super) fn panu_profile_target(settings: &NmSettings) -> Option<[u8; 6]> {
+    let value = settings.get(BLUETOOTH_SETTING)?.get("bdaddr")?;
+    let bytes = Vec::<u8>::try_from(value.clone()).ok()?;
+    <[u8; 6]>::try_from(bytes.as_slice()).ok()
+}
+
+/// Whether an owned profile is a joined client's PANU profile.
+pub(super) fn is_panu_profile(settings: &NmSettings) -> bool {
+    settings
+        .get(CONNECTION_SETTING)
+        .and_then(|connection| setting_string(connection, "type").ok())
+        == Some(BLUETOOTH_SETTING)
+}
+
+pub(super) fn bd_address_text(address: [u8; 6]) -> String {
+    address
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+fn owned_profile_skeleton(
+    owner: NetworkId,
+    identity: &str,
+    kind: &str,
+    connection_type: &str,
+) -> NmSettings {
     let mut connection_setting = HashMap::new();
     connection_setting.insert(
         "id".to_owned(),
@@ -154,13 +232,9 @@ pub(super) fn base_owned_settings(
     );
     connection_setting.insert(
         "uuid".to_owned(),
-        owned_string(profile_uuid(owner, interface, kind)),
+        owned_string(profile_uuid(owner, identity, kind)),
     );
     connection_setting.insert("type".to_owned(), owned_string(connection_type));
-    connection_setting.insert(
-        "interface-name".to_owned(),
-        owned_string(interface.as_str()),
-    );
     connection_setting.insert("autoconnect".to_owned(), OwnedValue::from(false));
 
     let mut user_data = HashMap::<String, String>::new();
@@ -182,10 +256,7 @@ pub(super) fn base_owned_settings(
     settings.insert(USER_SETTING.to_owned(), user_setting);
     settings.insert(IPV4_SETTING.to_owned(), ipv4);
     settings.insert(IPV6_SETTING.to_owned(), ipv6);
-    if kind == KIND_BRIDGE {
-        settings.insert(KIND_BRIDGE.to_owned(), HashMap::new());
-    }
-    Ok(settings)
+    settings
 }
 
 pub(super) fn profile_owner(settings: &NmSettings) -> Result<Option<NetworkId>, CoreError> {
@@ -219,7 +290,7 @@ pub(super) fn profile_owner(settings: &NmSettings) -> Result<Option<NetworkId>, 
             format!("owner={owner} missing={KIND_KEY}"),
         ));
     };
-    if !matches!(kind.as_str(), KIND_BRIDGE | KIND_INTERFACE) {
+    if !matches!(kind.as_str(), KIND_BRIDGE | KIND_INTERFACE | KIND_PANU) {
         return Err(CoreError::with_diagnostic(
             ErrorKind::InvalidState,
             "NetworkManager profile has an unsupported BlueRoute ownership kind",
@@ -257,12 +328,11 @@ fn short_owner(owner: NetworkId) -> String {
     owner.to_string()[..8].to_owned()
 }
 
-fn profile_uuid(owner: NetworkId, interface: &NetworkInterfaceHandle, kind: &str) -> String {
+fn profile_uuid(owner: NetworkId, identity: &str, kind: &str) -> String {
     // Deterministic UUID-shaped identifier derived solely from stable BlueRoute identity and
     // interface purpose. This is an identity key, not a cryptographic primitive.
     let mut bytes = *owner.as_bytes();
-    for (index, byte) in interface
-        .as_str()
+    for (index, byte) in identity
         .bytes()
         .chain([0xff])
         .chain(kind.bytes())
@@ -313,19 +383,10 @@ mod tests {
     #[test]
     fn generated_profile_uuid_is_stable_scoped_and_rfc4122_shaped() {
         let owner = network(7);
-        let first = profile_uuid(owner, &interface("br-blue0"), KIND_BRIDGE);
-        assert_eq!(
-            first,
-            profile_uuid(owner, &interface("br-blue0"), KIND_BRIDGE)
-        );
-        assert_ne!(
-            first,
-            profile_uuid(owner, &interface("br-blue1"), KIND_BRIDGE)
-        );
-        assert_ne!(
-            first,
-            profile_uuid(owner, &interface("br-blue0"), KIND_INTERFACE)
-        );
+        let first = profile_uuid(owner, "br-blue0", KIND_BRIDGE);
+        assert_eq!(first, profile_uuid(owner, "br-blue0", KIND_BRIDGE));
+        assert_ne!(first, profile_uuid(owner, "br-blue1", KIND_BRIDGE));
+        assert_ne!(first, profile_uuid(owner, "br-blue0", KIND_INTERFACE));
         assert_eq!(first.len(), 36);
         assert_eq!(&first[14..15], "5");
         assert!(matches!(&first[19..20], "8" | "9" | "a" | "b"));
@@ -406,7 +467,7 @@ mod tests {
             connection: NetworkConnection {
                 handle: NetworkConnectionHandle::new(path).unwrap(),
                 id: path.to_owned(),
-                uuid: profile_uuid(owner, &iface, KIND_BRIDGE),
+                uuid: profile_uuid(owner, iface.as_str(), KIND_BRIDGE),
                 connection_type: KIND_BRIDGE.to_owned(),
                 interface: Some(iface.clone()),
                 owner: Some(owner),

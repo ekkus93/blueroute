@@ -411,6 +411,8 @@ mod tests {
         clients_disconnected: Vec<NetworkInterfaceHandle>,
         /// The bridged clients cannot be disconnected.
         stuck_clients: bool,
+        /// Owners of PANU profiles (RIG-05).
+        panu_profiles: Vec<NetworkId>,
     }
 
     #[derive(Default)]
@@ -523,6 +525,17 @@ mod tests {
                 Ok(1)
             })
         }
+
+        fn remove_owned_panu(&self, network: NetworkId) -> BackendFuture<'_, ()> {
+            Box::pin(async move {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .panu_profiles
+                    .retain(|owner| *owner != network);
+                Ok(())
+            })
+        }
     }
 
     impl OwnedInventory for Fake {
@@ -545,6 +558,12 @@ mod tests {
                         .profiles
                         .iter()
                         .map(|(owner, _)| (*owner, OwnedKind::Profile)),
+                );
+                owned.extend(
+                    world
+                        .panu_profiles
+                        .iter()
+                        .map(|owner| (*owner, OwnedKind::Profile)),
                 );
                 Ok(owned)
             })
@@ -651,6 +670,9 @@ mod tests {
             interface: NetworkInterfaceHandle,
         ) -> BackendFuture<'_, usize> {
             self.0.disconnect_bridged_clients(interface)
+        }
+        fn remove_owned_panu(&self, network: NetworkId) -> BackendFuture<'_, ()> {
+            self.0.remove_owned_panu(network)
         }
     }
 
@@ -960,6 +982,32 @@ mod tests {
             world.profiles = vec![(net(1), iface("bnep0"))];
             world.panu = panu;
         })
+    }
+
+    #[test]
+    fn rig_05_a_joined_clients_panu_profile_stays_until_its_link_is_resolved() {
+        // NetworkManager made the link (RIG-05): its profile names the host, and its address
+        // sits on the PAN interface while the link is up.
+        let (_temp, paths) = state(&[net(1)], true);
+        let fake = Fake::with(|world| {
+            world.addresses = vec![address(net(1), "enx0")];
+            world.panu = Some(owned_link("enx0"));
+            world.panu_profiles = vec![net(1)];
+        });
+        // Without Bluetooth the link is unresolved: the profile is kept for the retry.
+        let (outcome, fake) = run(&paths, fake, false);
+        assert!(!outcome.unwrap().succeeded());
+        assert_eq!(
+            fake.world(|world| world.panu_profiles.clone()),
+            vec![net(1)]
+        );
+        // With Bluetooth: the link is disconnected, then everything of the network goes.
+        let (outcome, fake) = run(&paths, fake, true);
+        assert!(outcome.unwrap().succeeded());
+        fake.world(|world| {
+            assert_eq!(world.disconnected, 1);
+            assert!(world.panu_profiles.is_empty() && world.addresses.is_empty());
+        });
     }
 
     #[test]

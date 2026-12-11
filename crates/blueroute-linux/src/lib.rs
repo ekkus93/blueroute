@@ -32,6 +32,7 @@ pub use kernel_address::{KernelAddressBackend, KernelAddressLease};
 pub use membership_store::NetworkMembershipStore;
 pub use network_discovery::NetworkAdvertisement;
 pub use networkmanager::NetworkManagerBackend;
+pub use pan::peer_bd_address;
 pub use route_executor::{
     LinuxOwnedRouteOperator, LinuxRouteChange, LinuxRouteExecutionReport,
     execute_linux_route_reconciliation,

@@ -7,6 +7,8 @@
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use blueroute_core::{CoreError, ErrorKind, NetworkId, NodeId, Secret};
 use blueroute_linux::SecretFileStore;
@@ -30,6 +32,8 @@ pub(crate) struct PeerPinFileLock {
     _file: File,
 }
 
+const LOCK_POLL: Duration = Duration::from_millis(20);
+
 pub struct PeerPinStore {
     secrets: SecretFileStore,
 }
@@ -38,6 +42,23 @@ impl PeerPinStore {
     pub fn new(secret_directory: impl Into<PathBuf>) -> Self {
         Self {
             secrets: SecretFileStore::new(secret_directory),
+        }
+    }
+
+    /// [`Self::try_lock`], waiting up to `wait` while the lock is held. Every holder keeps it
+    /// only for one read-modify-write or frame decision, so a short wait outlasts it; a join's
+    /// commit used to fail outright when it met the live control session's check (RIG-08).
+    pub(crate) fn lock_waiting(&self, wait: Duration) -> Result<PeerPinFileLock, CoreError> {
+        let deadline = Instant::now() + wait;
+        loop {
+            match self.try_lock() {
+                Err(error)
+                    if error.kind() == ErrorKind::InvalidState && Instant::now() < deadline =>
+                {
+                    thread::sleep(LOCK_POLL);
+                }
+                result => return result,
+            }
         }
     }
 
@@ -244,6 +265,29 @@ mod tests {
 
     fn pin(value: u8) -> SpkiSha256 {
         SpkiSha256::from_verified_certificate_digest([value; 32]).unwrap()
+    }
+
+    #[test]
+    fn rig_08_a_waiting_lock_outlasts_a_brief_holder_but_not_a_stuck_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = PeerPinStore::new(temp.path().join("pins"));
+        let held = store.try_lock().unwrap();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        store.lock_waiting(Duration::from_secs(5)).unwrap();
+        releaser.join().unwrap();
+
+        let _stuck = store.try_lock().unwrap();
+        let other = PeerPinStore::new(temp.path().join("pins"));
+        assert_eq!(
+            other
+                .lock_waiting(Duration::from_millis(60))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidState
+        );
     }
 
     #[test]

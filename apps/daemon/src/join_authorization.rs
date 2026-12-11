@@ -59,6 +59,9 @@ pub trait JoinCommitAuthorization: Send + Sync {
     fn discard(&self, network: NetworkId) -> Result<(), CoreError>;
 }
 
+/// How long a join's commit waits for a live control session's brief hold on the pin lock.
+const PIN_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub struct PendingHostCommitAuthorization {
     pending: Arc<PendingJoinOperations>,
     pins: PeerPinStore,
@@ -85,7 +88,7 @@ impl JoinCommitAuthorization for PendingHostCommitAuthorization {
         })?;
         membership.trust_peer(host.node());
 
-        let _lock = self.pins.try_lock()?;
+        let _lock = self.pins.lock_waiting(PIN_LOCK_WAIT)?;
         let mut pins = self.pins.load()?;
         let pin_added = pins
             .enroll_verified(network, host.node(), host.fingerprint())
@@ -111,7 +114,7 @@ impl JoinCommitAuthorization for PendingHostCommitAuthorization {
     }
 
     fn undo_commit(&self, receipt: &JoinCommitReceipt) -> Result<(), CoreError> {
-        let _lock = self.pins.try_lock()?;
+        let _lock = self.pins.lock_waiting(PIN_LOCK_WAIT)?;
         revoke_added_pin(&self.pins, receipt)
     }
 

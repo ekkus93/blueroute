@@ -466,6 +466,10 @@ Required areas:
 - connection state;
 - PAN profile access;
 - NAP registration and PANU connection through the selected production boundary;
+  a joined client's PANU link is made by NetworkManager from a Bluetooth (PANU) profile that
+  carries BlueRoute ownership metadata, names the host device and holds the lease address, since
+  NetworkManager does not manage a PAN interface it did not connect (RIG-05); a host's owned
+  bridge has STP off, so a new client forwards at once (RIG-06);
 - error mapping;
 - capability and failure reporting.
 
@@ -924,7 +928,7 @@ Initial packaging target is Debian. The installed package set may include:
 
 Uninstall must not leave active BlueRoute routes, forwarding, NAT/firewall rules, or unintended network profiles.
 
-How (CR-F5, [CR-F5-REMOVAL-CLEANUP.md](CR-F5-REMOVAL-CLEANUP.md)): on `remove`/`deconfigure`, `prerm` stops the service and runs `blueroute-daemon --remove-owned-networking`, a root-only maintenance mode that holds the daemon's instance lock, leaves a marker that keeps any daemon from starting, removes the NetworkManager state owned by the networks this installation knows, and succeeds only when a reobservation finds none left. For a hosted network it first disconnects the clients whose NAP sessions the kernel shows bridged into that network's own bridge (RIG-02: BlueZ keeps them connected after the NAP registration is gone); the same happens on every host leave. For a joined-client network it first disconnects the PANU link it can prove is ours and observes it gone; if Bluetooth is unreachable, the host device is unknown, or BlueZ has no object for it, that network's state is kept as proof and cleanup fails (FU-04). A network whose role cleanup cannot establish (an active membership with no stored role, or a client record without a membership) is left untouched and fails cleanup too, even with nothing left to remove; only a completed leave (`not-member`) or a known role is cleaned (LC-CLEANUP). Resources owned by networks this installation does not know are preserved and reported. A cleanup failure fails `prerm`, so dpkg aborts the removal and `postinst abort-remove` restarts the service. Upgrades tear nothing down. Durable state is kept on remove and deleted on purge, which always follows a successful cleanup. The daemon never enables forwarding and creates no routes, NAT or firewall rules, so there are none to remove.
+How (CR-F5, [CR-F5-REMOVAL-CLEANUP.md](CR-F5-REMOVAL-CLEANUP.md)): on `remove`/`deconfigure`, `prerm` stops the service and runs `blueroute-daemon --remove-owned-networking`, a root-only maintenance mode that holds the daemon's instance lock, leaves a marker that keeps any daemon from starting, removes the NetworkManager state owned by the networks this installation knows, and succeeds only when a reobservation finds none left. For a hosted network it first disconnects the clients whose NAP sessions the kernel shows bridged into that network's own bridge (RIG-02: BlueZ keeps them connected after the NAP registration is gone); the same happens on every host leave. For a joined-client network it first disconnects the PANU link it can prove is ours and observes it gone, then removes the owned PANU profile last; if Bluetooth is unreachable, the host device is unknown, or BlueZ has no object for it, that network's state is kept as proof and cleanup fails (FU-04). A network whose role cleanup cannot establish (an active membership with no stored role, or a client record without a membership) is left untouched and fails cleanup too, even with nothing left to remove; only a completed leave (`not-member`) or a known role is cleaned (LC-CLEANUP). Resources owned by networks this installation does not know are preserved and reported. A cleanup failure fails `prerm`, so dpkg aborts the removal and `postinst abort-remove` restarts the service. Upgrades tear nothing down. Durable state is kept on remove and deleted on purge, which always follows a successful cleanup. The daemon never enables forwarding and creates no routes, NAT or firewall rules, so there are none to remove.
 
 Future distribution packaging may be added without changing the daemon/core architecture.
 
@@ -1016,7 +1020,10 @@ BlueRoute reaches its initial local-network objective when, on the documented su
 
 These should be answered with prototypes/ADRs rather than assumptions:
 
-- Which BlueZ/NetworkManager API boundary is most reliable for PANU/NAP lifecycle?
+- Which BlueZ/NetworkManager API boundary is most reliable for PANU/NAP lifecycle? (Partly
+  answered on one rig, 2026-12-11: NAP through BlueZ `NetworkServer1`, PANU through a
+  NetworkManager-owned Bluetooth profile; see RIG-05 in
+  [CR-QUALIFY-B-EVIDENCE-2026-12-11.md](CR-QUALIFY-B-EVIDENCE-2026-12-11.md).)
 - How consistently do common Linux Bluetooth controllers expose PAN roles?
 - What capability probes can reliably distinguish supported/unsupported role combinations?
 - How should BlueRoute choose a conservative connection ceiling before hardware-specific measurements exist?

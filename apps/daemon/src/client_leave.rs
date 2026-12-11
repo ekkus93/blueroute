@@ -10,6 +10,9 @@
 //!   or it runs on an interface that carries this network's ownership. Anything else is foreign
 //!   and is left alone.
 //!
+//! A joined client's PANU link is made by a NetworkManager Bluetooth profile this network owns
+//! (RIG-05); while it is up, its interface carries this network's address, which is the proof.
+//!
 //! The PANU link goes first, while the owned profile still proves it is ours. On a host, the
 //! clients whose NAP sessions the kernel shows bridged into an owned bridge are disconnected next,
 //! while that bridge still proves they are this network's (RIG-02). Every step is idempotent, so a
@@ -50,6 +53,9 @@ pub trait ClientLeaveBackend: Send + Sync {
         &self,
         interface: NetworkInterfaceHandle,
     ) -> BackendFuture<'_, usize>;
+    /// Delete this network's PANU profiles (RIG-05). They name the host, not an interface, so
+    /// removing interface profiles does not reach them.
+    fn remove_owned_panu(&self, network: NetworkId) -> BackendFuture<'_, ()>;
 }
 
 /// Tear down a joined client's PANU link and owned IP configuration for `network`.
@@ -107,7 +113,8 @@ pub async fn leave_observed(
     for interface in owned {
         backend.remove_owned_interface(network, interface).await?;
     }
-    Ok(())
+    // Last: once the link is proven gone, the profile that made it is no longer needed as proof.
+    backend.remove_owned_panu(network).await
 }
 
 /// Remove every NetworkManager address and profile that carries this network's ownership, after
@@ -272,6 +279,10 @@ impl ClientLeaveBackend for SystemClientLeave {
     ) -> BackendFuture<'_, usize> {
         Box::pin(async move { disconnect_host_clients(&interface, self.bluez.as_ref()).await })
     }
+
+    fn remove_owned_panu(&self, network: NetworkId) -> BackendFuture<'_, ()> {
+        Box::pin(async move { self.network_manager.remove_owned_panu(network).await })
+    }
 }
 
 #[cfg(test)]
@@ -321,6 +332,8 @@ mod tests {
         panu: Option<PanAttachment>,
         /// Bridges with clients bridged in.
         bridged: Vec<NetworkInterfaceHandle>,
+        /// Owners of PANU profiles (RIG-05).
+        panu_profiles: Vec<NetworkId>,
         calls: Vec<String>,
         fail_address_removal: bool,
         fail_client_disconnect: bool,
@@ -437,6 +450,17 @@ mod tests {
                     .push(format!("disconnect_clients {}", interface.as_str()));
                 state.bridged.retain(|bridge| bridge != &interface);
                 Ok(1)
+            })
+        }
+
+        fn remove_owned_panu(&self, network: NetworkId) -> BackendFuture<'_, ()> {
+            Box::pin(async move {
+                let mut state = self.0.lock().unwrap();
+                if state.panu_profiles.contains(&network) {
+                    state.calls.push("remove_panu_profile".to_owned());
+                    state.panu_profiles.retain(|owner| *owner != network);
+                }
+                Ok(())
             })
         }
     }
@@ -568,6 +592,41 @@ mod tests {
         run(&fake, None, Some(&host())).unwrap();
         let state = fake.0.lock().unwrap();
         assert!(state.addresses.is_empty() && state.profiles.is_empty() && state.panu.is_none());
+    }
+
+    #[test]
+    fn rig_05_the_networks_panu_profile_goes_last_and_no_other_networks() {
+        // NetworkManager made the link: the owned address on its interface is the proof.
+        let fake = Fake::with(|state| {
+            state.addresses.push(address(net(), "enx0"));
+            state.panu = Some(attachment("enx0", PanRole::Panu, Some(host())));
+            state.panu_profiles = vec![net(), other()];
+        });
+        run(&fake, None, Some(&host())).unwrap();
+        assert_eq!(
+            fake.calls(),
+            [
+                "disconnect enx0",
+                "remove_address enx0",
+                "remove_profile enx0",
+                "remove_panu_profile"
+            ]
+        );
+        assert_eq!(fake.0.lock().unwrap().panu_profiles, vec![other()]);
+    }
+
+    #[test]
+    fn rig_05_a_failed_leave_keeps_the_panu_profile_for_the_retry() {
+        let fake = Fake::with(|state| {
+            state.addresses.push(address(net(), "enx0"));
+            state.panu_profiles = vec![net()];
+            state.fail_address_removal = true;
+        });
+        run(&fake, None, Some(&host())).unwrap_err();
+        assert_eq!(fake.0.lock().unwrap().panu_profiles, vec![net()]);
+        fake.0.lock().unwrap().fail_address_removal = false;
+        run(&fake, None, Some(&host())).unwrap();
+        assert!(fake.0.lock().unwrap().panu_profiles.is_empty());
     }
 
     #[test]

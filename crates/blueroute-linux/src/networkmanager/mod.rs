@@ -2,6 +2,7 @@ mod addresses;
 mod dbus;
 mod inventory;
 mod ownership;
+mod panu;
 mod profile;
 mod routes;
 
@@ -11,6 +12,7 @@ use self::inventory::{
     NetworkManagerSubscription, connection_snapshot, device_snapshot, list_connections,
     list_devices, push_event,
 };
+use self::panu::{connect_owned_panu, remove_owned_panu};
 use self::profile::{ensure_bridge, remove_owned_interface};
 use self::routes::{ensure_route, owned_routes, remove_route};
 use crate::{
@@ -18,7 +20,7 @@ use crate::{
     NetworkDevice, NetworkInterfaceHandle, NetworkStateBackend, NetworkStateEvent,
     NetworkStateSubscription,
 };
-use blueroute_core::{CoreError, ErrorKind, NetworkId};
+use blueroute_core::{CoreError, ErrorKind, IpPrefix, NetworkId};
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 use zbus::Connection;
@@ -63,6 +65,15 @@ const OWNERSHIP_SCHEMA: &str = "1";
 const KIND_BRIDGE: &str = "bridge";
 
 const KIND_INTERFACE: &str = "interface";
+
+const KIND_PANU: &str = "panu";
+
+const BLUETOOTH_SETTING: &str = "bluetooth";
+
+const DEVICE_TYPE_BLUETOOTH: u32 = 5;
+
+/// Pairing is already done, so this covers BlueZ's PANU connect plus NetworkManager's IP setup.
+const PANU_ACTIVATE_TIMEOUT: Duration = Duration::from_secs(30);
 
 const DEVICE_TYPE_BRIDGE: u32 = 13;
 
@@ -137,6 +148,24 @@ impl NetworkManagerBackend {
                     error,
                 )
             })
+    }
+
+    /// Connect this computer to the network host `host` (its Bluetooth address) as a PANU client
+    /// of `owner`'s network, through a NetworkManager profile `owner` owns that also carries
+    /// `address` (RIG-05). Returns the live PAN interface. Fails, leaving nothing behind, when
+    /// NetworkManager cannot connect, or when another profile is active on the host device.
+    pub async fn connect_owned_panu(
+        &self,
+        owner: NetworkId,
+        host: [u8; 6],
+        address: IpPrefix,
+    ) -> Result<NetworkInterfaceHandle, CoreError> {
+        connect_owned_panu(&self.connection, owner, host, address).await
+    }
+
+    /// Delete `owner`'s PANU profiles, which disconnects their links. Idempotent.
+    pub async fn remove_owned_panu(&self, owner: NetworkId) -> Result<(), CoreError> {
+        remove_owned_panu(&self.connection, owner).await
     }
 
     /// Return the NetworkManager version exposed by the live system service.

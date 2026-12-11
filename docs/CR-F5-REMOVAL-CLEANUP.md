@@ -10,7 +10,7 @@ Status: accepted (2026-11-13); **revised 2026-11-13 by FU-04** (see "Joined-clie
 | BlueZ NAP registration (`NetworkServer1.Register`) | host start | Gone: BlueZ unregisters it when the daemon's D-Bus connection closes. |
 | BlueZ advertisement | host start | Gone, for the same reason. |
 | A client's NAP session, accepted by the host's NAP | client connect | **Remains** (RIG-02, observed on BlueZ 5.82): BlueZ never records the sessions it accepts, so unregistering the NAP disconnects nobody. Cleanup finds each session bridged into the network's owned bridge through the kernel (`BNEPGETCONNLIST`), ends it (`BNEPCONNDEL`) and disconnects that device through BlueZ while `bluetoothd` runs, then removes the bridge. |
-| PANU link of a joined client (`Network1.Connect`) | join/reconnect | Expected gone (BlueZ watches the caller), but not assumed: cleanup still disconnects a live PANU link it can prove is ours. |
+| PANU link of a joined client, made by NetworkManager from an owned Bluetooth profile (RIG-05) | join/reconnect | **Remains** while `bluetoothd` runs: NetworkManager, not the daemon, holds it. Cleanup disconnects a live PANU link it can prove is ours (its interface carries this network's owned address), then deletes the owned PANU profile last. |
 | NetworkManager bridge profile and interface | host start | **Remains**, with BlueRoute ownership metadata (`user.data`, full NetworkId). |
 | NetworkManager-owned IPv4 address | host start, join | **Remains**, carrying the NetworkId owner. |
 | IP forwarding | nothing | The daemon never enables forwarding (routing is not implemented; P18 stays off). Cleanup must not touch forwarding. No lease exists to release. |

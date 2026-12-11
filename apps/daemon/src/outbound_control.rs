@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use blueroute_core::{CoreError, ErrorKind, Ipv4AddressPool, Ipv4StarAddressPlan, NetworkId};
+use blueroute_core::{
+    CoreError, ErrorKind, Ipv4AddressPool, Ipv4StarAddressPlan, NetworkId, normalized_ipv4_prefix,
+};
 use blueroute_linux::{
     ActiveIpv4Prefix, BluezBackend, InterfaceAddress, IpNetworkBackend,
     IpNetworkObservationBackend, NetworkManagerBackend, connect_tcp_from_ipv4_on_device,
@@ -95,22 +97,30 @@ fn require_live_panu_lease(
             "PANU control source address has conflicting NetworkManager ownership",
         ));
     }
-    if !active.iter().any(|prefix| {
+    // NetworkManager's active observation reports each address as its network (and each route
+    // by its destination), not the host address, so the exact host address is proven by the
+    // ownership snapshot above and the active side is compared by segment (RIG-07: comparing
+    // the host address against network prefixes could never match).
+    let lease_address = lease.address().prefix.address;
+    let segment = normalized_ipv4_prefix(lease.address().prefix)?;
+    let is_lease_segment = |prefix: &ActiveIpv4Prefix| {
         prefix.interface.as_ref() == Some(lease.interface())
-            && prefix.prefix == lease.address().prefix
-    }) {
+            && normalized_ipv4_prefix(prefix.prefix).ok() == Some(segment)
+    };
+    if !active.iter().any(is_lease_segment) {
         return Err(CoreError::new(
             ErrorKind::InvalidState,
             "PANU control source address is not active on the owned interface",
         ));
     }
     // The expected interface may be present alongside an unexpected (or
-    // unidentifiable) interface with the same address. Presence alone is not
-    // sufficient evidence of a unique PANU source.
+    // unidentifiable) interface carrying the same source. Presence alone is not
+    // sufficient evidence of a unique PANU source: anything else active that covers the
+    // lease address, other than a default route, makes it ambiguous.
     if active.iter().any(|prefix| {
-        prefix.prefix.address == lease.address().prefix.address
-            && (prefix.interface.as_ref() != Some(lease.interface())
-                || prefix.prefix != lease.address().prefix)
+        prefix.prefix.prefix_len > 0
+            && ipv4_prefix_contains(prefix.prefix, lease_address)
+            && !is_lease_segment(prefix)
     }) {
         return Err(CoreError::new(
             ErrorKind::InvalidState,
@@ -118,6 +128,18 @@ fn require_live_panu_lease(
         ));
     }
     Ok(())
+}
+
+fn ipv4_prefix_contains(prefix: blueroute_core::IpPrefix, address: IpAddr) -> bool {
+    match (prefix.address, address) {
+        (IpAddr::V4(network), IpAddr::V4(address)) if prefix.prefix_len <= 32 => {
+            let mask = u32::MAX
+                .checked_shl(32 - u32::from(prefix.prefix_len))
+                .unwrap_or(0);
+            u32::from(network) & mask == u32::from(address) & mask
+        }
+        _ => false,
+    }
 }
 
 /// PANU route provenance supplied by the join runtime, not a remote peer.
@@ -900,6 +922,44 @@ mod tests {
                 &active,
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn rig_07_the_live_lease_matches_networkmanagers_normalized_observation() {
+        // What NetworkManager reports for a live PANU lease: the address as its network, the
+        // connected route, and elsewhere a default route.
+        let network = NetworkId::from_bytes([0x55; 16]);
+        let (link, lease, _pool) = fixtures(network);
+        let owned = vec![lease.address().clone()];
+        let segment = normalized_ipv4_prefix(lease.address().prefix).unwrap();
+        assert_ne!(
+            segment,
+            lease.address().prefix,
+            "the fixture lease is a host address"
+        );
+        let active = vec![
+            ActiveIpv4Prefix {
+                interface: Some(link.interface().clone()),
+                prefix: segment,
+            },
+            ActiveIpv4Prefix {
+                interface: Some(NetworkInterfaceHandle::new("wlan0").unwrap()),
+                prefix: blueroute_core::IpPrefix::new("0.0.0.0".parse().unwrap(), 0).unwrap(),
+            },
+        ];
+        require_live_panu_lease(&lease, &owned, &active).unwrap();
+        // The same segment active on another interface is still ambiguous.
+        let mut duplicate = active.clone();
+        duplicate.push(ActiveIpv4Prefix {
+            interface: Some(NetworkInterfaceHandle::new("bnep-foreign").unwrap()),
+            prefix: segment,
+        });
+        assert_eq!(
+            require_live_panu_lease(&lease, &owned, &duplicate)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidState
         );
     }
 

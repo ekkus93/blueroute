@@ -10,8 +10,8 @@ use blueroute_core::{
 };
 use blueroute_linux::{
     BluezBackend, InterfaceAddress, IpNetworkBackend, IpNetworkObservationBackend,
-    NetworkInterfaceHandle, NetworkManagerBackend, NetworkMembershipStore, NetworkStateBackend,
-    PanAttachment, PanBackend, PanRole, PeerHandle,
+    NetworkInterfaceHandle, NetworkManagerBackend, NetworkMembershipStore, PanAttachment, PanRole,
+    PeerHandle, peer_bd_address,
 };
 
 use crate::current_network;
@@ -117,7 +117,8 @@ pub trait JoinRuntime: Send + Sync {
         network: NetworkId,
         host: PeerHandle,
     ) -> JoinNetworkFuture<'_, JoinPanLink>;
-    fn disconnect_panu(&self, link: JoinPanLink) -> JoinNetworkFuture<'_, ()>;
+    /// Disconnect `network`'s PANU link and remove whatever made it.
+    fn disconnect_panu(&self, network: NetworkId, link: JoinPanLink) -> JoinNetworkFuture<'_, ()>;
     fn configure_ip<'a>(
         &'a self,
         network: NetworkId,
@@ -302,9 +303,10 @@ where
         lease: JoinIpLease,
         link: JoinPanLink,
     ) -> (CoreError, bool) {
+        let network = session.network();
         let control = self.runtime.stop_control_session(session).await;
         let address = self.runtime.remove_ip(lease).await;
-        let panu = self.runtime.disconnect_panu(link).await;
+        let panu = self.runtime.disconnect_panu(network, link).await;
         let clean = control.is_ok() && address.is_ok() && panu.is_ok();
         (combine_rollback(primary, control, address, panu), clean)
     }
@@ -315,8 +317,9 @@ where
         lease: JoinIpLease,
         link: JoinPanLink,
     ) -> (CoreError, bool) {
+        let network = lease.address().owner;
         let address = self.runtime.remove_ip(lease).await;
-        let panu = self.runtime.disconnect_panu(link).await;
+        let panu = self.runtime.disconnect_panu(network, link).await;
         let clean = address.is_ok() && panu.is_ok();
         (combine_rollback(primary, Ok(()), address, panu), clean)
     }
@@ -467,7 +470,7 @@ where
                     // before returning Err. There is no lease to prove cleanup
                     // even if the PANU disconnect succeeds. Keep joins blocked
                     // until a separate P6-009 reconciliation proves safety.
-                    let panu = self.runtime.disconnect_panu(link).await;
+                    let panu = self.runtime.disconnect_panu(network, link).await;
                     return Err(combine_rollback(error, Ok(()), Ok(()), panu));
                 }
             };
@@ -477,7 +480,7 @@ where
             // The unknown IP mutation requires explicit reconciliation even
             // after disconnecting the known PANU link.
             if lease.address().owner != network || lease.interface() != link.interface() {
-                let panu = self.runtime.disconnect_panu(link).await;
+                let panu = self.runtime.disconnect_panu(network, link).await;
                 return Err(combine_rollback(
                     CoreError::new(
                         ErrorKind::InvalidState,
@@ -497,7 +500,7 @@ where
                 lease.address().prefix.address,
                 IpAddr::V4(ip) if ip.is_private() && !ip.is_loopback()
             ) {
-                let panu = self.runtime.disconnect_panu(link).await;
+                let panu = self.runtime.disconnect_panu(network, link).await;
                 return Err(combine_rollback(
                     CoreError::new(
                         ErrorKind::InvalidState,
@@ -513,7 +516,7 @@ where
             // deterministic PANU lease. Treat it as an unknown backend side
             // effect rather than attempting foreign-address cleanup.
             if lease.address().prefix != expected_client {
-                let panu = self.runtime.disconnect_panu(link).await;
+                let panu = self.runtime.disconnect_panu(network, link).await;
                 return Err(combine_rollback(
                     CoreError::new(
                         ErrorKind::AddressConflict,
@@ -819,22 +822,108 @@ pub(crate) async fn start_supervised_control(
         .await
 }
 
-/// Find the one candidate host and connect PANU to it. If the returned attachment fails
-/// validation the just-made link is torn down rather than reported as nothing.
-pub(crate) async fn establish_panu_with<Connect, ConnectFuture, Cleanup, CleanupFuture>(
-    locator: &dyn PeerLocator,
+/// Connect `host` as a PANU client of `network` through a NetworkManager profile `network` owns
+/// (RIG-05): NetworkManager makes the link and puts this network's deterministic address on it.
+/// The segment check runs first because the address comes up with the link. The link is
+/// returned as BlueZ sees it, since the control session checks it through BlueZ; when the two
+/// disagree, or the attachment fails validation, the profile is removed again.
+pub(crate) async fn connect_managed_panu(
+    pool: Ipv4AddressPool,
     network: NetworkId,
-    connect: Connect,
-    cleanup: Cleanup,
-) -> Result<JoinPanLink, CoreError>
-where
-    Connect: FnOnce(PeerHandle) -> ConnectFuture,
-    ConnectFuture: Future<Output = Result<PanAttachment, CoreError>>,
-    Cleanup: FnOnce(PanAttachment) -> CleanupFuture,
-    CleanupFuture: Future<Output = Result<(), CoreError>>,
-{
-    let peer = locator.locate(network).await?;
-    connect_located_panu(peer, connect, cleanup).await
+    host: PeerHandle,
+) -> Result<JoinPanLink, CoreError> {
+    let plan = Ipv4StarAddressPlan::for_network(network, pool)?;
+    let network_manager = NetworkManagerBackend::connect_system().await?;
+    ensure_ipv4_segment_available(plan.segment, network_manager.active_ipv4_prefixes().await?)?;
+    let bluez = BluezBackend::connect_system().await?;
+    let network_manager = &network_manager;
+    let bluez = &bluez;
+    connect_located_panu(
+        host,
+        |peer| async move {
+            let interface = network_manager
+                .connect_owned_panu(network, peer_bd_address(&peer)?, plan.first_client)
+                .await?;
+            let error = match bluez.observe_panu(&peer).await {
+                Ok(Some(attachment)) if attachment.interface == interface => {
+                    return Ok(attachment);
+                }
+                Ok(Some(attachment)) => CoreError::with_diagnostic(
+                    ErrorKind::InvalidState,
+                    "BlueZ and NetworkManager disagree about the PANU interface",
+                    format!(
+                        "networkmanager={} bluez={}",
+                        interface.as_str(),
+                        attachment.interface.as_str()
+                    ),
+                ),
+                Ok(None) => CoreError::new(
+                    ErrorKind::PanFailure,
+                    "BlueZ does not show the PANU link NetworkManager reports connected",
+                ),
+                Err(error) => error,
+            };
+            Err(with_cleanup(
+                error,
+                network_manager.remove_owned_panu(network).await,
+            ))
+        },
+        |_attachment| network_manager.remove_owned_panu(network),
+    )
+    .await
+}
+
+/// The lease a managed PANU link carries: this network's deterministic address, which
+/// NetworkManager must show on the link's interface.
+pub(crate) async fn managed_panu_lease(
+    pool: Ipv4AddressPool,
+    network: NetworkId,
+    link: &JoinPanLink,
+) -> Result<JoinIpLease, CoreError> {
+    let plan = Ipv4StarAddressPlan::for_network(network, pool)?;
+    let address = InterfaceAddress {
+        interface: link.interface().clone(),
+        prefix: plan.first_client,
+        owner: network,
+    };
+    if NetworkManagerBackend::connect_system()
+        .await?
+        .addresses()
+        .await?
+        .contains(&address)
+    {
+        Ok(JoinIpLease::new(address))
+    } else {
+        Err(CoreError::with_diagnostic(
+            ErrorKind::NetworkBackendUnavailable,
+            "NetworkManager does not show the BlueRoute address on the PANU link",
+            format!("interface={}", link.interface().as_str()),
+        ))
+    }
+}
+
+/// `error`, noting a second failure in its diagnostic.
+fn with_cleanup_note(error: CoreError, other: Result<(), CoreError>) -> CoreError {
+    match other {
+        Ok(()) => error,
+        Err(other) => CoreError::with_diagnostic(
+            error.kind(),
+            error.message(),
+            format!("the BlueZ disconnect also failed: {other}"),
+        ),
+    }
+}
+
+/// `error`, noting a failed cleanup in its diagnostic.
+fn with_cleanup(error: CoreError, cleanup: Result<(), CoreError>) -> CoreError {
+    match cleanup {
+        Ok(()) => error,
+        Err(cleanup) => CoreError::with_diagnostic(
+            error.kind(),
+            error.message(),
+            format!("also failed to remove the BlueRoute PANU profile: {cleanup}"),
+        ),
+    }
 }
 
 /// Connect PANU to an already located host, tearing down an attachment that fails validation.
@@ -882,28 +971,32 @@ impl JoinRuntime for LinuxJoinRuntime {
 
     fn establish_panu(
         &self,
-        _network: NetworkId,
+        network: NetworkId,
         host: PeerHandle,
     ) -> JoinNetworkFuture<'_, JoinPanLink> {
         Box::pin(async move {
             self.require_open()?;
-            let bluez = BluezBackend::connect_system().await?;
-            connect_located_panu(
-                host,
-                |peer| bluez.connect_panu(peer),
-                |attachment| {
-                    let bluez = &bluez;
-                    async move { bluez.disconnect_matching_panu(&attachment).await }
-                },
-            )
-            .await
+            connect_managed_panu(self.pool, network, host).await
         })
     }
 
-    fn disconnect_panu(&self, link: JoinPanLink) -> JoinNetworkFuture<'_, ()> {
+    fn disconnect_panu(&self, network: NetworkId, link: JoinPanLink) -> JoinNetworkFuture<'_, ()> {
         Box::pin(async move {
-            let bluez = BluezBackend::connect_system().await?;
-            bluez.disconnect_matching_panu(&link.attachment).await
+            // Deleting the owned profile makes NetworkManager disconnect the link; the BlueZ
+            // step then only acts if that exact link is somehow still up.
+            let profile = NetworkManagerBackend::connect_system()
+                .await?
+                .remove_owned_panu(network)
+                .await;
+            let bluez = BluezBackend::connect_system()
+                .await?
+                .disconnect_matching_panu(&link.attachment)
+                .await;
+            match (profile, bluez) {
+                (Ok(()), Ok(())) => Ok(()),
+                (Err(error), bluez) => Err(with_cleanup_note(error, bluez)),
+                (Ok(()), Err(error)) => Err(error),
+            }
         })
     }
 
@@ -912,44 +1005,17 @@ impl JoinRuntime for LinuxJoinRuntime {
         network: NetworkId,
         link: &'a JoinPanLink,
     ) -> JoinNetworkFuture<'a, JoinIpLease> {
-        Box::pin(async move {
-            let plan = Ipv4StarAddressPlan::for_network(network, self.pool)?;
-            let backend = NetworkManagerBackend::connect_system().await?;
-            let active = backend.active_ipv4_prefixes().await?;
-            ensure_ipv4_segment_available(plan.segment, active)?;
-            let address = InterfaceAddress {
-                interface: link.interface().clone(),
-                prefix: plan.first_client,
-                owner: network,
-            };
-            backend.ensure_address(address.clone()).await?;
-            Ok(JoinIpLease::new(address))
-        })
+        // NetworkManager put the address up with the link; confirm it is there.
+        Box::pin(async move { managed_panu_lease(self.pool, network, link).await })
     }
 
     fn remove_ip(&self, lease: JoinIpLease) -> JoinNetworkFuture<'_, ()> {
+        // The address lives on the owned PANU profile; removing it takes the link down too.
         Box::pin(async move {
-            let backend = NetworkManagerBackend::connect_system().await?;
-            let address = lease.address;
-            let remove_address = backend.remove_address(address.clone()).await;
-            let remove_profile = backend
-                .remove_owned_interface(address.owner, address.interface.clone())
-                .await;
-            match (remove_address, remove_profile) {
-                (Ok(()), Ok(())) => Ok(()),
-                (Err(address_error), Ok(())) => Err(address_error),
-                (Ok(()), Err(profile_error)) => Err(profile_error),
-                (Err(address_error), Err(profile_error)) => Err(CoreError::with_diagnostic(
-                    address_error.kind(),
-                    address_error.message(),
-                    format!(
-                        "{}; removing the BlueRoute-owned NetworkManager profile also failed: {profile_error}",
-                        address_error
-                            .diagnostic()
-                            .unwrap_or("no address cleanup diagnostic")
-                    ),
-                )),
-            }
+            NetworkManagerBackend::connect_system()
+                .await?
+                .remove_owned_panu(lease.address.owner)
+                .await
         })
     }
 
@@ -1195,7 +1261,11 @@ mod tests {
             })
         }
 
-        fn disconnect_panu(&self, _link: JoinPanLink) -> JoinNetworkFuture<'_, ()> {
+        fn disconnect_panu(
+            &self,
+            _network: NetworkId,
+            _link: JoinPanLink,
+        ) -> JoinNetworkFuture<'_, ()> {
             Box::pin(async move {
                 self.push(Step::DisconnectPanu);
                 Ok(())
@@ -2452,33 +2522,10 @@ mod tests {
         }
 
         #[test]
-        fn locator_failure_means_no_connection_attempt() {
-            let connects = AtomicUsize::new(0);
-            let locator = FakeLocator(Err(CoreError::new(
-                ErrorKind::InvalidState,
-                "several nearby devices",
-            )));
-            let error = futures_lite::future::block_on(establish_panu_with(
-                &locator,
-                net(),
-                |_| async {
-                    connects.fetch_add(1, Ordering::SeqCst);
-                    Err(CoreError::new(ErrorKind::Internal, "must not connect"))
-                },
-                |_| async { Ok(()) },
-            ))
-            .unwrap_err();
-            assert_eq!(error.kind(), ErrorKind::InvalidState);
-            assert_eq!(connects.load(Ordering::SeqCst), 0);
-        }
-
-        #[test]
         fn the_located_peer_is_connected_and_returned() {
             let host = peer("AA_00_00_00_00_01");
-            let locator = FakeLocator(Ok(host.clone()));
-            let link = futures_lite::future::block_on(establish_panu_with(
-                &locator,
-                net(),
+            let link = futures_lite::future::block_on(connect_located_panu(
+                host.clone(),
                 |peer| async move { Ok(attachment(Some(peer), PanRole::Panu)) },
                 |_| async { Err(CoreError::new(ErrorKind::Internal, "no cleanup expected")) },
             ))
@@ -2495,11 +2542,9 @@ mod tests {
                 attachment(None, PanRole::Panu),
             ] {
                 let cleaned = AtomicUsize::new(0);
-                let locator = FakeLocator(Ok(host.clone()));
                 let bad_for_connect = bad.clone();
-                let error = futures_lite::future::block_on(establish_panu_with(
-                    &locator,
-                    net(),
+                let error = futures_lite::future::block_on(connect_located_panu(
+                    host.clone(),
                     |_| async move { Ok(bad_for_connect) },
                     |seen| {
                         assert_eq!(seen, bad);
@@ -2516,10 +2561,8 @@ mod tests {
         #[test]
         fn a_failed_teardown_of_an_unexpected_link_is_reported() {
             let host = peer("AA_00_00_00_00_01");
-            let locator = FakeLocator(Ok(host.clone()));
-            let error = futures_lite::future::block_on(establish_panu_with(
-                &locator,
-                net(),
+            let error = futures_lite::future::block_on(connect_located_panu(
+                host.clone(),
                 |_| async { Ok(attachment(Some(peer("BB_00_00_00_00_09")), PanRole::Panu)) },
                 |_| async { Err(CoreError::new(ErrorKind::PanFailure, "disconnect refused")) },
             ))

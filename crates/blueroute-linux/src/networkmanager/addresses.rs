@@ -4,9 +4,10 @@
 use super::dbus::{network_error, owned_string, setting_string, settings_proxy};
 use super::inventory::{connection_from_settings, get_settings};
 use super::ownership::{
-    exactly_one_owned_profile, matching_profiles, profile_owner, reject_foreign_active_connection,
-    validate_interface_name,
+    exactly_one_owned_profile, is_panu_profile, matching_profiles, profile_owner,
+    reject_foreign_active_connection, validate_interface_name,
 };
+use super::panu::active_panu_interface;
 use super::profile::{
     activate_profile, add_owned_profile, device_by_interface, reapply_if_active, update_profile,
 };
@@ -27,6 +28,7 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 pub(super) async fn owned_addresses(
     connection: &Connection,
 ) -> Result<Vec<InterfaceAddress>, CoreError> {
+    let connection_bus = connection;
     let paths: Vec<OwnedObjectPath> = settings_proxy(connection)
         .await?
         .call("ListConnections", &())
@@ -45,8 +47,17 @@ pub(super) async fn owned_addresses(
             continue;
         };
         let connection = connection_from_settings(path.as_str(), &settings)?;
-        let Some(interface) = connection.interface else {
-            continue;
+        let interface = match connection.interface {
+            Some(interface) => interface,
+            // A PANU profile names its host, not an interface: its address is on the PAN
+            // interface only while NetworkManager has the link up (RIG-05).
+            None if is_panu_profile(&settings) => {
+                match active_panu_interface(connection_bus, path.as_str()).await? {
+                    Some(interface) => interface,
+                    None => continue,
+                }
+            }
+            None => continue,
         };
         for prefix in address_prefixes(&settings)? {
             addresses.push(InterfaceAddress {

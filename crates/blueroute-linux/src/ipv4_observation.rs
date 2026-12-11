@@ -75,13 +75,27 @@ async fn active_ipv4_prefixes_with_interfaces() -> Result<Vec<ActiveIpv4Prefix>,
                     error,
                 )
             })?;
-        let interface_name: String = device.get_property("Interface").await.map_err(|error| {
+        // The interface that carries the addresses. For most devices it is the device itself,
+        // but a Bluetooth device is named by its remote address and its addresses live on the
+        // PAN interface (RIG-05).
+        let ip_interface: String = device.get_property("IpInterface").await.map_err(|error| {
             network_error(
                 ErrorKind::NetworkBackendUnavailable,
-                "failed to read a NetworkManager device interface name",
+                "failed to read a NetworkManager device IP interface name",
                 error,
             )
         })?;
+        let interface_name = if ip_interface.is_empty() {
+            device.get_property("Interface").await.map_err(|error| {
+                network_error(
+                    ErrorKind::NetworkBackendUnavailable,
+                    "failed to read a NetworkManager device interface name",
+                    error,
+                )
+            })?
+        } else {
+            ip_interface
+        };
         let interface = NetworkInterfaceHandle::new(interface_name).ok();
         let config_path: OwnedObjectPath =
             device.get_property("Ip4Config").await.map_err(|error| {

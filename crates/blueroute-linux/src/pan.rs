@@ -1156,6 +1156,31 @@ async fn local_adapter_address_for_peer(
         .map_err(|error| property_error(ADDRESS_PROPERTY, error))
 }
 
+/// The Bluetooth address of the device a BlueZ peer path names (`.../dev_AA_BB_CC_DD_EE_FF`).
+pub fn peer_bd_address(peer: &PeerHandle) -> Result<[u8; 6], CoreError> {
+    let invalid = || {
+        CoreError::with_diagnostic(
+            ErrorKind::ProtocolError,
+            "Bluetooth peer handle does not name a device address",
+            peer.as_str(),
+        )
+    };
+    let (_, device) = peer.as_str().rsplit_once("/dev_").ok_or_else(invalid)?;
+    let mut address = [0_u8; 6];
+    let mut parts = device.split('_');
+    for byte in &mut address {
+        let part = parts.next().ok_or_else(invalid)?;
+        if part.len() != 2 {
+            return Err(invalid());
+        }
+        *byte = u8::from_str_radix(part, 16).map_err(|_| invalid())?;
+    }
+    if parts.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(address)
+}
+
 fn peer_adapter_path(peer: &PeerHandle) -> Result<&str, CoreError> {
     peer.as_str()
         .rsplit_once("/dev_")
@@ -1496,6 +1521,24 @@ fn pan_error(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_peer_path_yields_its_device_address_and_nothing_else_does() {
+        let peer = |path: &str| PeerHandle::new(path).unwrap();
+        assert_eq!(
+            peer_bd_address(&peer("/org/bluez/hci0/dev_98_5F_41_11_AB_74")).unwrap(),
+            [0x98, 0x5f, 0x41, 0x11, 0xab, 0x74]
+        );
+        for bad in [
+            "/org/bluez/hci0",
+            "/org/bluez/hci0/dev_98_5F_41_11_AB",
+            "/org/bluez/hci0/dev_98_5F_41_11_AB_74_00",
+            "/org/bluez/hci0/dev_98_5F_41_11_AB_7",
+            "/org/bluez/hci0/dev_98_5F_41_11_AB_ZZ",
+        ] {
+            assert!(peer_bd_address(&peer(bad)).is_err(), "{bad}");
+        }
+    }
+
     use super::*;
 
     // LC-INTEGRATION-02 / VERIFY-2: a host device BlueZ has no object for is reported as absent
