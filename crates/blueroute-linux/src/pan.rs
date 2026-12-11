@@ -184,6 +184,38 @@ impl BluezBackend {
         }
     }
 
+    /// Whether BlueZ's cached service list for `peer` includes the network-host (NAP) service.
+    /// `None` when BlueZ has not resolved the device's services at all. The list is recorded
+    /// when the devices pair, so a host paired before it started hosting lacks NAP until the
+    /// two pair again (RIG-21); NetworkManager then offers no Bluetooth device for it.
+    pub async fn offers_nap(&self, peer: &PeerHandle) -> Result<Option<bool>, CoreError> {
+        const NAP_UUID: &str = "00001116-0000-1000-8000-00805f9b34fb";
+        let proxy = Proxy::new(
+            &self.connection,
+            BLUEZ_SERVICE,
+            peer.as_str(),
+            DEVICE_INTERFACE,
+        )
+        .await
+        .map_err(|error| {
+            pan_error(
+                ErrorKind::PanFailure,
+                "failed to access the network host's Bluetooth device",
+                error,
+            )
+        })?;
+        let uuids: Vec<String> = proxy
+            .get_property("UUIDs")
+            .await
+            .map_err(|error| property_error("UUIDs", error))?;
+        if uuids.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(
+            uuids.iter().any(|uuid| uuid.eq_ignore_ascii_case(NAP_UUID)),
+        ))
+    }
+
     /// Disconnect a host's client device entirely and wait until BlueZ reports it disconnected
     /// (RIG-02). Only for a peer whose NAP session the kernel proved was bridged into this
     /// network's bridge: BlueZ offers no per-session disconnect for NAP clients, so every other

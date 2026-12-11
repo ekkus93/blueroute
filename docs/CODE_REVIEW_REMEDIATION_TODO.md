@@ -410,6 +410,13 @@ link loss found eight more defects, all fixed and verified on the rig; see
 - [x] **RIG-16:** The address that comes back with a re-established link is adopted, not a
   conflict.
 - [x] **RIG-18:** The host check restores an owned address removed from the interface by hand.
+- [x] **RIG-19:** A join finds a host discovery has not seen yet, scanning for up to 30 s.
+- [x] **RIG-20:** A hosting daemon no longer re-reads NetworkManager twice every 250 ms
+  (7.8% → 1.0% CPU on the rig).
+- [x] **RIG-21:** A host cached without its network service is reported as "pair again", not as
+  "is it paired?".
+- [x] **RIG-22:** A failed link attempt that provably left nothing behind does not block the next
+  join.
 
 ## CR-CLOSEOUT — Review all findings and reconcile original gates
 

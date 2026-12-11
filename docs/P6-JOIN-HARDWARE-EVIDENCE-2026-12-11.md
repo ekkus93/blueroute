@@ -50,6 +50,10 @@ C ran the client fixes (RIG-10, 11, 13, 16, then 18); H ran the RIG-13 host fix.
 | RIG-13c | The client never read the host's frames: heartbeats piled up unread (Recv-Q 480 → 1440 bytes in 20 s) and a Goodbye was never seen. | The client drains frames every tick (Recv-Q now 0); Goodbye or close ends the session for a reconnect. |
 | RIG-16 | After `bluetoothd` restarted, reconnect failed with "the client address segment is in use by another network": the address that came back with the link was judged against the snapshot taken before. | Observe again after re-establishing the link. Verified: recovery in 5.8 s. |
 | RIG-18 | On a host, an owned address removed with `ip addr del` was never put back: the check read the profile, which still listed it. | Also read the live address from NetworkManager's device configuration. Verified: restored in 5 s. |
+| RIG-19 | A join failed when discovery had not seen the host yet; the operator had to run `discover start` and retry for up to about 40 s. | The locator scans for up to 30 s (rereading every 0.5 s) and always stops the scan (`b302125`). Verified: joined in 4.6 s with discovery off, and discovery was off again afterwards. |
+| RIG-20 | A host with a network used 7.8% CPU with nobody connected: every 250 ms tick re-read NetworkManager's profiles twice over D-Bus. | Accept only when a connection is waiting; supervise once a second (`b302125`). Measured on C: 7.8% → 1.0% hosting, 0.3% → 0.07% idle. With a live session: host (A) 0.58%, client (C) 2.63%. |
+| RIG-21 | A host paired before it started hosting is cached without its network service, so NetworkManager offers no Bluetooth device for it and the join failed with "is it paired?". | Check BlueZ's cached service list first and say to pair again while the host is hosting. |
+| RIG-22 | After that failure, which left nothing behind, every later join was refused ("requires runtime reconciliation") until the daemon restarted. | A failed link attempt frees the next join when NetworkManager has no profile owned by the network and BlueZ shows no network link to the host. Verified: the next join ran and succeeded. |
 
 ## Results with the fixed builds
 
@@ -135,8 +139,9 @@ link, not a BlueRoute defect, but heavy two-way use can interrupt the control se
 - **`network reconnect` while connected** returns a generic failure ("already connected to the
   host") instead of a no-op.
 - **Subcommand `--help`** prints the top-level help.
-- **Idle CPU:** each daemon uses 1.5–2% CPU idle and about 9% with a live session (10 ms polling),
-  which matters for laptops.
+- **CPU (RIG-20, fixed):** measured before the fix at 1.5–2% idle and about 9% with a live
+  session; see the defect table for the numbers after it. The client's control thread still reads
+  every 10 ms, which is most of its remaining 2.6%.
 
 ## Not run
 

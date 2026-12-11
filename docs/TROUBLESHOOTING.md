@@ -42,6 +42,10 @@ The host admits only computers whose key was enrolled with `blueroute peer enrol
 
 A join was refused because the host could not be authenticated: the host's control key did not match the one recorded with `blueroute peer set-join-host`, or the host has not enrolled this computer's key. The CLI says so specifically (JSON `"kind": "peer_authentication"`, exit status 4) and the desktop app explains it in plain words; both come from a typed daemon error (`org.blueroute.Error.PeerAuthenticationFailed`), not from message text. Compare the three values `blueroute peer local-key` prints on the host with what you recorded, and check that the host ran `blueroute peer enroll` with this computer's values. This is not a local permission problem; retrying with `sudo` does not help.
 
+### Join says to pair the two computers again
+
+The joining computer's Bluetooth record of the host was made before the host started its network, so it does not list the host's network service and NetworkManager will not connect to it. With the host's network running, remove the host from this computer's Bluetooth devices and pair the two again, then join. A failed join forgets the host recorded with `blueroute peer set-join-host`, so record it again before retrying.
+
 ### Permission denied
 
 Mutating daemon operations require system authorization. Retry through the supported CLI so the PolicyKit authorization path can run. Read-only commands should not require elevated privileges. Do not run the CLI with `sudo` as a workaround; it can hide the authorization problem and does not replace daemon policy.

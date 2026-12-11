@@ -10,8 +10,8 @@ use blueroute_core::{
 };
 use blueroute_linux::{
     BluezBackend, InterfaceAddress, IpNetworkBackend, IpNetworkObservationBackend,
-    NetworkInterfaceHandle, NetworkManagerBackend, NetworkMembershipStore, PanAttachment, PanRole,
-    PeerHandle, peer_bd_address,
+    NetworkInterfaceHandle, NetworkManagerBackend, NetworkMembershipStore, NetworkStateBackend,
+    PanAttachment, PanRole, PeerHandle, peer_bd_address,
 };
 
 use crate::current_network;
@@ -139,6 +139,18 @@ pub trait JoinRuntime: Send + Sync {
     /// joins stay blocked until reconciliation.
     fn control_session_retired(&self, _network: NetworkId) -> bool {
         false
+    }
+
+    /// After `establish_panu` failed: whether the runtime can prove the attempt left nothing
+    /// behind for `network` (no owned PANU profile, no network link to `host`). Only a proven
+    /// `true` frees the join guard for the next attempt (RIG-22); otherwise later joins stay
+    /// blocked until reconciliation.
+    fn panu_attempt_retired<'a>(
+        &'a self,
+        _network: NetworkId,
+        _host: &'a PeerHandle,
+    ) -> JoinNetworkFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
     }
 
     /// A join committed: retain the live link as an optimization. Leave never depends on it.
@@ -470,7 +482,22 @@ where
             // fails or is canceled. Never release ownership without cleanup.
             transition.mutation_started();
             *runtime_mutated = true;
-            let link = self.runtime.establish_panu(network, host).await?;
+            let link = match self.runtime.establish_panu(network, host.clone()).await {
+                Ok(link) => link,
+                Err(error) => {
+                    // A failed PANU attempt may leave a profile or link behind, so later joins
+                    // stay blocked unless the runtime proves nothing is left (RIG-22: a host
+                    // NetworkManager could not use blocked every later join though nothing
+                    // was left).
+                    if matches!(
+                        self.runtime.panu_attempt_retired(network, &host).await,
+                        Ok(true)
+                    ) {
+                        transition.reconciled();
+                    }
+                    return Err(error);
+                }
+            };
             let lease = match self.runtime.configure_ip(network, &link).await {
                 Ok(lease) => lease,
                 Err(error) => {
@@ -849,6 +876,17 @@ pub(crate) async fn connect_managed_panu(
     let network_manager = NetworkManagerBackend::connect_system().await?;
     ensure_ipv4_segment_available(plan.segment, network_manager.active_ipv4_prefixes().await?)?;
     let bluez = BluezBackend::connect_system().await?;
+    // RIG-21: a host paired before it started hosting is cached without its network service,
+    // and NetworkManager then offers no Bluetooth device for it. Say how to fix that instead
+    // of failing later with a misleading "is it paired?".
+    if bluez.offers_nap(&host).await? == Some(false) {
+        return Err(CoreError::with_diagnostic(
+            ErrorKind::InvalidState,
+            "this computer's record of the host does not include its network service; pair the \
+             two computers again while the host has its network running",
+            format!("host={}", host.as_str()),
+        ));
+    }
     let network_manager = &network_manager;
     let bluez = &bluez;
     connect_located_panu(
@@ -1085,6 +1123,28 @@ impl JoinRuntime for LinuxJoinRuntime {
         matches!(self.supervisors.is_supervised(network), Ok(false))
     }
 
+    /// Observed, not remembered: no NetworkManager profile owned by `network` exists, and BlueZ
+    /// shows no network link to `host`.
+    fn panu_attempt_retired<'a>(
+        &'a self,
+        network: NetworkId,
+        host: &'a PeerHandle,
+    ) -> JoinNetworkFuture<'a, bool> {
+        Box::pin(async move {
+            let network_manager = NetworkManagerBackend::connect_system().await?;
+            let owned = network_manager
+                .network_connections()
+                .await?
+                .iter()
+                .any(|connection| connection.owner == Some(network));
+            if owned {
+                return Ok(false);
+            }
+            let bluez = BluezBackend::connect_system().await?;
+            Ok(bluez.observe_panu(host).await?.is_none())
+        })
+    }
+
     fn adopt_joined(&self, network: NetworkId, link: JoinPanLink, _lease: JoinIpLease) {
         if let Ok(mut retained) = self.retained.lock() {
             retained.insert(network, link.attachment().clone());
@@ -1212,6 +1272,10 @@ mod tests {
         host_not_found: AtomicBool,
         /// What `control_session_retired` reports after a control failure.
         control_retired: AtomicBool,
+        /// The next `establish_panu` fails.
+        fail_panu: AtomicBool,
+        /// What `panu_attempt_retired` reports after a PANU failure.
+        panu_retired: AtomicBool,
     }
 
     impl FakeRuntime {
@@ -1235,6 +1299,8 @@ mod tests {
                 fail_leave_address: AtomicBool::new(false),
                 host_not_found: AtomicBool::new(false),
                 control_retired: AtomicBool::new(false),
+                fail_panu: AtomicBool::new(false),
+                panu_retired: AtomicBool::new(false),
             }
         }
 
@@ -1271,6 +1337,12 @@ mod tests {
         ) -> JoinNetworkFuture<'_, JoinPanLink> {
             Box::pin(async move {
                 self.push(Step::Panu);
+                if self.fail_panu.swap(false, Ordering::SeqCst) {
+                    return Err(CoreError::new(
+                        ErrorKind::PanFailure,
+                        "NetworkManager has no Bluetooth device for the network host",
+                    ));
+                }
                 let peer = PeerHandle::new("/org/bluez/hci0/dev_FA_KE").unwrap();
                 JoinPanLink::new(
                     peer.clone(),
@@ -1341,6 +1413,14 @@ mod tests {
 
         fn control_session_retired(&self, _network: NetworkId) -> bool {
             self.control_retired.load(Ordering::Acquire)
+        }
+
+        fn panu_attempt_retired<'a>(
+            &'a self,
+            _network: NetworkId,
+            _host: &'a PeerHandle,
+        ) -> JoinNetworkFuture<'a, bool> {
+            Box::pin(async move { Ok(self.panu_retired.load(Ordering::Acquire)) })
         }
 
         fn start_control_session<'a>(
@@ -1689,6 +1769,8 @@ mod tests {
                 fail_leave_address: AtomicBool::new(false),
                 host_not_found: AtomicBool::new(false),
                 control_retired: AtomicBool::new(false),
+                fail_panu: AtomicBool::new(false),
+                panu_retired: AtomicBool::new(false),
             };
             let operations = TransactionalJoinNetworkOperations::with_runtime(store, runtime);
 
@@ -1872,6 +1954,38 @@ mod tests {
     }
 
     #[test]
+    fn a_panu_failure_frees_the_next_join_only_when_nothing_was_left() {
+        futures_lite::future::block_on(async {
+            for (retired, second) in [(true, vec![Step::Preflight, Step::Panu]), (false, vec![])] {
+                let (_temp, _, store) = temp_store("panu-retired");
+                let network = NetworkId::from_bytes([0x48; 16]);
+                let runtime = FakeRuntime {
+                    fail_panu: AtomicBool::new(true),
+                    panu_retired: AtomicBool::new(retired),
+                    ..FakeRuntime::successful()
+                };
+                let operations = TransactionalJoinNetworkOperations::with_runtime(store, runtime);
+                let error = operations.join_network(network).await.unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::PanFailure);
+                operations.runtime.fail_panu.store(true, Ordering::SeqCst);
+                let again = operations.join_network(network).await.unwrap_err();
+                if retired {
+                    // RIG-22: proven clean, so the next join runs again.
+                    assert_eq!(again.kind(), ErrorKind::PanFailure);
+                } else {
+                    // Not proven clean: refused before preflight.
+                    assert_eq!(again.kind(), ErrorKind::InvalidState);
+                }
+                assert_eq!(
+                    operations.runtime.steps(),
+                    [vec![Step::Preflight, Step::Panu], second].concat()
+                );
+                assert!(operations.store.load().unwrap().is_empty());
+            }
+        });
+    }
+
+    #[test]
     fn control_failure_removes_ip_then_disconnects_panu() {
         futures_lite::future::block_on(async {
             let (_temp, _, store) = temp_store("control-failure");
@@ -1891,6 +2005,8 @@ mod tests {
                 fail_leave_address: AtomicBool::new(false),
                 host_not_found: AtomicBool::new(false),
                 control_retired: AtomicBool::new(false),
+                fail_panu: AtomicBool::new(false),
+                panu_retired: AtomicBool::new(false),
             };
             let operations = TransactionalJoinNetworkOperations::with_runtime(store, runtime);
 
@@ -2106,6 +2222,8 @@ mod tests {
                 fail_leave_address: AtomicBool::new(false),
                 host_not_found: AtomicBool::new(false),
                 control_retired: AtomicBool::new(false),
+                fail_panu: AtomicBool::new(false),
+                panu_retired: AtomicBool::new(false),
             };
             let operations = TransactionalJoinNetworkOperations::with_runtime(store, runtime);
 
