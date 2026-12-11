@@ -163,6 +163,14 @@ impl ClientReconnector {
         })
     }
 
+    /// After the computer wakes from sleep (P13-005): conditions may have changed (back in range,
+    /// adapter powered again), so a reconnect that gave up starts again. A running reconnect or
+    /// a supervised session already notices a lost link by itself.
+    pub fn resumed(self: &Arc<Self>) -> Result<(), CoreError> {
+        let gave_up = matches!(self.state(), Some(ClientLinkState::GaveUp { .. }));
+        if gave_up { self.retry() } else { Ok(()) }
+    }
+
     /// Called with every published state change (for health reporting).
     pub fn set_observer(&self, observer: Observer) {
         if let Ok(mut slot) = self.observer.lock() {
@@ -1174,6 +1182,27 @@ mod tests {
         // The adapter is powered again: it reconnects by itself.
         fx.runtime.adapter.store(true, Ordering::SeqCst);
         established_after(&fx, 1);
+        let thread = fx.reconnector.take_run_thread().unwrap();
+        fx.reconnector.cleared();
+        thread.join().unwrap();
+        fx.supervisors.stop(net()).unwrap();
+    }
+
+    #[test]
+    fn waking_from_sleep_restarts_a_reconnect_that_gave_up_and_nothing_else() {
+        let fx = live_fixture(vec![transient(), transient(), Ok(())], 2);
+        fx.reconnector.start().unwrap();
+        until(|| matches!(fx.reconnector.state(), Some(ClientLinkState::GaveUp { .. })));
+        fx.reconnector.take_run_thread().unwrap().join().unwrap();
+        assert_eq!(fx.runtime.supervisor_starts.load(Ordering::SeqCst), 0);
+        // P13-005: the computer woke up; conditions may have changed, so it tries again.
+        fx.reconnector.resumed().unwrap();
+        established_after(&fx, 1);
+        // Waking while connected starts nothing new.
+        fx.reconnector.resumed().unwrap();
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(fx.runtime.supervisor_starts.load(Ordering::SeqCst), 1);
+        assert_eq!(fx.reconnector.state(), Some(ClientLinkState::Established));
         let thread = fx.reconnector.take_run_thread().unwrap();
         fx.reconnector.cleared();
         thread.join().unwrap();

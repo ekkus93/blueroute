@@ -2760,9 +2760,13 @@ The test also checks the bridge only ever sends its fixed commands. The UI and b
 
 ## P13-005 — Handle suspend/resume
 
-- [ ] detect sleep/resume if needed.
-- [ ] avoid retry storms.
-- [ ] reconcile on resume.
+- [x] detect sleep/resume if needed. (2026-12-11: logind's `PrepareForSleep(false)`, matched to
+  logind's own name; tested against a stand-in logind on a private bus.)
+- [x] avoid retry storms. (A resume runs one host check and restarts only a client reconnect
+  that gave up; that reconnect is the existing bounded backoff.)
+- [ ] reconcile on resume. (Software done: the host check runs at once and a given-up client
+  reconnect restarts. Stays open until a real suspend/resume is observed on a suspend-capable
+  machine; the rig cannot be suspended.)
 
 **Acceptance**
 

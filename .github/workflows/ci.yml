@@ -122,6 +122,9 @@ jobs:
         run: |
           dbus-run-session -- cargo test -p blueroute-linux --test networkmanager_backend --locked -- --ignored
 
+      - name: Notice a wake from sleep from a stand-in logind (P13-005)
+        run: dbus-run-session -- cargo test -p blueroute-linux --test sleep_watch --locked -- --ignored
+
       - name: Validate CLI typed broker error exits
         run: dbus-run-session -- cargo test -p blueroute --test cli_exit_contract --locked cli_exit_statuses_propagate_typed_broker_failures -- --ignored --exact
 

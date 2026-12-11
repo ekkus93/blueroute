@@ -15,7 +15,8 @@ use blueroute_daemon::{
     system_diagnostics_from_report,
 };
 use blueroute_linux::{
-    NetworkMembershipStore, NodeIdentityStore, SystemCapabilityProbe, SystemSupportLevel,
+    NetworkMembershipStore, NodeIdentityStore, SleepWatch, SystemCapabilityProbe,
+    SystemSupportLevel,
 };
 use blueroute_protocol::session::ControlSessionRegistry;
 use blueroute_protocol::{ApiVersion, DBUS_OBJECT_PATH, DBUS_SERVICE_NAME, DaemonStatus};
@@ -262,7 +263,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             .with_local_control_tls_fingerprint(local_control_tls_identity.fingerprint())
             .with_control_peers(control_peers.clone())
             .with_device_name_store(device_names, device_name);
-    if let Some(reconnector) = client_reconnector {
+    if let Some(reconnector) = &client_reconnector {
         service = service.with_client_reconnector(reconnector.clone());
         // After the observer is installed, so health reflects the first attempt.
         if let Err(error) = reconnector.start() {
@@ -301,14 +302,51 @@ async fn run() -> Result<(), Box<dyn Error>> {
     // Probe live BlueZ/NetworkManager availability without blocking the
     // D-Bus executor. A failed startup host restoration must not be disguised
     // as Healthy merely because services later become reachable.
-    let _health_worker = spawn_daemon_runtime_worker(
+    let health_worker = spawn_daemon_runtime_worker(
         service_for_health,
         SystemCapabilityProbe::new(config)?,
         startup_reconciled,
         Some(host_check),
     )?;
+    spawn_resume_watch(health_worker.waker(), client_reconnector)?;
 
     future::pending::<()>().await;
+    Ok(())
+}
+
+/// After the computer wakes from sleep, check the host now and restart a joined client's
+/// reconnect if it gave up, instead of waiting for the next timer (P13-005). Without logind
+/// (a minimal system) the timers alone still recover, so this only logs once and ends.
+fn spawn_resume_watch(
+    health_check: Option<std::thread::Thread>,
+    reconnector: Option<Arc<ClientReconnector>>,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("blueroute-resume-watch".to_owned())
+        .spawn(move || {
+            let mut watch = match future::block_on(SleepWatch::connect_system()) {
+                Ok(watch) => watch,
+                Err(error) => {
+                    eprintln!("BlueRoute is not watching for sleep and wake: {error}");
+                    return;
+                }
+            };
+            while future::block_on(watch.next_resume()).is_ok() {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({"component": "daemon_runtime", "event": "resumed"})
+                );
+                if let Some(check) = &health_check {
+                    check.unpark();
+                }
+                if let Some(reconnector) = &reconnector
+                    && let Err(error) = reconnector.resumed()
+                {
+                    eprintln!("BlueRoute could not restart reconnecting after wake: {error}");
+                }
+            }
+            eprintln!("BlueRoute stopped watching for sleep and wake");
+        })?;
     Ok(())
 }
 

@@ -51,6 +51,14 @@ pub struct DaemonHealthWorker {
     thread: Option<JoinHandle<()>>,
 }
 
+impl DaemonHealthWorker {
+    /// A handle that runs the next check now instead of at the end of the interval, as after the
+    /// computer wakes from sleep (P13-005).
+    pub fn waker(&self) -> Option<thread::Thread> {
+        self.thread.as_ref().map(|thread| thread.thread().clone())
+    }
+}
+
 impl Drop for DaemonHealthWorker {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);

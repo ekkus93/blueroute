@@ -16,6 +16,7 @@ mod route_executor;
 mod route_projection;
 mod route_reconciliation;
 mod secret_store;
+mod sleep_watch;
 mod tcp_connect;
 
 /// The D-Bus error name of a failed call. zbus keeps most as `MethodError`, but turns the
@@ -104,6 +105,7 @@ pub use route_projection::{
 };
 pub use route_reconciliation::{LinuxRouteReconciliationPlan, plan_linux_route_reconciliation};
 pub use secret_store::SecretFileStore;
+pub use sleep_watch::SleepWatch;
 pub use tcp_connect::{connect_tcp_from_ipv4, connect_tcp_from_ipv4_on_device};
 
 use std::future::Future;

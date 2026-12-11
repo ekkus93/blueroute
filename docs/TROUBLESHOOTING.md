@@ -26,9 +26,13 @@ The daemon reprobes capabilities every 15 seconds, and creating a network checks
 
 ### BlueZ or NetworkManager is unavailable
 
-Check `systemctl status bluetooth.service NetworkManager.service` and `journalctl -b -u bluetooth.service -u NetworkManager.service`. BlueRoute reports missing services as degraded or unsupported and does not silently substitute shell commands or another backend.
+Check `systemctl status bluetooth.service NetworkManager.service` and `journalctl -b -u bluetooth.service -u NetworkManager.service`. BlueRoute reports a stopped Bluetooth service as Error (nothing works until it is back) and missing capabilities as unsupported, and does not silently substitute shell commands or another backend.
 
-On a computer hosting a network, BlueRoute checks itself every 15 seconds. After BlueZ or NetworkManager restarts, it sets the network up again by itself (the log shows `host_runtime_repaired`) and health returns to normal; no BlueRoute restart is needed. If health stays degraded and the log shows `host_runtime_check` with `outcome: failed`, the services are still down or the repair failed; its `failure_class` says which.
+On a computer hosting a network, BlueRoute checks itself every 15 seconds, and at once when the computer wakes from sleep. After BlueZ or NetworkManager restarts, or the adapter is unplugged and plugged in again, it sets the network up again by itself (the log shows `host_runtime_repaired`) and health returns to normal; no BlueRoute restart is needed. If health stays degraded and the log shows `host_runtime_check` with `outcome: failed`, the services are still down or the repair failed; its `failure_class` says which.
+
+### The two computers are no longer paired after the adapter came back
+
+After a Bluetooth adapter is unplugged and plugged in again (or its driver reloaded), BlueZ may ask to confirm a passkey with the other computer. With nobody there to answer, it can drop its stored pairing; BlueRoute never removes pairings itself. Joins and reconnects then fail with the "pair the two computers again" message. Check with `bluetoothctl devices Paired` on both computers; if one side no longer lists the other, remove the other computer from both sides' Bluetooth devices and pair them again while the host's network is running.
 
 ### Pairing fails
 
@@ -61,8 +65,8 @@ Check that discovery sees the expected BlueRoute network and that both nodes hav
 On a host, `blueroute diagnostics show` lists the computers holding an authenticated control session. On a joined client, `blueroute network link` shows the link to the host:
 
 - `connecting` / `waiting`: BlueRoute is retrying with growing delays; nothing to do yet.
-- `needs_attention`: the reason says what to fix (for example a missing host key); fix it, then run `blueroute network reconnect`.
-- `gave_up`: the host was unreachable for every attempt; membership is kept. When the host is back, run `blueroute network reconnect`.
+- `needs_attention`: the reason says what to fix (for example a missing host key); fix it, then run `blueroute network reconnect`. When the reason is that no powered Bluetooth adapter is available, nothing is needed: BlueRoute reconnects by itself once the adapter is back.
+- `gave_up`: the host was unreachable for every attempt; membership is kept. When the host is back, run `blueroute network reconnect`. Waking the computer from sleep also starts it again.
 
 Joining is not available in packaged builds yet, so these states only appear on a test rig. Capture daemon, BlueZ and NetworkManager logs plus capability-probe output for investigation.
 
