@@ -9,8 +9,8 @@ B1's second half needed the first real BlueRoute join between two machines. Gett
 six more defects (RIG-04..09, fixed in `799afef` and `6df2d84`). With them fixed, the client
 joined in 7 s, traffic flowed both ways, and client-side removal **PASSED** both the
 Bluetooth-stopped and Bluetooth-running checks. One check, a PANU link to a third device being
-left alone, could not be exercised with two machines. B2's adapter recovery **PASSED**; the
-connected desktop and TUI were **not run**. CR-QUALIFY-06..08 stay open for those two items.
+left alone, could not be exercised with two machines, so CR-QUALIFY-06 and 08 stay open. B2
+**PASSED**: adapter recovery, and the connected desktop and TUI.
 
 Procedure: [CR-QUALIFY-PROCEDURE.md](CR-QUALIFY-PROCEDURE.md), Part B. Host names and Bluetooth
 addresses are replaced with roles below; NetworkIds are kept.
@@ -190,10 +190,35 @@ refused (`this Linux node does not expose BlueZ NAP capability`). After powering
 `nap` was reported true after 10 s and `network create` succeeded, with the service never
 restarted (`NRestarts=0`). The network was left afterwards.
 
+## B2. Connected desktop and TUI: PASSED
+
+On C, logged in on its X11 desktop: the desktop app (`blueroute-desktop-app`, release build
+with the embedded frontend) and the TUI (`blueroute-tui` in an xterm) side by side, both built
+from trees with no desktop, TUI, client or protocol change since `eb98bd4`, against C's
+`experimental-join` daemon. A root script made each change and logged it with a millisecond
+timestamp; a recorder captured the screen about every 0.25 s and logged when
+`org.blueroute.Service1` appeared or disappeared on the system bus. The operator (Claude) read the
+frames; no person watched the apps.
+
+| Step (command returned at) | Desktop app updated | TUI updated |
+| --- | --- | --- |
+| `network create "UI Check"` (03:22:38.306) | +0.16 s, "UI Check · 1 device" | +0.42 s, new current network |
+| `network leave` (03:22:46.555) | +0.21 s, "You are not part of a network yet." | +0.47 s, "none reported" |
+| `systemctl stop blueroute` (03:22:57.105; bus name gone 57.237) | +0.13 s, "Lost contact … may be out of date" | +0.40 s, "Lost contact; view may be out of date" |
+| `systemctl start blueroute` (03:23:07.204; bus name back 07.446) | +5.1 s, refreshed | +5.4 s, refreshed |
+
+Both reconnected and refreshed with no user action. The 5 s after start is the watchers'
+reconnect backoff (1, 2, 4, 8 s… up to 30 s, `reconnect_delay`), not the daemon: the bus name was
+back 0.24 s after `start`. The procedure sets no limit for this step; after a longer outage the
+refresh can lag a start by up to 30 s.
+
+An earlier run the same morning saw the same timings where it could (leaving "Rig": both within
+0.25 s; restart: refreshed 5.1–5.3 s after `start`), but another window covered both apps and the
+first 4 s after `stop` were not recorded, so the rerun above is the evidence.
+
 ## Not run
 
 - B1: a PANU link to a third device being left alone (needs a third machine).
-- B2: the connected desktop and TUI (needs an observer at both apps).
 - Other adapters, distributions or BlueZ versions. These results hold for this pair only.
 
 ## Other defects seen on the rig (fixed)

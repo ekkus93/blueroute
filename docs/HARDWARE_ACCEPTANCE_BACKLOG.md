@@ -78,8 +78,8 @@ connected) and passed after the fix. Two more rig defects, RIG-01 (host with no 
 Degraded) and RIG-03 (daemon restart while hosting failed with `AddressConflict`), were fixed and
 verified on the rig the same day. The same day the first real two-machine BlueRoute join
 succeeded (experimental-join build, this pair only) after fixing RIG-04..09; client-side removal
-passed with Bluetooth stopped and running, and B2 adapter recovery passed. Still to run: a PANU
-link to a third device being left alone, and the connected desktop and TUI.
+passed with Bluetooth stopped and running, and B2 (adapter recovery, connected desktop and TUI)
+passed. Still to run: a PANU link to a third device being left alone.
 
 ## P6-009 joined-client restart checklist (S6, NOT STARTED)
 

@@ -337,7 +337,7 @@ explicitly recorded; software success alone does not complete CR-F5 or CR-CLOSEO
   foreign/default state is preserved, and the forwarding baseline is respected with its lease.
 - [ ] **CR-QUALIFY-06:** On an explicitly designated Bluetooth test rig, qualify owned PAN
   attachment/registration teardown and compare foreign Bluetooth/network state before/after.
-- [ ] **CR-QUALIFY-07:** Record real adapter recovery and connected-UI observation where those
+- [x] **CR-QUALIFY-07:** Record real adapter recovery and connected-UI observation where those
   hardware claims are made; distinguish them from fake-runtime capability tests.
 - [ ] **CR-QUALIFY-08:** Store reproducible evidence and unresolved cases in a versioned record
   linked here and in the hardware tracker. If equipment is deferred, keep this task open.
@@ -382,8 +382,10 @@ half. CR-QUALIFY-06 stays open for B1's joined-client half; 07 and 08 stay open.
 **Part B, B1 joined client and B2 (2026-12-11).** Same record. The first real two-machine join
 found RIG-04..09, all fixed (`799afef`, `6df2d84`) and verified on the rig: the client joined in
 7 s, traffic flowed both ways, and client-side removal failed with Bluetooth stopped and succeeded
-with it running. B2 adapter recovery passed. Still open: a PANU link to a third device being left
-alone (needs a third machine) and the connected desktop/TUI check, so CR-QUALIFY-06..08 stay open.
+with it running. B2 passed: adapter recovery, and the connected desktop and TUI (create and leave
+shown within 0.5 s, lost contact within 0.4 s, refresh after restart without user action), so
+CR-QUALIFY-07 is met. Still open: a PANU link to a third device being left alone (needs a third
+machine), so CR-QUALIFY-06 and 08 stay open.
 
 - [x] **RIG-04:** A join before the host is seen must not block later joins: the host lookup runs
   in the read-only preflight.
