@@ -2,12 +2,12 @@
 //! address encoding.
 
 use super::dbus::{device_proxy, network_error, owned_string, setting_string, settings_proxy};
-use super::inventory::{connection_from_settings, get_settings};
+use super::inventory::{connection_from_settings, get_settings, list_devices};
 use super::ownership::{
     exactly_one_owned_profile, is_panu_profile, matching_profiles, profile_owner,
     reject_foreign_active_connection, validate_interface_name,
 };
-use super::panu::active_panu_interface;
+use super::panu::{active_panu_interface, ip_interface};
 use super::profile::{
     activate_profile, add_owned_profile, device_by_interface, reapply_if_active, update_profile,
 };
@@ -151,6 +151,24 @@ pub(super) async fn remove_address(
     wait_for_address(connection, address, false).await
 }
 
+/// The NetworkManager device whose IP traffic runs on `interface`. A bridge is named after its
+/// interface, but a Bluetooth PAN device is named after the peer's Bluetooth address and carries
+/// its IP on a separate interface (`IpInterface`, e.g. `enx…`), so look at that too (RIG-24).
+async fn device_carrying(
+    connection: &Connection,
+    interface: &crate::NetworkInterfaceHandle,
+) -> Result<Option<crate::NetworkDevice>, CoreError> {
+    if let Some(device) = device_by_interface(connection, interface).await? {
+        return Ok(Some(device));
+    }
+    for device in list_devices(connection).await? {
+        if ip_interface(connection, &device).await?.as_ref() == Some(interface) {
+            return Ok(Some(device));
+        }
+    }
+    Ok(None)
+}
+
 /// Whether `address` is configured on its interface right now, as NetworkManager observes the
 /// kernel (the device's `Ip4Config`/`Ip6Config`). A BlueRoute profile can still list an
 /// address that someone removed from the interface by hand (RIG-18); this sees that.
@@ -158,7 +176,7 @@ pub(super) async fn address_is_live(
     connection: &Connection,
     address: &InterfaceAddress,
 ) -> Result<bool, CoreError> {
-    let Some(device) = device_by_interface(connection, &address.interface).await? else {
+    let Some(device) = device_carrying(connection, &address.interface).await? else {
         return Ok(false);
     };
     let property = if address.prefix.address.is_ipv4() {
@@ -181,7 +199,7 @@ pub(super) async fn address_is_live(
         return Ok(false);
     }
     let entries: Vec<HashMap<String, OwnedValue>> =
-        zbus::Proxy::new(connection, NM_SERVICE, config.as_str(), property.1)
+        crate::uncached_proxy(connection, NM_SERVICE, config.as_str(), property.1)
             .await
             .map_err(|error| {
                 network_error(

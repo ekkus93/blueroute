@@ -45,7 +45,7 @@ pub(super) async fn ensure_networkmanager_available(
 }
 
 pub(super) async fn network_manager_proxy(connection: &Connection) -> Result<Proxy<'_>, CoreError> {
-    Proxy::new(connection, NM_SERVICE, NM_PATH, NM_INTERFACE)
+    crate::uncached_proxy(connection, NM_SERVICE, NM_PATH, NM_INTERFACE)
         .await
         .map_err(|error| {
             network_error(
@@ -57,7 +57,7 @@ pub(super) async fn network_manager_proxy(connection: &Connection) -> Result<Pro
 }
 
 pub(super) async fn settings_proxy(connection: &Connection) -> Result<Proxy<'_>, CoreError> {
-    Proxy::new(connection, NM_SERVICE, SETTINGS_PATH, SETTINGS_INTERFACE)
+    crate::uncached_proxy(connection, NM_SERVICE, SETTINGS_PATH, SETTINGS_INTERFACE)
         .await
         .map_err(|error| {
             network_error(
@@ -72,7 +72,7 @@ pub(super) async fn settings_connection_proxy<'a>(
     connection: &'a Connection,
     path: &'a str,
 ) -> Result<Proxy<'a>, CoreError> {
-    Proxy::new(connection, NM_SERVICE, path, SETTINGS_CONNECTION_INTERFACE)
+    crate::uncached_proxy(connection, NM_SERVICE, path, SETTINGS_CONNECTION_INTERFACE)
         .await
         .map_err(|error| {
             network_error(
@@ -87,7 +87,7 @@ pub(super) async fn device_proxy<'a>(
     connection: &'a Connection,
     path: &'a str,
 ) -> Result<Proxy<'a>, CoreError> {
-    Proxy::new(connection, NM_SERVICE, path, DEVICE_INTERFACE)
+    crate::uncached_proxy(connection, NM_SERVICE, path, DEVICE_INTERFACE)
         .await
         .map_err(|error| {
             network_error(
@@ -102,7 +102,7 @@ pub(super) async fn active_connection_proxy<'a>(
     connection: &'a Connection,
     path: &'a str,
 ) -> Result<Proxy<'a>, CoreError> {
-    Proxy::new(connection, NM_SERVICE, path, ACTIVE_CONNECTION_INTERFACE)
+    crate::uncached_proxy(connection, NM_SERVICE, path, ACTIVE_CONNECTION_INTERFACE)
         .await
         .map_err(|error| {
             network_error(

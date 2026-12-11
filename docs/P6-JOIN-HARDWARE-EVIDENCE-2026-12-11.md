@@ -54,6 +54,8 @@ C ran the client fixes (RIG-10, 11, 13, 16, then 18); H ran the RIG-13 host fix.
 | RIG-20 | A host with a network used 7.8% CPU with nobody connected: every 250 ms tick re-read NetworkManager's profiles twice over D-Bus. | Accept only when a connection is waiting; supervise once a second (`b302125`). Measured on C: 7.8% → 1.0% hosting, 0.3% → 0.07% idle. With a live session: host (A) 0.58%, client (C) 2.63%. |
 | RIG-21 | A host paired before it started hosting is cached without its network service, so NetworkManager offers no Bluetooth device for it and the join failed with "is it paired?". | Check BlueZ's cached service list first and say to pair again while the host is hosting. |
 | RIG-22 | After that failure, which left nothing behind, every later join was refused ("requires runtime reconciliation") until the daemon restarted. | A failed link attempt frees the next join when NetworkManager has no profile owned by the network and BlueZ shows no network link to the host. Verified: the next join ran and succeeded. |
+| RIG-23 | A joined client still used about 2.5% CPU (C). Profiling each 1 s supervision tick showed 23 ms of CPU, 19 ms of it rereading every NetworkManager profile to prove the address lease. | Reread NetworkManager every 5 s; the approval, BlueZ link, frame and heartbeat checks stay at 1 s. Open the bus connections once per session, and build proxies without zbus's property cache (it subscribed to and fetched every property on each first read). Measured on C: 2.53–2.58% (`b302125`) → 1.33–2.30% over four samples. |
+| RIG-24 | A client whose address was removed from the live link by hand stopped at `needs_attention`, and `network reconnect` did not help: the check took the profile's address as live, and the device lookup compared the PAN interface with NetworkManager's Bluetooth device name (the host's address), so it could not see the live address either. | Count only live addresses (matching the device's `IpInterface` too), and activate the owned profile again when it runs without its address. Verified: restored after a daemon restart in 4 s; removed while connected, back and re-established within 8 s. |
 
 ## Results with the fixed builds
 
@@ -139,9 +141,10 @@ link, not a BlueRoute defect, but heavy two-way use can interrupt the control se
 - **`network reconnect` while connected** returns a generic failure ("already connected to the
   host") instead of a no-op.
 - **Subcommand `--help`** prints the top-level help.
-- **CPU (RIG-20, fixed):** measured before the fix at 1.5–2% idle and about 9% with a live
-  session; see the defect table for the numbers after it. The client's control thread still reads
-  every 10 ms, which is most of its remaining 2.6%.
+- **CPU (RIG-20, RIG-23, fixed):** measured before the fixes at 1.5–2% idle and about 9% with a
+  live session; see the defect table for the numbers after them. The 10 ms frame read once a second
+  is not a cost (1.4 ms of CPU per tick); the client's remaining cost is mostly parsing
+  NetworkManager's replies.
 
 ## Not run
 

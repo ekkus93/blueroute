@@ -3,10 +3,10 @@ use std::net::IpAddr;
 use std::str::FromStr;
 
 use blueroute_core::{CoreError, ErrorKind, IpPrefix, normalized_ipv4_prefix};
+use zbus::Connection;
 use zbus::fdo::DBusProxy;
 use zbus::names::BusName;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
-use zbus::{Connection, Proxy};
 
 use crate::{
     ActiveIpv4Prefix, BackendFuture, IpNetworkObservationBackend, NetworkInterfaceHandle,
@@ -47,7 +47,7 @@ async fn active_ipv4_prefixes_with_interfaces() -> Result<Vec<ActiveIpv4Prefix>,
         )
     })?;
     ensure_networkmanager_available(&connection).await?;
-    let manager = Proxy::new(&connection, NM_SERVICE, NM_PATH, NM_INTERFACE)
+    let manager = crate::uncached_proxy(&connection, NM_SERVICE, NM_PATH, NM_INTERFACE)
         .await
         .map_err(|error| {
             network_error(
@@ -66,15 +66,16 @@ async fn active_ipv4_prefixes_with_interfaces() -> Result<Vec<ActiveIpv4Prefix>,
 
     let mut prefixes = Vec::new();
     for path in paths {
-        let device = Proxy::new(&connection, NM_SERVICE, path.as_str(), DEVICE_INTERFACE)
-            .await
-            .map_err(|error| {
-                network_error(
-                    ErrorKind::NetworkBackendUnavailable,
-                    "failed to access a NetworkManager device for IPv4 conflict detection",
-                    error,
-                )
-            })?;
+        let device =
+            crate::uncached_proxy(&connection, NM_SERVICE, path.as_str(), DEVICE_INTERFACE)
+                .await
+                .map_err(|error| {
+                    network_error(
+                        ErrorKind::NetworkBackendUnavailable,
+                        "failed to access a NetworkManager device for IPv4 conflict detection",
+                        error,
+                    )
+                })?;
         // The interface that carries the addresses. For most devices it is the device itself,
         // but a Bluetooth device is named by its remote address and its addresses live on the
         // PAN interface (RIG-05).
@@ -108,7 +109,7 @@ async fn active_ipv4_prefixes_with_interfaces() -> Result<Vec<ActiveIpv4Prefix>,
         if config_path.as_str() == "/" {
             continue;
         }
-        let config = Proxy::new(
+        let config = crate::uncached_proxy(
             &connection,
             NM_SERVICE,
             config_path.as_str(),

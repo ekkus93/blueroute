@@ -13,8 +13,8 @@ use async_io::Timer;
 use blueroute_core::{CoreError, ErrorKind};
 use futures_lite::future::race;
 use std::sync::{Arc, Mutex};
+use zbus::Connection;
 use zbus::zvariant::OwnedObjectPath;
-use zbus::{Connection, Proxy};
 
 #[derive(Debug, Default)]
 pub(super) struct PairingControl {
@@ -207,7 +207,7 @@ async fn ensure_pairing_agent(
             pairing_agent_registration_error("serve the BlueRoute pairing agent", error)
         })?;
 
-    let manager = Proxy::new(
+    let manager = crate::uncached_proxy(
         connection,
         BLUEZ_SERVICE,
         BLUEZ_AGENT_MANAGER_PATH,
@@ -257,7 +257,7 @@ fn pairing_agent_registration_error(
 }
 
 async fn request_default_pairing_agent(connection: &Connection) -> Result<(), CoreError> {
-    let manager = Proxy::new(
+    let manager = crate::uncached_proxy(
         connection,
         BLUEZ_SERVICE,
         BLUEZ_AGENT_MANAGER_PATH,
@@ -284,7 +284,7 @@ async fn request_default_pairing_agent(connection: &Connection) -> Result<(), Co
 }
 
 async fn unregister_pairing_agent(connection: &Connection) -> Result<(), CoreError> {
-    let manager = Proxy::new(
+    let manager = crate::uncached_proxy(
         connection,
         BLUEZ_SERVICE,
         BLUEZ_AGENT_MANAGER_PATH,
@@ -331,7 +331,7 @@ pub(super) async fn begin_incoming_pairing(
         ));
     }
 
-    let proxy = Proxy::new(
+    let proxy = crate::uncached_proxy(
         connection,
         BLUEZ_SERVICE,
         adapter.as_str(),
@@ -389,7 +389,7 @@ pub(super) async fn end_incoming_pairing(
     control.end_incoming(&window.adapter)?;
 
     let mut first_error = None;
-    match Proxy::new(
+    match crate::uncached_proxy(
         connection,
         BLUEZ_SERVICE,
         window.adapter.as_str(),
@@ -509,7 +509,7 @@ pub(super) async fn pair_peer(
 
     ensure_pairing_agent(connection, control).await?;
     let _permit = control.begin(peer)?;
-    let proxy = Proxy::new(connection, BLUEZ_SERVICE, peer.as_str(), DEVICE_INTERFACE)
+    let proxy = crate::uncached_proxy(connection, BLUEZ_SERVICE, peer.as_str(), DEVICE_INTERFACE)
         .await
         .map_err(pairing_error)?;
 
@@ -617,7 +617,7 @@ pub(super) async fn set_peer_trusted(
         return Ok(());
     }
 
-    let proxy = Proxy::new(connection, BLUEZ_SERVICE, peer.as_str(), DEVICE_INTERFACE)
+    let proxy = crate::uncached_proxy(connection, BLUEZ_SERVICE, peer.as_str(), DEVICE_INTERFACE)
         .await
         .map_err(trust_error)?;
     proxy

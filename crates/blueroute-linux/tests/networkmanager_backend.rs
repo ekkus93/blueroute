@@ -1053,6 +1053,27 @@ fn scenario_a_client_link_brings_back_the_bluetooth_device_networkmanager_droppe
             .unwrap();
         assert!(calls_then_clear(&fake).is_empty());
 
+        // RIG-24: the address removed from the live link by hand is seen as gone (the device is
+        // named by the host's Bluetooth address, its IP runs on bnep0), and connecting again
+        // activates the profile again, which puts it back.
+        let lease = InterfaceAddress {
+            interface: link.clone(),
+            prefix: client_prefix(),
+            owner: a,
+        };
+        assert!(backend.address_is_live(&lease).await.unwrap());
+        fake.remove_live_addresses_by_hand(&device);
+        assert!(!backend.address_is_live(&lease).await.unwrap());
+        backend
+            .connect_owned_panu(a, HOST, client_prefix())
+            .await
+            .unwrap();
+        assert_eq!(
+            calls_then_clear(&fake),
+            vec![("ActivateConnection", ours.clone())]
+        );
+        assert!(backend.address_is_live(&lease).await.unwrap());
+
         // Removing the owned profile disconnects, and NetworkManager drops its device again.
         backend.remove_owned_panu(a).await.unwrap();
         assert_eq!(calls_then_clear(&fake), vec![("Delete", ours.clone())]);

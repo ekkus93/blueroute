@@ -17,7 +17,7 @@ use zbus::fdo::{DBusProxy, ManagedObjects, ObjectManagerProxy};
 use zbus::message::Type as MessageType;
 use zbus::names::{BusName, OwnedInterfaceName};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
-use zbus::{Connection, MatchRule, Message, MessageStream, Proxy};
+use zbus::{Connection, MatchRule, Message, MessageStream};
 
 const BLUEZ_SERVICE: &str = "org.bluez";
 
@@ -322,7 +322,7 @@ async fn call_discovery_method(
         ));
     }
 
-    let proxy = Proxy::new(
+    let proxy = crate::uncached_proxy(
         connection,
         BLUEZ_SERVICE,
         current.handle.as_str(),

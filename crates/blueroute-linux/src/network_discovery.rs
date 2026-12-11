@@ -377,7 +377,7 @@ async fn advertising_manager_proxy<'a>(
     backend: &'a BluezBackend,
     adapter: &'a AdapterHandle,
 ) -> Result<Proxy<'a>, CoreError> {
-    Proxy::new(
+    crate::uncached_proxy(
         &backend.connection,
         BLUEZ_SERVICE,
         adapter.as_str(),

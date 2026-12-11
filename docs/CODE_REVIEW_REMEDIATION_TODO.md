@@ -417,6 +417,10 @@ link loss found eight more defects, all fixed and verified on the rig; see
   "is it paired?".
 - [x] **RIG-22:** A failed link attempt that provably left nothing behind does not block the next
   join.
+- [x] **RIG-23:** A joined client rereads NetworkManager every 5 s, not every second, on reused
+  bus connections (2.5% → 1.3–2.3% CPU on the rig).
+- [x] **RIG-24:** A client restores an owned address removed from its live link, instead of
+  stopping at `needs_attention`.
 
 ## CR-CLOSEOUT — Review all findings and reconcile original gates
 

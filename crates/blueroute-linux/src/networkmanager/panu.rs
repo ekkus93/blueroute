@@ -12,6 +12,7 @@
 //! deleted the owned profile there may be no device at all, so the profile is created first and
 //! the device is awaited afterwards (RIG-10).
 
+use super::addresses::address_is_live;
 use super::dbus::{
     device_proxy, network_error, network_manager_proxy, object_path, settings_connection_proxy,
     settings_proxy,
@@ -26,7 +27,7 @@ use super::{
     ADD_CONNECTION2_BLOCK_AUTOCONNECT, ADD_CONNECTION2_TO_DISK, APPLY_TIMEOUT,
     DEVICE_TYPE_BLUETOOTH, NmSettings, PANU_ACTIVATE_TIMEOUT, RECONCILE_INTERVAL,
 };
-use crate::{NetworkConnectionHandle, NetworkDevice, NetworkInterfaceHandle};
+use crate::{InterfaceAddress, NetworkConnectionHandle, NetworkDevice, NetworkInterfaceHandle};
 use async_io::Timer;
 use blueroute_core::{CoreError, ErrorKind, IpPrefix, NetworkId};
 use std::collections::HashMap;
@@ -113,7 +114,7 @@ pub(super) async fn connect_owned_panu(
         // The owned profile now names the host, so NetworkManager (re)creates its device for it.
         let device = wait_for_bluetooth_device(connection, host).await?;
         reject_foreign_active_connection(connection, &device, owner).await?;
-        activate_and_wait(connection, &path, host).await
+        activate_and_wait(connection, &path, host, owner, address).await
     };
     match connected.await {
         Ok(interface) => Ok(interface),
@@ -186,10 +187,12 @@ async fn activate_and_wait(
     connection: &Connection,
     path: &str,
     host: [u8; 6],
+    owner: NetworkId,
+    address: IpPrefix,
 ) -> Result<NetworkInterfaceHandle, CoreError> {
     let mut attempt = 1;
     loop {
-        match activate_once(connection, path, host).await {
+        match activate_once(connection, path, host, owner, address).await {
             Ok(interface) => return Ok(interface),
             Err(Activation::Failed(_)) if attempt < PANU_ACTIVATION_ATTEMPTS => attempt += 1,
             Err(Activation::Failed(error) | Activation::Error(error)) => return Err(error),
@@ -209,13 +212,38 @@ impl From<CoreError> for Activation {
     }
 }
 
+/// Whether the owned address is on the PAN interface `device` carries right now.
+async fn carries_address(
+    connection: &Connection,
+    device: &NetworkDevice,
+    owner: NetworkId,
+    address: IpPrefix,
+) -> Result<bool, CoreError> {
+    let Some(interface) = ip_interface(connection, device).await? else {
+        return Ok(false);
+    };
+    address_is_live(
+        connection,
+        &InterfaceAddress {
+            interface,
+            prefix: address,
+            owner,
+        },
+    )
+    .await
+}
+
 async fn activate_once(
     connection: &Connection,
     path: &str,
     host: [u8; 6],
+    owner: NetworkId,
+    address: IpPrefix,
 ) -> Result<NetworkInterfaceHandle, Activation> {
     let device = bluetooth_device(connection, host).await?;
-    if !device_runs(&device, path) {
+    // Already running our profile counts only with its address on the link: NetworkManager does
+    // not put back an address removed by hand, but activating the profile again does (RIG-24).
+    if !device_runs(&device, path) || !carries_address(connection, &device, owner, address).await? {
         let connection_path = object_path(path)?;
         let device_path = object_path(device.handle.as_str())?;
         let root = object_path("/")?;
@@ -237,6 +265,7 @@ async fn activate_once(
         if device_runs(&device, path)
             && device.state == DEVICE_STATE_ACTIVATED
             && let Some(interface) = ip_interface(connection, &device).await?
+            && carries_address(connection, &device, owner, address).await?
         {
             return Ok(interface);
         }
@@ -327,7 +356,7 @@ fn device_runs(device: &NetworkDevice, path: &str) -> bool {
         == Some(path)
 }
 
-async fn ip_interface(
+pub(super) async fn ip_interface(
     connection: &Connection,
     device: &NetworkDevice,
 ) -> Result<Option<NetworkInterfaceHandle>, CoreError> {

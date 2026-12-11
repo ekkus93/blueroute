@@ -66,12 +66,14 @@ impl ClientRuntime for SystemClientRuntime {
     ) -> BackendFuture<'_, ObservedClient> {
         Box::pin(async move {
             let network_manager = NetworkManagerBackend::connect_system().await?;
-            let owned_addresses: Vec<InterfaceAddress> = network_manager
-                .addresses()
-                .await?
-                .into_iter()
-                .filter(|address| address.owner == network)
-                .collect();
+            let mut owned_addresses: Vec<InterfaceAddress> = Vec::new();
+            for address in network_manager.addresses().await? {
+                // A profile can still list an address removed from the interface by hand; only
+                // a live one is this link's lease (RIG-24, as RIG-18 on a host).
+                if address.owner == network && network_manager.address_is_live(&address).await? {
+                    owned_addresses.push(address);
+                }
+            }
             let owned_profile = network_manager
                 .network_connections()
                 .await?

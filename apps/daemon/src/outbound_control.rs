@@ -317,11 +317,55 @@ fn retain_after_post_auth_checks<T>(
  * generation. This is a reusable supervision seam; the daemon's outbound
  * PANU worker and reconnect orchestration are not yet wired to call it.
  */
+/// How often a supervised PANU session rereads NetworkManager to prove its address lease is still
+/// live. Reading every profile's settings cost about 19 ms of CPU on the rig's client, 80% of a
+/// supervision tick; once a second that was most of a joined client's 3–4% idle CPU (RIG-23).
+/// The approval, BlueZ link, frame and heartbeat checks still run every second.
+const LEASE_OBSERVATION_INTERVAL: Duration = Duration::from_secs(5);
+
+/// The system-bus connections a supervised PANU session observes NetworkManager and BlueZ
+/// through, opened once per session instead of every tick. Any failed tick drops them, so the
+/// next session starts on fresh connections and rereads NetworkManager at once.
+pub struct PanuObservationBackends {
+    network_manager: NetworkManagerBackend,
+    bluez: BluezBackend,
+    lease_observed_at: Option<Instant>,
+}
+
+impl PanuObservationBackends {
+    fn connect() -> Result<Self, CoreError> {
+        Ok(Self {
+            network_manager: future::block_on(NetworkManagerBackend::connect_system())?,
+            bluez: future::block_on(BluezBackend::connect_system())?,
+            lease_observed_at: None,
+        })
+    }
+}
+
+fn lease_observation_due(observed_at: Option<Instant>, now: Instant) -> bool {
+    observed_at.is_none_or(|last| now.saturating_duration_since(last) >= LEASE_OBSERVATION_INTERVAL)
+}
+
 pub fn supervise_registered_panu_control_session(
     session: &mut RegisteredControlSession<'_>,
     route: PanuControlRoute<'_>,
     trust: &DurablePeerTrustOperations,
     expected: &PinnedControlTlsPeer,
+    backends: &mut Option<PanuObservationBackends>,
+) -> Result<(), CoreError> {
+    let result = supervise_with_backends(session, route, trust, expected, backends);
+    if result.is_err() {
+        *backends = None;
+    }
+    result
+}
+
+fn supervise_with_backends(
+    session: &mut RegisteredControlSession<'_>,
+    route: PanuControlRoute<'_>,
+    trust: &DurablePeerTrustOperations,
+    expected: &PinnedControlTlsPeer,
+    backends: &mut Option<PanuObservationBackends>,
 ) -> Result<(), CoreError> {
     cancel_on_failed_supervision(
         session,
@@ -342,12 +386,31 @@ pub fn supervise_registered_panu_control_session(
                     error.to_string(),
                 )
             })?;
-            let backend = future::block_on(NetworkManagerBackend::connect_system())?;
-            let owned = future::block_on(backend.addresses())?;
-            let active = future::block_on(backend.active_ipv4_prefixes_with_interfaces())?;
-            require_live_panu_lease(route.lease, &owned, &active)?;
-            let bluez = future::block_on(BluezBackend::connect_system())?;
-            future::block_on(bluez.require_matching_panu(route.link.attachment()))?;
+            if backends.is_none() {
+                *backends = Some(PanuObservationBackends::connect()?);
+            }
+            let Some(observed) = backends.as_mut() else {
+                return Err(CoreError::new(
+                    ErrorKind::InvalidState,
+                    "PANU observation backends are not connected",
+                ));
+            };
+            let now = Instant::now();
+            if lease_observation_due(observed.lease_observed_at, now) {
+                let owned = future::block_on(observed.network_manager.addresses())?;
+                let active = future::block_on(
+                    observed
+                        .network_manager
+                        .active_ipv4_prefixes_with_interfaces(),
+                )?;
+                require_live_panu_lease(route.lease, &owned, &active)?;
+                observed.lease_observed_at = Some(now);
+            }
+            future::block_on(
+                observed
+                    .bluez
+                    .require_matching_panu(route.link.attachment()),
+            )?;
             // Approval may change during backend observations. Check again
             // before the caller is permitted to perform more session I/O.
             trust.require_approved_pinned_tls_peer(
@@ -400,6 +463,7 @@ pub fn run_registered_panu_supervision_until_stopped(
 ) -> Result<(), CoreError> {
     let mut last_heartbeat = Instant::now();
     let admitted = last_heartbeat;
+    let mut backends = None;
     run_bounded_supervision_until_stopped(
         session,
         stop,
@@ -414,6 +478,7 @@ pub fn run_registered_panu_supervision_until_stopped(
                 },
                 trust,
                 expected,
+                &mut backends,
             )?;
             // A stop requested during a blocking backend observation must
             // never cause another outbound TLS write.
@@ -612,6 +677,21 @@ fn run_bounded_supervision_until_stopped<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lease_is_reread_at_first_and_then_every_interval() {
+        let due = lease_observation_due;
+        let start = Instant::now();
+        assert!(due(None, start));
+        assert!(!due(Some(start), start + Duration::from_secs(1)));
+        assert!(!due(
+            Some(start),
+            start + LEASE_OBSERVATION_INTERVAL - Duration::from_millis(1)
+        ));
+        assert!(due(Some(start), start + LEASE_OBSERVATION_INTERVAL));
+        // A clock that appears to go backwards never forces or skips work unexpectedly.
+        assert!(!due(Some(start + Duration::from_secs(1)), start));
+    }
     use blueroute_linux::{
         InterfaceAddress, NetworkInterfaceHandle, NetworkMembershipStore, PanAttachment, PanRole,
         PeerHandle,

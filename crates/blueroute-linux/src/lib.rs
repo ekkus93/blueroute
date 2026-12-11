@@ -18,6 +18,33 @@ mod route_reconciliation;
 mod secret_store;
 mod tcp_connect;
 
+/// A proxy for one-off calls and property reads. zbus caches properties by default: the first
+/// read subscribes to change signals and fetches every property, and dropping the proxy
+/// unsubscribes. Nothing here watches property changes, so that was pure bus traffic on every
+/// observation (RIG-23).
+pub(crate) async fn uncached_proxy<'a, D, P, I>(
+    connection: &zbus::Connection,
+    destination: D,
+    path: P,
+    interface: I,
+) -> zbus::Result<zbus::Proxy<'a>>
+where
+    D: TryInto<zbus::names::BusName<'a>>,
+    D::Error: Into<zbus::Error>,
+    P: TryInto<zbus::zvariant::ObjectPath<'a>>,
+    P::Error: Into<zbus::Error>,
+    I: TryInto<zbus::names::InterfaceName<'a>>,
+    I::Error: Into<zbus::Error>,
+{
+    zbus::proxy::Builder::new(connection)
+        .destination(destination)?
+        .path(path)?
+        .interface(interface)?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+}
+
 pub use bluez::BluezBackend;
 pub use bnep::{
     BNEP_ROLE_NAP, BnepControl, BnepSession, BridgedClient, KernelBnep, disconnect_bridged_clients,

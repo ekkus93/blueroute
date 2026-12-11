@@ -30,7 +30,9 @@ use crate::{JoinIpLease, JoinPanLink};
 pub struct ObservedClient {
     /// The live PANU attachment to the recorded host device, if any.
     pub panu: Option<PanAttachment>,
-    /// Addresses carrying this network's ownership (unfiltered by interface).
+    /// Addresses carrying this network's ownership that are on their interface right now
+    /// (unfiltered by interface). An address still listed in a profile but removed from the
+    /// interface is not one of them (RIG-24).
     pub owned_addresses: Vec<InterfaceAddress>,
     /// An owned NetworkManager profile exists for this network.
     pub owned_profile: bool,
@@ -134,10 +136,20 @@ pub async fn reconcile_client_once(
     };
 
     let mut owned_addresses = observed.owned_addresses;
+    let owned_profile = observed.owned_profile;
     // Only a PANU attachment in the PANU role counts as the client link.
     let live = observed
         .panu
-        .filter(|attachment| attachment.role == PanRole::Panu && attachment.peer.is_some());
+        .filter(|attachment| attachment.role == PanRole::Panu && attachment.peer.is_some())
+        // RIG-24: our profile carries the address, but it is gone from the live link (removed by
+        // hand), and NetworkManager does not put it back by itself. Re-establishing activates
+        // the owned profile again, which restores it, exactly as for a link that went down.
+        .filter(|attachment| {
+            !owned_profile
+                || owned_addresses.iter().any(|address| {
+                    address.owner == network && address.interface == attachment.interface
+                })
+        });
 
     let link = match live {
         Some(attachment) => {
@@ -449,6 +461,27 @@ mod tests {
                 panu: Some(attachment("bnep1")),
                 owned_addresses: vec![address(net(), "bnep1", "192.168.77.2")],
                 ..ObservedClient::default()
+            });
+        });
+        assert_eq!(run(&fake), ClientReconcileOutcome::Started);
+        assert_eq!(
+            fake.calls(),
+            ["observe", "reestablish", "observe", "supervisor"]
+        );
+    }
+
+    #[test]
+    fn a_live_link_whose_owned_address_was_removed_is_reestablished_to_restore_it() {
+        // RIG-24: the owned profile is still active on the link, but its address was removed from
+        // the interface. Adopting the profile's address would start a session that cannot run.
+        let fake = Fake::new(|s| {
+            s.observed.panu = Some(attachment("bnep0"));
+            s.observed.owned_profile = true;
+            s.reestablish = Some(Ok("bnep0".into()));
+            s.observed_after_reestablish = Some(ObservedClient {
+                panu: Some(attachment("bnep0")),
+                owned_addresses: vec![address(net(), "bnep0", "192.168.77.2")],
+                owned_profile: true,
             });
         });
         assert_eq!(run(&fake), ClientReconcileOutcome::Started);

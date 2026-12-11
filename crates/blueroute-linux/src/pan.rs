@@ -190,7 +190,7 @@ impl BluezBackend {
     /// two pair again (RIG-21); NetworkManager then offers no Bluetooth device for it.
     pub async fn offers_nap(&self, peer: &PeerHandle) -> Result<Option<bool>, CoreError> {
         const NAP_UUID: &str = "00001116-0000-1000-8000-00805f9b34fb";
-        let proxy = Proxy::new(
+        let proxy = crate::uncached_proxy(
             &self.connection,
             BLUEZ_SERVICE,
             peer.as_str(),
@@ -221,7 +221,7 @@ impl BluezBackend {
     /// network's bridge: BlueZ offers no per-session disconnect for NAP clients, so every other
     /// profile of that device drops too. A device that is gone or already disconnected is done.
     pub async fn disconnect_device(&self, peer: &PeerHandle) -> Result<(), CoreError> {
-        let proxy = Proxy::new(
+        let proxy = crate::uncached_proxy(
             &self.connection,
             BLUEZ_SERVICE,
             peer.as_str(),
@@ -742,7 +742,7 @@ async fn ensure_adapter_powered(
     connection: &Connection,
     adapter: &AdapterHandle,
 ) -> Result<(), CoreError> {
-    let proxy = Proxy::new(
+    let proxy = crate::uncached_proxy(
         connection,
         BLUEZ_SERVICE,
         adapter.as_str(),
@@ -785,7 +785,7 @@ async fn network_server_proxy<'a>(
     // Target the exact BlueZ service instance that owns our lifecycle state. Using the
     // well-known org.bluez name here would allow a restart between ownership checks and
     // a destructive Unregister call to redirect that call to a different service instance.
-    Proxy::new(
+    crate::uncached_proxy(
         connection,
         bluez_owner,
         adapter.as_str(),
@@ -1173,7 +1173,7 @@ async fn local_adapter_address_for_peer(
     peer: &PeerHandle,
 ) -> Result<String, CoreError> {
     let adapter_path = peer_adapter_path(peer)?;
-    let proxy = Proxy::new(connection, BLUEZ_SERVICE, adapter_path, ADAPTER_INTERFACE)
+    let proxy = crate::uncached_proxy(connection, BLUEZ_SERVICE, adapter_path, ADAPTER_INTERFACE)
         .await
         .map_err(|error| {
             pan_error(
@@ -1298,7 +1298,7 @@ async fn network_proxy<'a>(
     connection: &'a Connection,
     peer: &'a PeerHandle,
 ) -> Result<Proxy<'a>, CoreError> {
-    Proxy::new(connection, BLUEZ_SERVICE, peer.as_str(), NETWORK_INTERFACE)
+    crate::uncached_proxy(connection, BLUEZ_SERVICE, peer.as_str(), NETWORK_INTERFACE)
         .await
         .map_err(|error| {
             pan_error(
