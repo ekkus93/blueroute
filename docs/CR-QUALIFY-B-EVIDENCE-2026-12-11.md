@@ -2,7 +2,7 @@
 
 **Result:** B1's first half, host teardown with a live PANU client attached outside BlueRoute,
 **FAILED** on the first run (`fc93e98`): removal left the client connected (RIG-02). After the fix
-in the commit that adds this record, the rerun **PASSED** every check of that half. B1's second
+in `25f9f0f`, the rerun **PASSED** every check of that half. B1's second
 half (a BlueRoute-joined client, `experimental-join` on both machines) and B2 were **not run**, so
 CR-QUALIFY-06..08 stay open. Two further defects seen on the rig, RIG-01 and RIG-03, are open.
 
@@ -78,7 +78,7 @@ removal. The two `ioctl` calls are the workspace's only `unsafe` code
 (`crates/blueroute-linux/src/bnep.rs`; CI checks this). `Device1.Disconnect` drops every profile of
 that client device: BlueZ has no per-session disconnect for NAP clients.
 
-## Run 2 — fixed candidate (package sha256 `fa9f6aba…811c`): PASSED
+## Run 2 — `25f9f0f` (package built from its tree, sha256 `fa9f6aba…811c`): PASSED
 
 H was purged first and matched its pre-test snapshot exactly (profiles, addresses, routes, rules,
 links). Network `288efec8719ba5928ffcbf5597fed737`, bridge `brb-288efec8`, 10.201.200.1/24. Before
