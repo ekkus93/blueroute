@@ -1346,6 +1346,11 @@ async fn cleanup_active_host(active: &ActiveLinuxStarHost) -> Result<(), CoreErr
     if let Err(error) = active.bluez.stop_nap(active.adapter.clone()).await {
         failures.push(format!("stop NAP: {error}"));
     }
+    // BlueZ keeps the clients it accepted connected after the NAP is gone (RIG-02). Disconnect
+    // them now, with no NAP to admit new ones and while the bridge still proves they are ours.
+    if let Err(error) = crate::disconnect_host_clients(&active.bridge, Some(&active.bluez)).await {
+        failures.push(format!("disconnect clients: {error}"));
+    }
     if let Err(error) = active
         .network_backend
         .remove_address(active.address.clone())

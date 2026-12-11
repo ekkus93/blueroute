@@ -406,6 +406,11 @@ mod tests {
         /// BlueZ has no object for the recorded host device.
         device_absent: bool,
         fail_inventory: bool,
+        /// Bridges with clients bridged in, and the clients disconnected from them (RIG-02).
+        bridged: Vec<NetworkInterfaceHandle>,
+        clients_disconnected: Vec<NetworkInterfaceHandle>,
+        /// The bridged clients cannot be disconnected.
+        stuck_clients: bool,
     }
 
     #[derive(Default)]
@@ -495,6 +500,27 @@ mod tests {
                     world.disconnected += 1;
                 }
                 Ok(())
+            })
+        }
+
+        fn disconnect_bridged_clients(
+            &self,
+            interface: NetworkInterfaceHandle,
+        ) -> BackendFuture<'_, usize> {
+            Box::pin(async move {
+                let mut world = self.0.lock().unwrap();
+                if !world.bridged.contains(&interface) {
+                    return Ok(0);
+                }
+                if world.stuck_clients {
+                    return Err(CoreError::new(
+                        ErrorKind::PanFailure,
+                        "a client is still connected",
+                    ));
+                }
+                world.bridged.retain(|bridge| bridge != &interface);
+                world.clients_disconnected.push(interface);
+                Ok(1)
             })
         }
     }
@@ -620,6 +646,12 @@ mod tests {
         fn disconnect_panu(&self, expected: PanAttachment) -> BackendFuture<'_, ()> {
             self.0.disconnect_panu(expected)
         }
+        fn disconnect_bridged_clients(
+            &self,
+            interface: NetworkInterfaceHandle,
+        ) -> BackendFuture<'_, usize> {
+            self.0.disconnect_bridged_clients(interface)
+        }
     }
 
     impl OwnedInventory for ArcFake {
@@ -656,6 +688,41 @@ mod tests {
             assert_eq!(world.profiles, vec![(net(9), iface("br-foreign"))]);
         });
         assert!(removal_pending(&paths.state_directory));
+    }
+
+    #[test]
+    fn rig_02_a_hosted_networks_bridged_clients_are_disconnected_before_its_bridge_goes() {
+        let (_temp, paths) = state(&[net(1)], false);
+        let fake = Fake::with(|world| {
+            world.addresses = vec![address(net(1), "br-a"), address(net(9), "br-foreign")];
+            world.profiles = vec![(net(1), iface("br-a")), (net(9), iface("br-foreign"))];
+            world.bridged = vec![iface("br-a"), iface("br-foreign")];
+        });
+        let (outcome, fake) = run(&paths, fake, true);
+        let report = outcome.unwrap();
+        assert!(report.succeeded(), "{report:?}");
+        fake.world(|world| {
+            assert_eq!(world.clients_disconnected, vec![iface("br-a")]);
+            // A network this installation does not know keeps its clients and its bridge.
+            assert_eq!(world.bridged, vec![iface("br-foreign")]);
+            assert_eq!(world.profiles, vec![(net(9), iface("br-foreign"))]);
+        });
+    }
+
+    #[test]
+    fn rig_02_clients_that_stay_connected_fail_cleanup_and_keep_the_bridge() {
+        let (_temp, paths) = state(&[net(1)], false);
+        let fake = Fake::with(|world| {
+            world.addresses = vec![address(net(1), "br-a")];
+            world.profiles = vec![(net(1), iface("br-a"))];
+            world.bridged = vec![iface("br-a")];
+            world.stuck_clients = true;
+        });
+        let (outcome, fake) = run(&paths, fake, true);
+        let report = outcome.unwrap();
+        assert!(!report.succeeded(), "{report:?}");
+        assert_eq!((report.failed_networks, report.remaining), (1, 2));
+        fake.world(|world| assert_eq!(world.profiles, vec![(net(1), iface("br-a"))]));
     }
 
     #[test]

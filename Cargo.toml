@@ -20,7 +20,7 @@ license = "Apache-2.0"
 repository = "https://github.com/ekkus93/blueroute"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

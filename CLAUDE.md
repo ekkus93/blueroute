@@ -31,7 +31,9 @@ dbus-run-session -- cargo test -p <pkg> --test <file> --locked -- --ignored --ex
 
 Desktop frontend checks (run in `apps/desktop`, also in CI): `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
 
-Max line width is 100. The workspace forbids `unsafe_code`, and `dbg!` is denied. Warnings fail CI.
+Max line width is 100. The workspace denies `unsafe_code`; the only exception is the two BNEP
+`ioctl` calls in `crates/blueroute-linux/src/bnep.rs` (RIG-02), each with `#[allow(unsafe_code)]`
+and a `SAFETY` comment. Do not add others. `dbg!` is denied. Warnings fail CI.
 
 ## Architecture rules
 

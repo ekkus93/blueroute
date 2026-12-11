@@ -58,7 +58,8 @@ use blueroute_protocol::{
     Response, SystemDiagnosticMetadata, decode_command, encode_event, encode_response,
 };
 pub use client_leave::{
-    ClientLeaveBackend, SystemClientLeave, leave_observed, remove_owned_network_state,
+    ClientLeaveBackend, SystemClientLeave, disconnect_host_clients, leave_observed,
+    remove_owned_network_state,
 };
 pub use client_link::{ClientReconnector, health_for_client_link};
 pub use client_reconcile::{

@@ -40,6 +40,7 @@ const REMOTE_NAP_ROLE: &str = "nap";
 const LOCAL_NAP_ROLE: &str = "nap";
 const SIGNAL_QUEUE_CAPACITY: usize = 64;
 const PANU_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const DEVICE_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const PANU_INTERFACE_SETTLE_DELAY: Duration = Duration::from_millis(300);
 const NAP_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const SYS_CLASS_NET: &str = "/sys/class/net";
@@ -180,6 +181,49 @@ impl BluezBackend {
             Ok(_) => Ok(true),
             Err(error) if network_interface_is_absent(&error) => Ok(false),
             Err(error) => Err(property_error(CONNECTED_PROPERTY, error)),
+        }
+    }
+
+    /// Disconnect a host's client device entirely and wait until BlueZ reports it disconnected
+    /// (RIG-02). Only for a peer whose NAP session the kernel proved was bridged into this
+    /// network's bridge: BlueZ offers no per-session disconnect for NAP clients, so every other
+    /// profile of that device drops too. A device that is gone or already disconnected is done.
+    pub async fn disconnect_device(&self, peer: &PeerHandle) -> Result<(), CoreError> {
+        let proxy = Proxy::new(
+            &self.connection,
+            BLUEZ_SERVICE,
+            peer.as_str(),
+            DEVICE_INTERFACE,
+        )
+        .await
+        .map_err(|error| {
+            pan_error(
+                ErrorKind::PanFailure,
+                "failed to access a Bluetooth network client",
+                error,
+            )
+        })?;
+        match proxy.call_method(DISCONNECT_METHOD, &()).await {
+            Ok(_) => {}
+            Err(error) if disconnect_is_already_absent(&error) => return Ok(()),
+            Err(error) => return Err(disconnect_error(error)),
+        }
+        let deadline = std::time::Instant::now() + DEVICE_DISCONNECT_TIMEOUT;
+        loop {
+            match proxy.get_property::<bool>(CONNECTED_PROPERTY).await {
+                Ok(false) => return Ok(()),
+                Err(error) if network_interface_is_absent(&error) => return Ok(()),
+                Ok(true) if std::time::Instant::now() < deadline => {
+                    Timer::after(NAP_EVENT_POLL_INTERVAL).await;
+                }
+                Ok(true) => {
+                    return Err(CoreError::new(
+                        ErrorKind::PanFailure,
+                        "a BlueRoute network client is still connected after disconnecting it",
+                    ));
+                }
+                Err(error) => return Err(property_error(CONNECTED_PROPERTY, error)),
+            }
         }
     }
 

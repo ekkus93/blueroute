@@ -1,6 +1,7 @@
 #![doc = "Linux system adapter boundaries for BlueRoute."]
 
 mod bluez;
+mod bnep;
 mod capability_report;
 mod forwarding;
 mod forwarding_reconciliation;
@@ -18,6 +19,9 @@ mod secret_store;
 mod tcp_connect;
 
 pub use bluez::BluezBackend;
+pub use bnep::{
+    BNEP_ROLE_NAP, BnepControl, BnepSession, BridgedClient, KernelBnep, disconnect_bridged_clients,
+};
 pub use capability_report::{
     BluetoothControllerReport, CapabilityDiagnostic, CapabilityDiagnosticLevel,
     RuntimePrerequisite, SystemCapabilityProbe, SystemCapabilityReport, SystemSupportLevel,

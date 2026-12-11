@@ -10,15 +10,18 @@
 //!   or it runs on an interface that carries this network's ownership. Anything else is foreign
 //!   and is left alone.
 //!
-//! The PANU link goes first, while the owned profile still proves it is ours. Every step is
-//! idempotent, so a failed leave can be retried and resumes correctly.
+//! The PANU link goes first, while the owned profile still proves it is ours. On a host, the
+//! clients whose NAP sessions the kernel shows bridged into an owned bridge are disconnected next,
+//! while that bridge still proves they are this network's (RIG-02). Every step is idempotent, so a
+//! failed leave can be retried and resumes correctly.
 
 use std::collections::BTreeSet;
 
 use blueroute_core::{CoreError, ErrorKind, NetworkId};
 use blueroute_linux::{
-    BackendFuture, BluezBackend, InterfaceAddress, IpNetworkBackend, NetworkInterfaceHandle,
-    NetworkManagerBackend, NetworkStateBackend, PanAttachment, PanRole, PeerHandle,
+    BackendFuture, BluezBackend, InterfaceAddress, IpNetworkBackend, KernelBnep,
+    NetworkInterfaceHandle, NetworkManagerBackend, NetworkStateBackend, PanAttachment, PanRole,
+    PeerHandle, disconnect_bridged_clients,
 };
 
 /// What the cleanup needs from the system. Fakeable so every case runs without hardware.
@@ -41,6 +44,12 @@ pub trait ClientLeaveBackend: Send + Sync {
     fn panu_device_present(&self, peer: PeerHandle) -> BackendFuture<'_, bool>;
     /// Disconnect only if the live attachment still equals `expected`.
     fn disconnect_panu(&self, expected: PanAttachment) -> BackendFuture<'_, ()>;
+    /// Disconnect the clients bridged into `interface` when it is a bridge (RIG-02); a no-op for
+    /// any other interface. Returns how many were disconnected.
+    fn disconnect_bridged_clients(
+        &self,
+        interface: NetworkInterfaceHandle,
+    ) -> BackendFuture<'_, usize>;
 }
 
 /// Tear down a joined client's PANU link and owned IP configuration for `network`.
@@ -86,6 +95,12 @@ pub async fn leave_observed(
         }
     }
 
+    // A host's clients go before the bridge whose ports prove they are this network's.
+    for interface in &owned {
+        backend
+            .disconnect_bridged_clients(interface.clone())
+            .await?;
+    }
     for address in addresses {
         backend.remove_address(address).await?;
     }
@@ -95,15 +110,50 @@ pub async fn leave_observed(
     Ok(())
 }
 
-/// Remove every NetworkManager address and profile that carries this network's ownership, and
-/// nothing else. No Bluetooth link is looked at. Host leave uses this after a daemon restart, when
-/// no runtime handles exist (P6-008): BlueZ drops NAP registrations and advertisements together
-/// with the D-Bus connection that made them, so only owned NetworkManager state can remain.
+/// Remove every NetworkManager address and profile that carries this network's ownership, after
+/// disconnecting the clients bridged into an owned bridge. No PANU link of this computer is looked
+/// at. Host leave uses this after a daemon restart, when no runtime handles exist (P6-008): BlueZ
+/// drops NAP registrations and advertisements together with the D-Bus connection that made them,
+/// but not the client sessions it accepted (RIG-02), so those are disconnected here.
 pub async fn remove_owned_network_state(
     backend: &dyn ClientLeaveBackend,
     network: NetworkId,
 ) -> Result<(), CoreError> {
     leave_observed(backend, network, None, None).await
+}
+
+/// Disconnect the clients whose NAP sessions are bridged into `bridge` (RIG-02): end their kernel
+/// sessions, then, while `bluetoothd` runs, disconnect each of those devices through BlueZ, which
+/// otherwise keeps the client's channel open. Without `bluetoothd`, ending the session closes it.
+/// `bluez` is used when given; otherwise a connection is opened only if there are clients.
+pub async fn disconnect_host_clients(
+    bridge: &NetworkInterfaceHandle,
+    bluez: Option<&BluezBackend>,
+) -> Result<usize, CoreError> {
+    let clients = disconnect_bridged_clients(&KernelBnep, bridge).await?;
+    if clients.is_empty() {
+        return Ok(0);
+    }
+    let opened;
+    let bluez = match bluez {
+        Some(bluez) => Some(bluez),
+        // `connect_system` fails when BlueZ is not on the bus: then its handle is gone too.
+        None => match BluezBackend::connect_system().await {
+            Ok(bluez) => {
+                opened = bluez;
+                Some(&opened)
+            }
+            Err(_) => None,
+        },
+    };
+    if let Some(bluez) = bluez
+        && bluez.service_available().await?
+    {
+        for client in &clients {
+            bluez.disconnect_device(&client.device()?).await?;
+        }
+    }
+    Ok(clients.len())
 }
 
 /// The production backend: NetworkManager ownership metadata and, for client leave, BlueZ.
@@ -215,6 +265,13 @@ impl ClientLeaveBackend for SystemClientLeave {
     fn disconnect_panu(&self, expected: PanAttachment) -> BackendFuture<'_, ()> {
         Box::pin(async move { self.bluez()?.disconnect_matching_panu(&expected).await })
     }
+
+    fn disconnect_bridged_clients(
+        &self,
+        interface: NetworkInterfaceHandle,
+    ) -> BackendFuture<'_, usize> {
+        Box::pin(async move { disconnect_host_clients(&interface, self.bluez.as_ref()).await })
+    }
 }
 
 #[cfg(test)]
@@ -262,8 +319,11 @@ mod tests {
         addresses: Vec<InterfaceAddress>,
         profiles: Vec<(NetworkId, NetworkInterfaceHandle)>,
         panu: Option<PanAttachment>,
+        /// Bridges with clients bridged in.
+        bridged: Vec<NetworkInterfaceHandle>,
         calls: Vec<String>,
         fail_address_removal: bool,
+        fail_client_disconnect: bool,
     }
 
     #[derive(Default)]
@@ -354,6 +414,29 @@ mod tests {
                     .push(format!("disconnect {}", expected.interface.as_str()));
                 state.panu = None;
                 Ok(())
+            })
+        }
+
+        fn disconnect_bridged_clients(
+            &self,
+            interface: NetworkInterfaceHandle,
+        ) -> BackendFuture<'_, usize> {
+            Box::pin(async move {
+                let mut state = self.0.lock().unwrap();
+                if !state.bridged.contains(&interface) {
+                    return Ok(0);
+                }
+                if state.fail_client_disconnect {
+                    return Err(CoreError::new(
+                        ErrorKind::PanFailure,
+                        "injected client disconnect failure",
+                    ));
+                }
+                state
+                    .calls
+                    .push(format!("disconnect_clients {}", interface.as_str()));
+                state.bridged.retain(|bridge| bridge != &interface);
+                Ok(1)
             })
         }
     }
@@ -485,6 +568,43 @@ mod tests {
         run(&fake, None, Some(&host())).unwrap();
         let state = fake.0.lock().unwrap();
         assert!(state.addresses.is_empty() && state.profiles.is_empty() && state.panu.is_none());
+    }
+
+    #[test]
+    fn host_cleanup_disconnects_clients_of_an_owned_bridge_before_removing_it() {
+        let fake = Fake::with(|state| {
+            state.addresses = vec![address(net(), "brbr0")];
+            state.profiles = vec![(net(), iface("brbr0")), (other(), iface("brother"))];
+            state.bridged = vec![iface("brbr0"), iface("brother")];
+        });
+        futures_lite::future::block_on(remove_owned_network_state(&fake, net())).unwrap();
+        assert_eq!(
+            fake.calls(),
+            [
+                "disconnect_clients brbr0",
+                "remove_address brbr0",
+                "remove_profile brbr0"
+            ]
+        );
+        // Another network's bridge keeps its clients.
+        assert_eq!(fake.0.lock().unwrap().bridged, vec![iface("brother")]);
+    }
+
+    #[test]
+    fn a_client_that_cannot_be_disconnected_keeps_the_bridge_as_proof() {
+        let fake = Fake::with(|state| {
+            state.addresses = vec![address(net(), "brbr0")];
+            state.profiles = vec![(net(), iface("brbr0"))];
+            state.bridged = vec![iface("brbr0")];
+            state.fail_client_disconnect = true;
+        });
+        let error =
+            futures_lite::future::block_on(remove_owned_network_state(&fake, net())).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PanFailure);
+        assert!(fake.calls().is_empty());
+        fake.0.lock().unwrap().fail_client_disconnect = false;
+        futures_lite::future::block_on(remove_owned_network_state(&fake, net())).unwrap();
+        assert_eq!(fake.calls().len(), 3);
     }
 
     #[test]

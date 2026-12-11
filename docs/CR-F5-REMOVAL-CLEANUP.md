@@ -9,14 +9,20 @@ Status: accepted (2026-11-13); **revised 2026-11-13 by FU-04** (see "Joined-clie
 | --- | --- | --- |
 | BlueZ NAP registration (`NetworkServer1.Register`) | host start | Gone: BlueZ unregisters it when the daemon's D-Bus connection closes. |
 | BlueZ advertisement | host start | Gone, for the same reason. |
+| A client's NAP session, accepted by the host's NAP | client connect | **Remains** (RIG-02, observed on BlueZ 5.82): BlueZ never records the sessions it accepts, so unregistering the NAP disconnects nobody. Cleanup finds each session bridged into the network's owned bridge through the kernel (`BNEPGETCONNLIST`), ends it (`BNEPCONNDEL`) and disconnects that device through BlueZ while `bluetoothd` runs, then removes the bridge. |
 | PANU link of a joined client (`Network1.Connect`) | join/reconnect | Expected gone (BlueZ watches the caller), but not assumed: cleanup still disconnects a live PANU link it can prove is ours. |
 | NetworkManager bridge profile and interface | host start | **Remains**, with BlueRoute ownership metadata (`user.data`, full NetworkId). |
 | NetworkManager-owned IPv4 address | host start, join | **Remains**, carrying the NetworkId owner. |
 | IP forwarding | nothing | The daemon never enables forwarding (routing is not implemented; P18 stays off). Cleanup must not touch forwarding. No lease exists to release. |
 | Routes, NAT, firewall | nothing | Never created; cleanup adds no such behavior (CLEAN-3). |
 
-So the stopped-service cleanup is NetworkManager state plus, for a joined client, a PANU link
-that must be observed: proven ours and disconnected, or observed absent.
+So the stopped-service cleanup is NetworkManager state plus, for a host, the clients still
+connected through its bridge, and for a joined client, a PANU link that must be observed: proven
+ours and disconnected, or observed absent. A host's clients are proven its own by the kernel: only
+a NAP session whose interface is a port of the owned bridge is touched. Disconnecting through BlueZ
+drops every profile of that client device, because BlueZ has no per-session disconnect for NAP
+clients; ending the kernel session alone leaves the client attached, because BlueZ also keeps its
+own handle on the session's channel.
 
 ## Entry point (CLEAN-1, CLEAN-7)
 
