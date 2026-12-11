@@ -741,6 +741,12 @@ async fn broker_round_trip(connection: &Connection) -> Result<(), Box<dyn Error>
 /// while A releases and reacquires the name, so both notices arrive after the decision. On
 /// resumption the permitted delivery must stand, the next call must report OwnerLost, and the
 /// retired handle must hold nothing back.
+///
+/// The precondition (the check sent, its reply not yet read) is a moment the test can only catch
+/// by stepping the client and watching the monitor; on a loaded machine the reply can arrive
+/// before the monitor shows the call (about 1 run in 15 under full CPU load). A missed moment
+/// proves nothing either way, so the scenario is set up again, up to five times; any wrong
+/// outcome once the moment is caught still fails at once.
 #[test]
 #[ignore = "needs a private bus: run with dbus-run-session"]
 fn qr_queue_a_period_end_after_the_decision_keeps_the_delivery_and_retires_next()
@@ -748,9 +754,24 @@ fn qr_queue_a_period_end_after_the_decision_keeps_the_delivery_and_retires_next(
     let _bus = BUS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    future::block_on(async {
+    for attempt in 1..=5 {
+        if future::block_on(period_end_after_the_decision_once())? {
+            if attempt > 1 {
+                eprintln!("caught the moment after the final check on attempt {attempt}");
+            }
+            return Ok(());
+        }
+    }
+    Err("never caught the moment between the final check and its reply in five set-ups".into())
+}
+
+/// One set-up of the scenario above: `Ok(true)` when it ran, `Ok(false)` when the client
+/// finished before the test could catch the moment after its final check.
+async fn period_end_after_the_decision_once() -> Result<bool, Box<dyn Error>> {
+    let missed = std::cell::Cell::new(false);
+    {
         let rig = rig().await?;
-        with_daemon(&rig, async {
+        let outcome = with_daemon(&rig, async {
             let client = BlueRouteClient::from_connection(rig.client_connection.clone()).await?;
             let mut old = client.events().await?;
             let client_name = rig
@@ -776,8 +797,9 @@ fn qr_queue_a_period_end_after_the_decision_keeps_the_delivery_and_retires_next(
                 // whether that step sent the final check.
                 let mut sent = false;
                 for _ in 0..500 {
-                    if let Some(early) = future::poll_once(next.as_mut()).await {
-                        return Err(format!("finished before its final check: {early:?}").into());
+                    if future::poll_once(next.as_mut()).await.is_some() {
+                        missed.set(true);
+                        return Ok(());
                     }
                     if let Some(Some(call)) = within(Duration::from_millis(10), calls.next()).await
                     {
@@ -818,6 +840,10 @@ fn qr_queue_a_period_end_after_the_decision_keeps_the_delivery_and_retires_next(
                 other => Err(format!("the retirement was not kept: {other:?}").into()),
             }
         })
-        .await
-    })
+        .await;
+        // Free the name for the next set-up even if this one failed part-way.
+        let _ = rig.a.release_name(DBUS_SERVICE_NAME).await;
+        outcome?;
+    }
+    Ok(!missed.get())
 }
