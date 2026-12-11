@@ -5,10 +5,19 @@
 //! owner ends the subscription even when the daemon never emits an Event (see
 //! [`crate::EventSubscription::next_event`]); the watcher then reports the loss and reconnects
 //! with bounded exponential backoff to a freshly validated, owner-bound subscription. An
-//! incompatible owner never connects, so it stays unavailable.
+//! incompatible owner never connects, so it stays unavailable. A [`ServiceAppearance`] cuts a
+//! backoff wait short when the service's name gets an owner, so a restarted service is picked up
+//! at once instead of after up to 30 s.
 use std::future::Future;
 use std::ops::ControlFlow;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use async_io::Timer;
+use blueroute_protocol::DBUS_SERVICE_NAME;
+use futures_lite::{StreamExt, future};
+use zbus::Connection;
+use zbus::fdo::{DBusProxy, NameOwnerChangedStream};
 
 use crate::{BlueRouteClient, ClientError};
 
@@ -76,6 +85,74 @@ pub async fn watch<Connect, Connecting, Sleep, Sleeping>(
         }
         sleep(reconnect_delay(attempt)).await;
         attempt = attempt.saturating_add(1);
+    }
+}
+
+/// Ends a reconnect backoff wait early when BlueRoute's well-known name gets an owner: the
+/// service started or restarted. Only a hint to try now: the attempt that follows still checks
+/// the owner and its API version, so a notice can never connect anything by itself. Best effort:
+/// without a subscription every wait runs its full delay.
+#[derive(Clone, Default)]
+pub struct ServiceAppearance(Arc<Mutex<Option<NameOwnerChangedStream>>>);
+
+impl ServiceAppearance {
+    /// Subscribe on a system-bus connection of its own. Subscribe before the first attempt, so
+    /// a service that appears just after a failed attempt is not missed.
+    pub async fn subscribe_system() -> Self {
+        match Connection::system().await {
+            Ok(connection) => Self::subscribe(&connection).await,
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// Subscribe on `connection`, which should be used for nothing else: notices queue there
+    /// while the watcher is connected.
+    pub async fn subscribe(connection: &Connection) -> Self {
+        let stream = match DBusProxy::new(connection).await {
+            Ok(proxy) => proxy
+                .receive_name_owner_changed_with_args(&[(0, DBUS_SERVICE_NAME)])
+                .await
+                .ok(),
+            Err(_) => None,
+        };
+        Self(Arc::new(Mutex::new(stream)))
+    }
+
+    /// Wait `delay`, or less if the name gets an owner meanwhile (or got one since the last
+    /// wait), but never less than the first backoff step (1 s), so a service that drops and
+    /// retakes its name many times in a row is not chased through every cycle. Use it as
+    /// [`watch`]'s backoff sleep.
+    pub fn sleep(&self, delay: Duration) -> impl Future<Output = ()> + Send + use<> {
+        let slot = self.0.clone();
+        async move {
+            let earliest = std::time::Instant::now() + delay.min(INITIAL_DELAY);
+            let taken = slot.lock().ok().and_then(|mut stream| stream.take());
+            let Some(mut stream) = taken else {
+                Timer::after(delay).await;
+                return;
+            };
+            let mut ended = false;
+            future::or(
+                async {
+                    Timer::after(delay).await;
+                },
+                async {
+                    while let Some(change) = stream.next().await {
+                        if change.args().is_ok_and(|args| args.new_owner().is_some()) {
+                            Timer::at(earliest).await;
+                            return;
+                        }
+                    }
+                    // The subscription ended: wait out the delay, and use timers alone from now on.
+                    ended = true;
+                    future::pending::<()>().await;
+                },
+            )
+            .await;
+            if !ended && let Ok(mut slot) = slot.lock() {
+                *slot = Some(stream);
+            }
+        }
     }
 }
 

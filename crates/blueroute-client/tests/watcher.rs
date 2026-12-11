@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_io::Timer;
-use blueroute_client::{BlueRouteClient, ClientError, WatchSignal, watch};
+use blueroute_client::{BlueRouteClient, ClientError, ServiceAppearance, WatchSignal, watch};
 use blueroute_core::HealthLevel;
 use blueroute_protocol::{ApiVersion, DBUS_OBJECT_PATH, DBUS_SERVICE_NAME, Event, encode_event};
 use futures_lite::future;
@@ -564,6 +564,84 @@ fn fu_integration_the_watcher_hears_real_changes_while_network_sampling_is_stall
                 Err::<(), Box<dyn Error>>("the watcher stopped on its own".into())
             },
             scenario,
+        )
+        .await
+    })
+}
+
+/// A restarted service is picked up as soon as it takes its name, even in the middle of a long
+/// backoff wait: [`ServiceAppearance::sleep`] ends the wait early. An appearance is only a hint:
+/// an incompatible service that appears still never connects.
+#[test]
+#[ignore = "needs a private bus: run with dbus-run-session"]
+fn a_returning_service_cuts_the_backoff_short() -> Result<(), Box<dyn Error>> {
+    const LONG_BACKOFF: Duration = Duration::from_secs(30);
+    let _bus = BUS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    future::block_on(async {
+        let a = daemon(COMPATIBLE, true).await?;
+        // Subscribed before the watcher's first attempt, on a connection of its own.
+        let appearance = ServiceAppearance::subscribe(&Connection::session().await?).await;
+        let log = Log::default();
+        let (signals, delays) = (log.signals.clone(), log.delays.clone());
+        let watcher = watch(
+            connect,
+            move |delay| {
+                delays.lock().unwrap().push(delay);
+                // Every wait is the longest production backoff.
+                appearance.sleep(LONG_BACKOFF)
+            },
+            move |signal| {
+                signals.lock().unwrap().push(signal);
+                ControlFlow::Continue(())
+            },
+        );
+        future::or(
+            async {
+                watcher.await;
+                Err::<(), Box<dyn Error>>("the watcher stopped on its own".into())
+            },
+            async {
+                log.until(LOSS_BOUND, |log| log.count(Connected) == 1)
+                    .await
+                    .ok_or("never connected")?;
+                stop(a).await?;
+                log.until(LOSS_BOUND, |log| log.count(Disconnected) == 1)
+                    .await
+                    .ok_or("loss not reported")?;
+                // Let the watcher fail an attempt and start its long wait.
+                log.until(LOSS_BOUND, |log| !log.delays().is_empty())
+                    .await
+                    .ok_or("the watcher never started a backoff wait")?;
+                Timer::after(Duration::from_millis(200)).await;
+
+                // An incompatible service appears: the wait ends, but it is never connected to.
+                let bad = daemon(INCOMPATIBLE, true).await?;
+                log.until(LOSS_BOUND, |log| log.delays().len() >= 2)
+                    .await
+                    .ok_or("an appearing service did not end the wait")?;
+                assert_eq!(
+                    log.count(Connected),
+                    1,
+                    "connected to an incompatible service"
+                );
+                stop(bad).await?;
+                Timer::after(Duration::from_millis(200)).await;
+
+                // A compatible service returns: connected long before the 30 s backoff ends.
+                let started = Instant::now();
+                let _b = daemon(COMPATIBLE, true).await?;
+                log.until(LOSS_BOUND, |log| log.count(Connected) == 2)
+                    .await
+                    .ok_or("the returning service was not picked up within 2 s")?;
+                eprintln!(
+                    "reconnected {:?} after the service returned",
+                    started.elapsed()
+                );
+                assert_eq!(log.signals(), [Connected, Disconnected, Connected]);
+                Ok(())
+            },
         )
         .await
     })

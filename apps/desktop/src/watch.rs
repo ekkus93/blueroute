@@ -4,12 +4,12 @@
 //! daemon link came up, went away, or that *something* changed, and then re-reads the typed,
 //! read-only snapshots. The loop itself is [`blueroute_client::watch`], shared with the TUI: an
 //! idle daemon that goes away or is replaced ends the subscription without any Event, and the
-//! link is retried with bounded exponential backoff.
+//! link is retried with bounded exponential backoff, cut short as soon as the service's name gets
+//! an owner again.
 use std::ops::ControlFlow;
 use std::time::Duration;
 
-use async_io::Timer;
-use blueroute_client::{BlueRouteClient, WatchSignal};
+use blueroute_client::{BlueRouteClient, ServiceAppearance, WatchSignal};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -40,11 +40,10 @@ pub fn reconnect_delay(attempt: u32) -> Duration {
 
 /// Watch the daemon forever, reporting coarse signals. Intended to run for the app lifetime.
 pub async fn watch_daemon(mut notify: impl FnMut(DaemonSignal)) {
+    let appearance = ServiceAppearance::subscribe_system().await;
     blueroute_client::watch(
         BlueRouteClient::connect,
-        |delay| async move {
-            Timer::after(delay).await;
-        },
+        |delay| appearance.sleep(delay),
         |signal| {
             notify(signal.into());
             ControlFlow::Continue(())

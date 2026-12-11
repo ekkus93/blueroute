@@ -2,15 +2,15 @@
 //! daemon link came up, went away, or that something changed, and then re-reads the typed
 //! snapshot. The loop is [`blueroute_client::watch`], shared with the desktop: an idle daemon that
 //! goes away or is replaced ends the subscription without any Event, and the link is retried
-//! with bounded exponential backoff (1 s doubling to 30 s).
+//! with bounded exponential backoff (1 s doubling to 30 s), cut short as soon as the service's
+//! name gets an owner again.
 use std::io;
 use std::ops::ControlFlow;
 use std::sync::mpsc::{self, Receiver};
 #[cfg(test)]
 use std::time::Duration;
 
-use async_io::Timer;
-use blueroute_client::{BlueRouteClient, WatchSignal};
+use blueroute_client::{BlueRouteClient, ServiceAppearance, WatchSignal};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Signal {
@@ -37,31 +37,42 @@ pub(crate) fn reconnect_delay(attempt: u32) -> Duration {
 /// Run the watcher on its own thread. It stops, releasing its subscription, once the receiver
 /// is dropped and the next signal cannot be delivered.
 pub(crate) fn spawn() -> io::Result<Receiver<Signal>> {
-    spawn_with(BlueRouteClient::connect)
+    spawn_with(
+        BlueRouteClient::connect,
+        ServiceAppearance::subscribe_system,
+    )
 }
 
-/// [`spawn`] with the connection injected, so tests can use a private bus. Everything else is
-/// the production watcher.
-fn spawn_with<Connect, Connecting>(connect: Connect) -> io::Result<Receiver<Signal>>
+/// [`spawn`] with the connection and the appearance wake injected, so tests can use a private
+/// bus. Everything else is the production watcher.
+fn spawn_with<Connect, Connecting, Subscribe, Subscribing>(
+    connect: Connect,
+    subscribe: Subscribe,
+) -> io::Result<Receiver<Signal>>
 where
     Connect: FnMut() -> Connecting + Send + 'static,
     Connecting:
         std::future::Future<Output = Result<BlueRouteClient, blueroute_client::ClientError>>,
+    Subscribe: FnOnce() -> Subscribing + Send + 'static,
+    Subscribing: std::future::Future<Output = ServiceAppearance>,
 {
     let (send, receive) = mpsc::channel();
     std::thread::Builder::new()
         .name("blueroute-tui-watch".to_owned())
         .spawn(move || {
-            futures_lite::future::block_on(blueroute_client::watch(
-                connect,
-                |delay| async move {
-                    Timer::after(delay).await;
-                },
-                |signal| match send.send(signal.into()) {
-                    Ok(()) => ControlFlow::Continue(()),
-                    Err(_) => ControlFlow::Break(()),
-                },
-            ));
+            futures_lite::future::block_on(async move {
+                // Before the first attempt, so a service that appears just after it is seen.
+                let appearance = subscribe().await;
+                blueroute_client::watch(
+                    connect,
+                    |delay| appearance.sleep(delay),
+                    |signal| match send.send(signal.into()) {
+                        Ok(()) => ControlFlow::Continue(()),
+                        Err(_) => ControlFlow::Break(()),
+                    },
+                )
+                .await;
+            });
         })?;
     Ok(receive)
 }
@@ -126,12 +137,17 @@ mod tests {
         let _bus = bus();
         futures_lite::future::block_on(async {
             let first = daemon().await.unwrap();
-            let receive = spawn_with(|| async {
-                let connection = zbus::Connection::session()
-                    .await
-                    .map_err(blueroute_client::ClientError::Bus)?;
-                BlueRouteClient::from_connection(connection).await
-            })
+            let receive = spawn_with(
+                || async {
+                    let connection = zbus::Connection::session()
+                        .await
+                        .map_err(blueroute_client::ClientError::Bus)?;
+                    BlueRouteClient::from_connection(connection).await
+                },
+                || async {
+                    ServiceAppearance::subscribe(&zbus::Connection::session().await.unwrap()).await
+                },
+            )
             .unwrap();
             assert_eq!(
                 next(&receive, Duration::from_secs(3)),
@@ -192,8 +208,9 @@ mod tests {
                 .unwrap();
             let mut released = false;
             for _ in 0..100 {
-                // Exactly the watcher's own connection is gone once it stopped.
-                if connections().await == before - 1 {
+                // Exactly the watcher's own two connections (its client's and the one that
+                // hears the service appear) are gone once it stopped.
+                if connections().await == before - 2 {
                     released = true;
                     break;
                 }
@@ -362,12 +379,17 @@ mod tests {
                 .unwrap();
             let _ = own.set(a.clone());
 
-            let receive = spawn_with(|| async {
-                let connection = zbus::Connection::session()
-                    .await
-                    .map_err(blueroute_client::ClientError::Bus)?;
-                BlueRouteClient::from_connection(connection).await
-            })
+            let receive = spawn_with(
+                || async {
+                    let connection = zbus::Connection::session()
+                        .await
+                        .map_err(blueroute_client::ClientError::Bus)?;
+                    BlueRouteClient::from_connection(connection).await
+                },
+                || async {
+                    ServiceAppearance::subscribe(&zbus::Connection::session().await.unwrap()).await
+                },
+            )
             .unwrap();
             assert_eq!(
                 next(&receive, Duration::from_secs(3)),

@@ -2,7 +2,7 @@
 
 pub mod support_bundle;
 mod watch;
-pub use watch::{WatchSignal, reconnect_delay, watch};
+pub use watch::{ServiceAppearance, WatchSignal, reconnect_delay, watch};
 
 use std::collections::VecDeque;
 use std::fmt;
