@@ -40,6 +40,12 @@ pub struct ObservedClient {
 
 /// The system effects the reconciler uses. Fakeable so every row runs without hardware.
 pub trait ClientRuntime: Send + Sync {
+    /// Whether a powered Bluetooth adapter is available. A reconnect that ended for want of one
+    /// waits on this, then starts again (P13-004).
+    fn adapter_ready(&self) -> BackendFuture<'_, bool> {
+        Box::pin(async { Ok(true) })
+    }
+
     fn observe(
         &self,
         network: NetworkId,

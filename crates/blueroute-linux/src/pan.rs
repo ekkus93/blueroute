@@ -184,6 +184,40 @@ impl BluezBackend {
         }
     }
 
+    /// Whether `adapter` currently lists the network-host (NAP) service, which BlueZ adds while a
+    /// NAP server is registered on it. An adapter that went away and came back (unplugged, driver
+    /// reloaded) has lost the registration although BlueZ kept running (RIG-26). Powering the
+    /// adapter off keeps it. A missing adapter is an error, not `false`.
+    pub async fn nap_service_listed(&self, adapter: &AdapterHandle) -> Result<bool, CoreError> {
+        const NAP_UUID: &str = "00001116-0000-1000-8000-00805f9b34fb";
+        let proxy = crate::uncached_proxy(
+            &self.connection,
+            BLUEZ_SERVICE,
+            adapter.as_str(),
+            ADAPTER_INTERFACE,
+        )
+        .await
+        .map_err(|error| {
+            pan_error(
+                ErrorKind::BluezUnavailable,
+                "failed to access the Bluetooth adapter",
+                error,
+            )
+        })?;
+        let uuids: Vec<String> = match proxy.get_property("UUIDs").await {
+            Ok(uuids) => uuids,
+            Err(error) if dbus_object_is_absent(&error) => {
+                return Err(pan_error(
+                    ErrorKind::MissingAdapter,
+                    "the Bluetooth adapter hosting the network is gone",
+                    error,
+                ));
+            }
+            Err(error) => return Err(property_error("UUIDs", error)),
+        };
+        Ok(uuids.iter().any(|uuid| uuid.eq_ignore_ascii_case(NAP_UUID)))
+    }
+
     /// Whether BlueZ's cached service list for `peer` includes the network-host (NAP) service.
     /// `None` when BlueZ has not resolved the device's services at all. The list is recorded
     /// when the devices pair, so a host paired before it started hosting lacks NAP until the
@@ -940,9 +974,9 @@ fn queue_nap_client_changes(
 }
 
 fn nap_register_error(error: zbus::Error) -> CoreError {
-    let (kind, message) = match &error {
-        zbus::Error::MethodError(name, _, _) => nap_register_method_error(name.as_str()),
-        _ => (
+    let (kind, message) = match crate::bluez_reply_error_name(&error) {
+        Some(name) => nap_register_method_error(&name),
+        None => (
             ErrorKind::BluezUnavailable,
             "Bluetooth NAP registration failed because BlueZ is unavailable",
         ),
@@ -1005,30 +1039,26 @@ fn nap_unregister_error(error: zbus::Error) -> CoreError {
 
 fn nap_unregister_is_already_absent(error: &zbus::Error) -> bool {
     matches!(
-        error,
-        zbus::Error::MethodError(name, _, _)
-            if matches!(
-                name.as_str(),
-                "org.bluez.Error.DoesNotExist"
-                    | "org.freedesktop.DBus.Error.UnknownObject"
-                    | "org.freedesktop.DBus.Error.UnknownInterface"
-                    | "org.freedesktop.DBus.Error.UnknownMethod"
-                    | "org.freedesktop.DBus.Error.ServiceUnknown"
-                    | "org.freedesktop.DBus.Error.NameHasNoOwner"
-            )
+        crate::dbus_error_name(error).as_deref(),
+        Some(
+            "org.bluez.Error.DoesNotExist"
+                | "org.freedesktop.DBus.Error.UnknownObject"
+                | "org.freedesktop.DBus.Error.UnknownInterface"
+                | "org.freedesktop.DBus.Error.UnknownMethod"
+                | "org.freedesktop.DBus.Error.ServiceUnknown"
+                | "org.freedesktop.DBus.Error.NameHasNoOwner"
+        )
     )
 }
 
 fn dbus_object_is_absent(error: &zbus::Error) -> bool {
     matches!(
-        error,
-        zbus::Error::MethodError(name, _, _)
-            if matches!(
-                name.as_str(),
-                "org.bluez.Error.DoesNotExist"
-                    | "org.freedesktop.DBus.Error.UnknownObject"
-                    | "org.freedesktop.DBus.Error.UnknownInterface"
-            )
+        crate::dbus_error_name(error).as_deref(),
+        Some(
+            "org.bluez.Error.DoesNotExist"
+                | "org.freedesktop.DBus.Error.UnknownObject"
+                | "org.freedesktop.DBus.Error.UnknownInterface"
+        )
     )
 }
 
@@ -1451,9 +1481,9 @@ fn connect_is_in_progress(error: &zbus::Error) -> bool {
 }
 
 fn connect_error(error: zbus::Error) -> CoreError {
-    let (kind, message) = match &error {
-        zbus::Error::MethodError(name, _, _) => connect_method_error(name.as_str()),
-        _ => (
+    let (kind, message) = match crate::bluez_reply_error_name(&error) {
+        Some(name) => connect_method_error(&name),
+        None => (
             ErrorKind::BluezUnavailable,
             "Bluetooth PAN connection failed because BlueZ is unavailable",
         ),
@@ -1511,27 +1541,23 @@ fn disconnect_error(error: zbus::Error) -> CoreError {
 
 fn disconnect_is_already_absent(error: &zbus::Error) -> bool {
     matches!(
-        error,
-        zbus::Error::MethodError(name, _, _)
-            if matches!(
-                name.as_str(),
-                "org.bluez.Error.NotConnected"
-                    | "org.bluez.Error.DoesNotExist"
-                    | "org.freedesktop.DBus.Error.UnknownObject"
-            )
+        crate::dbus_error_name(error).as_deref(),
+        Some(
+            "org.bluez.Error.NotConnected"
+                | "org.bluez.Error.DoesNotExist"
+                | "org.freedesktop.DBus.Error.UnknownObject"
+        )
     )
 }
 
 fn network_interface_is_absent(error: &zbus::Error) -> bool {
     matches!(
-        error,
-        zbus::Error::MethodError(name, _, _)
-            if matches!(
-                name.as_str(),
-                "org.bluez.Error.DoesNotExist"
-                    | "org.freedesktop.DBus.Error.UnknownObject"
-                    | "org.freedesktop.DBus.Error.UnknownInterface"
-            )
+        crate::dbus_error_name(error).as_deref(),
+        Some(
+            "org.bluez.Error.DoesNotExist"
+                | "org.freedesktop.DBus.Error.UnknownObject"
+                | "org.freedesktop.DBus.Error.UnknownInterface"
+        )
     )
 }
 
@@ -1604,6 +1630,21 @@ mod tests {
         ] {
             assert!(!network_interface_is_absent(&error(failure)), "{failure}");
         }
+        // zbus delivers the standard D-Bus names in its FDO variant (RIG-25).
+        for absent in [
+            zbus::fdo::Error::UnknownObject("gone".to_owned()),
+            zbus::fdo::Error::UnknownInterface("gone".to_owned()),
+        ] {
+            let error = zbus::Error::FDO(Box::new(absent));
+            assert!(network_interface_is_absent(&error), "{error}");
+            assert!(dbus_object_is_absent(&error), "{error}");
+        }
+        assert!(disconnect_is_already_absent(&zbus::Error::FDO(Box::new(
+            zbus::fdo::Error::UnknownObject("gone".to_owned())
+        ))));
+        assert!(!network_interface_is_absent(&zbus::Error::FDO(Box::new(
+            zbus::fdo::Error::AccessDenied("no".to_owned())
+        ))));
         assert!(!network_interface_is_absent(&zbus::Error::InputOutput(
             std::sync::Arc::new(std::io::Error::other("bus closed"))
         )));

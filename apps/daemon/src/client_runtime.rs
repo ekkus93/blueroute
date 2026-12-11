@@ -12,8 +12,8 @@ use blueroute_core::{
     ensure_ipv4_segment_available,
 };
 use blueroute_linux::{
-    BackendFuture, BluezBackend, InterfaceAddress, IpNetworkBackend, IpNetworkObservationBackend,
-    NetworkManagerBackend, NetworkStateBackend, PeerHandle,
+    BackendFuture, BluetoothBackend, BluezBackend, InterfaceAddress, IpNetworkBackend,
+    IpNetworkObservationBackend, NetworkManagerBackend, NetworkStateBackend, PeerHandle,
 };
 
 use crate::join_network::{
@@ -59,6 +59,17 @@ impl SystemClientRuntime {
 }
 
 impl ClientRuntime for SystemClientRuntime {
+    fn adapter_ready(&self) -> BackendFuture<'_, bool> {
+        Box::pin(async {
+            let bluez = BluezBackend::connect_system().await?;
+            Ok(bluez
+                .adapters()
+                .await?
+                .iter()
+                .any(|adapter| adapter.powered))
+        })
+    }
+
     fn observe(
         &self,
         network: NetworkId,

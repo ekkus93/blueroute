@@ -2740,8 +2740,11 @@ The test also checks the bridge only ever sends its fixed commands. The UI and b
 
 ## P13-004 — Handle Bluetooth adapter reset/change
 
-- [ ] power off/on.
-- [ ] adapter disappearance/reappearance.
+- [x] power off/on. (2026-12-11, one adapter pair: a client waits for a powered adapter and
+  reconnects by itself; a host keeps its NAP and advertisement; see
+  [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md).)
+- [x] adapter disappearance/reappearance. (2026-12-11, simulated by unbinding the USB driver: the
+  client reconnects by itself; the host re-registers its NAP and advertisement, RIG-26.)
 - [ ] multiple adapters if present.
 - [ ] capability refresh if active adapter changes.
 

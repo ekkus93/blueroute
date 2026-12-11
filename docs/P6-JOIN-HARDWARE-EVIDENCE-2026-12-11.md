@@ -56,6 +56,8 @@ C ran the client fixes (RIG-10, 11, 13, 16, then 18); H ran the RIG-13 host fix.
 | RIG-22 | After that failure, which left nothing behind, every later join was refused ("requires runtime reconciliation") until the daemon restarted. | A failed link attempt frees the next join when NetworkManager has no profile owned by the network and BlueZ shows no network link to the host. Verified: the next join ran and succeeded. |
 | RIG-23 | A joined client still used about 2.5% CPU (C). Profiling each 1 s supervision tick showed 23 ms of CPU, 19 ms of it rereading every NetworkManager profile to prove the address lease. | Reread NetworkManager every 5 s; the approval, BlueZ link, frame and heartbeat checks stay at 1 s. Open the bus connections once per session, and build proxies without zbus's property cache (it subscribed to and fetched every property on each first read). Measured on C: 2.53–2.58% (`b302125`) → 1.33–2.30% over four samples. |
 | RIG-24 | A client whose address was removed from the live link by hand stopped at `needs_attention`, and `network reconnect` did not help: the check took the profile's address as live, and the device lookup compared the PAN interface with NetworkManager's Bluetooth device name (the host's address), so it could not see the live address either. | Count only live addresses (matching the device's `IpInterface` too), and activate the owned profile again when it runs without its address. Verified: restored after a daemon restart in 4 s; removed while connected, back and re-established within 8 s. |
+| RIG-25 | After C's adapter was unplugged and replugged, `network leave` failed ("failed to read Bluetooth PAN Connected state"): BlueZ no longer had the host's device object, and zbus reports that `UnknownObject` in its `FDO` variant, which the "already gone" checks did not match. | Name D-Bus errors in both forms; a missing object or interface now counts as absent everywhere it is checked. |
+| RIG-26 | A host whose adapter was unplugged and replugged stopped advertising and serving NAP, yet reported Healthy: BlueZ kept running, so the repair (which only looked for a `bluetoothd` restart) saw nothing to do. | The host check also notices that the adapter no longer lists the NAP service, clears the stale registration and registers the NAP and advertisement again. Verified: both back 11 s after the replug. |
 
 ## Results with the fixed builds
 
@@ -118,6 +120,33 @@ loss and that a session was live again before the next step, which bounds each r
 | `systemctl stop bluetooth`, left stopped 40 s | Logged once, not every tick. Health was **Error**, not the Degraded the backlog expects (see notes). Started again: Healthy in 4 s. |
 | Leave after a failed restore | Restore failed with `AddressConflict` (a foreign dummy interface on the same range); `network leave` succeeded; no bridge, no owned profile, no advertisement; the foreign interface and its address untouched. |
 
+## Adapter power-off and unplug (P13-004), on C
+
+The unplug is simulated by unbinding and rebinding C's Bluetooth USB device from `btusb` (its Wi-Fi
+is a separate PCIe card and its wired link a separate USB NIC). Final builds: client 022dd45c
+(`p13a`), host da7ff41d (`p13b`).
+
+| Case | Before the fixes | With them |
+| --- | --- | --- |
+| Client: adapter powered off 20 s | `needs_attention` ("no powered Bluetooth adapter"), Degraded, and it never reconnected after power-on (2+ min) | Same state while off; reconnected by itself 5 s after power-on, Healthy 10 s after |
+| Client: adapter unplugged 20 s | Same; then `network leave` failed (RIG-25) | Health Error while gone (adapter missing); reconnected 5 s after the replug, Healthy 10 s after |
+| Host: adapter powered off 25 s | Advertisement and NAP kept by BlueZ; Degraded while off, Healthy after | Same |
+| Host: adapter unplugged 25 s | Error while gone; then Healthy with no advertisement and no NAP (RIG-26) | Error while gone; advertisement and NAP back, Healthy, 11 s after the replug |
+
+A client that is waiting for its adapter keeps `needs_attention` with that reason, so the user is
+told, and checks for a powered adapter every 2 s; `network reconnect` meanwhile is a no-op. A
+client whose bounded retries ran out while no adapter was powered waits the same way.
+
+Observation (BlueZ, not BlueRoute): in the first unplug run, C's BlueZ asked to confirm a passkey
+3 s after the replug, had no agent to answer, and deleted its stored bond with A. BlueRoute never
+removes devices. The same case on the next run kept the bond. Re-pairing restored it. The two
+earlier bond losses on C this day may have the same cause.
+
+Not run: a host repair followed by a client joining it (A was the only other machine and hosting);
+multiple adapters (each machine has one); suspend/resume (P13-005: C cannot be suspended safely on
+this rig). After a resume the same paths apply (bounded client reconnect with backoff, the client's
+wait for an adapter, and the host's 15 s repair check), but that is untested.
+
 ## Limitation found: uplink starvation under two-way load
 
 With iperf3 running in both directions at once, C→H carried 0 bytes for about 2 minutes (426
@@ -152,6 +181,7 @@ link, not a BlueRoute defect, but heavy two-way use can interrupt the control se
 
 - Client or host reboot (the spare machine is not rebooted on this rig).
 - NetworkManager restart on either machine (it would drop the wired and Wi-Fi links).
-- Adapter physically unplugged; range loss by walking away (simulated by blocking instead).
+- Adapter physically unplugged (simulated by unbinding the USB driver); range loss by walking away
+  (simulated by blocking instead).
 - Anything needing a third device: multiple clients, a PANU link to another device left alone.
 - Host leave with NetworkManager stopped.

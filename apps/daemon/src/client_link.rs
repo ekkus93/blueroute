@@ -58,6 +58,24 @@ pub fn health_for_client_link(state: Option<&ClientLinkState>) -> HealthLevel {
 }
 
 type Observer = Arc<dyn Fn(Option<&ClientLinkState>) + Send + Sync>;
+
+/// How often a client whose reconnect stopped for want of a powered adapter looks for one again.
+const ADAPTER_POLL: Duration = Duration::from_secs(2);
+/// Sleep in slices this short so a cancel (leave, retry) is not held up by a long wait.
+const WAIT_SLICE: Duration = Duration::from_millis(100);
+
+/// How one bounded reconnect ended, for `run`.
+enum Reconnected {
+    Established(NetworkId),
+    /// It ended because no powered adapter was available: wait for one, then start again.
+    AwaitAdapter,
+    Over,
+}
+
+/// Failures that mean "no usable adapter right now", not "something a person must fix first".
+fn adapter_missing(kind: ErrorKind) -> bool {
+    matches!(kind, ErrorKind::AdapterDisabled | ErrorKind::MissingAdapter)
+}
 type Sleeper = Arc<dyn Fn(Duration) + Send + Sync>;
 
 struct Run {
@@ -344,8 +362,17 @@ impl ClientReconnector {
         loop {
             let network = match phase {
                 Phase::Reconnect => match self.reconnect(generation, stop) {
-                    Some(network) => network,
-                    None => return,
+                    Reconnected::Established(network) => network,
+                    // P13-004: the adapter was off or gone. The state keeps saying so; once a
+                    // powered adapter is back, reconnect again without waiting for the user.
+                    Reconnected::AwaitAdapter => {
+                        if !self.wait_for_adapter(generation, stop) {
+                            return;
+                        }
+                        eprintln!("BlueRoute sees a powered Bluetooth adapter again; reconnecting");
+                        continue;
+                    }
+                    Reconnected::Over => return,
                 },
                 Phase::Watch(network) => network,
             };
@@ -384,8 +411,29 @@ impl ClientReconnector {
         }
     }
 
-    /// One bounded reconnect. `Some(network)` when the session is established.
-    fn reconnect(&self, generation: u64, stop: &Arc<AtomicBool>) -> Option<NetworkId> {
+    /// Wait until a powered adapter is available. `false` when this run was cancelled or
+    /// superseded first.
+    fn wait_for_adapter(&self, generation: u64, stop: &AtomicBool) -> bool {
+        loop {
+            let mut waited = Duration::ZERO;
+            while waited < ADAPTER_POLL {
+                if stop.load(Ordering::SeqCst) || !self.is_current(generation) {
+                    return false;
+                }
+                (self.sleeper)(WAIT_SLICE);
+                waited += WAIT_SLICE;
+            }
+            if stop.load(Ordering::SeqCst) || !self.is_current(generation) {
+                return false;
+            }
+            if futures_lite::future::block_on(self.runtime.adapter_ready()).unwrap_or(false) {
+                return true;
+            }
+        }
+    }
+
+    /// One bounded reconnect.
+    fn reconnect(&self, generation: u64, stop: &Arc<AtomicBool>) -> Reconnected {
         let attention = |reason: String| {
             self.set_state(generation, ClientLinkState::NeedsAttention { reason });
         };
@@ -394,7 +442,7 @@ impl ClientReconnector {
             Ok(prepared) => prepared,
             Err(error) => {
                 attention(error.message().to_owned());
-                return None;
+                return Reconnected::Over;
             }
         };
         let runtime = CancellableRuntime {
@@ -431,16 +479,28 @@ impl ClientReconnector {
         match end {
             ReconnectEnd::Started { .. } => {
                 self.set_state(generation, ClientLinkState::Established);
-                return Some(network);
+                Reconnected::Established(network)
             }
-            ReconnectEnd::Degraded(error) => attention(error.message().to_owned()),
+            ReconnectEnd::Degraded(error) => {
+                attention(error.message().to_owned());
+                if adapter_missing(error.kind()) {
+                    Reconnected::AwaitAdapter
+                } else {
+                    Reconnected::Over
+                }
+            }
             ReconnectEnd::GaveUp { attempts, .. } => {
                 self.set_state(generation, ClientLinkState::GaveUp { attempts });
+                // Retries that ran out while the adapter was off would otherwise never resume.
+                if futures_lite::future::block_on(self.runtime.adapter_ready()).unwrap_or(true) {
+                    Reconnected::Over
+                } else {
+                    Reconnected::AwaitAdapter
+                }
             }
             // Cancelled: `cancel` already published the state.
-            ReconnectEnd::Stopped => {}
+            ReconnectEnd::Stopped => Reconnected::Over,
         }
-        None
     }
 
     #[allow(clippy::type_complexity)]
@@ -595,6 +655,9 @@ mod tests {
         pool: Ipv4AddressPool,
         live: Option<Arc<ControlSupervisors>>,
         lose: Arc<AtomicBool>,
+        /// What `adapter_ready` reports, and how often it was asked.
+        adapter: Arc<AtomicBool>,
+        adapter_checks: AtomicUsize,
     }
 
     impl Scripted {
@@ -608,6 +671,8 @@ mod tests {
                 pool: Ipv4AddressPool::default(),
                 live,
                 lose: Arc::new(AtomicBool::new(false)),
+                adapter: Arc::new(AtomicBool::new(true)),
+                adapter_checks: AtomicUsize::new(0),
             })
         }
     }
@@ -638,6 +703,13 @@ mod tests {
     }
 
     impl ClientRuntime for Scripted {
+        fn adapter_ready(&self) -> BackendFuture<'_, bool> {
+            Box::pin(async move {
+                self.adapter_checks.fetch_add(1, Ordering::SeqCst);
+                Ok(self.adapter.load(Ordering::SeqCst))
+            })
+        }
+
         fn observe(
             &self,
             network: NetworkId,
@@ -1070,6 +1142,54 @@ mod tests {
                 && fx.reconnector.state() == Some(ClientLinkState::Established)
                 && fx.supervisors.state(net()) == Some(SupervisedState::Running)
         });
+    }
+
+    fn adapter_off() -> Result<(), CoreError> {
+        Err(CoreError::new(
+            ErrorKind::AdapterDisabled,
+            "no powered Bluetooth adapter is available to find the network host",
+        ))
+    }
+
+    #[test]
+    fn a_reconnect_stopped_by_a_powered_off_adapter_resumes_when_it_is_back() {
+        // P13-004, seen on the rig: the adapter is off, so the attempt ends needing attention.
+        let fx = live_fixture(vec![adapter_off(), Ok(())], 5);
+        fx.runtime.adapter.store(false, Ordering::SeqCst);
+        fx.reconnector.start().unwrap();
+        until(|| {
+            matches!(
+                fx.reconnector.state(),
+                Some(ClientLinkState::NeedsAttention { .. })
+            ) && fx.runtime.adapter_checks.load(Ordering::SeqCst) >= 2
+        });
+        // Still waiting: nothing was started and the user is told why.
+        assert_eq!(fx.runtime.supervisor_starts.load(Ordering::SeqCst), 0);
+        let Some(ClientLinkState::NeedsAttention { reason }) = fx.reconnector.state() else {
+            panic!("needs attention while the adapter is off");
+        };
+        assert!(reason.contains("powered Bluetooth adapter"), "{reason}");
+        // A retry while it waits is a no-op, not a second run.
+        fx.reconnector.retry().unwrap();
+        // The adapter is powered again: it reconnects by itself.
+        fx.runtime.adapter.store(true, Ordering::SeqCst);
+        established_after(&fx, 1);
+        let thread = fx.reconnector.take_run_thread().unwrap();
+        fx.reconnector.cleared();
+        thread.join().unwrap();
+        fx.supervisors.stop(net()).unwrap();
+    }
+
+    #[test]
+    fn waiting_for_the_adapter_ends_when_the_client_leaves() {
+        let fx = live_fixture(vec![adapter_off()], 5);
+        fx.runtime.adapter.store(false, Ordering::SeqCst);
+        fx.reconnector.start().unwrap();
+        until(|| fx.runtime.adapter_checks.load(Ordering::SeqCst) >= 1);
+        let thread = fx.reconnector.take_run_thread().unwrap();
+        fx.reconnector.cancel();
+        thread.join().unwrap();
+        assert_eq!(fx.runtime.supervisor_starts.load(Ordering::SeqCst), 0);
     }
 
     #[test]

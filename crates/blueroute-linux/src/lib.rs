@@ -18,6 +18,41 @@ mod route_reconciliation;
 mod secret_store;
 mod tcp_connect;
 
+/// The D-Bus error name of a failed call. zbus keeps most as `MethodError`, but turns the
+/// standard `org.freedesktop.DBus.Error.*` names (such as `UnknownObject` for an object BlueZ no
+/// longer has) into its `FDO` variant; a check that matched only `MethodError` missed those
+/// (RIG-25).
+pub(crate) fn dbus_error_name(error: &zbus::Error) -> Option<String> {
+    match error {
+        zbus::Error::MethodError(name, _, _) => Some(name.as_str().to_owned()),
+        zbus::Error::FDO(fdo) => Some(zbus::DBusError::name(fdo.as_ref()).as_str().to_owned()),
+        _ => None,
+    }
+}
+
+/// The error name to classify a failed BlueZ call by: a method error BlueZ returned, or a
+/// standard "no such object/interface/method/property" reply, which zbus delivers in its `FDO`
+/// variant (an adapter or device that went away). Other standard errors, such as
+/// `ServiceUnknown` when BlueZ itself is gone, stay `None` so they keep meaning "BlueZ
+/// unavailable".
+pub(crate) fn bluez_reply_error_name(error: &zbus::Error) -> Option<String> {
+    match error {
+        zbus::Error::MethodError(..) => dbus_error_name(error),
+        zbus::Error::FDO(fdo)
+            if matches!(
+                fdo.as_ref(),
+                zbus::fdo::Error::UnknownObject(_)
+                    | zbus::fdo::Error::UnknownInterface(_)
+                    | zbus::fdo::Error::UnknownMethod(_)
+                    | zbus::fdo::Error::UnknownProperty(_)
+            ) =>
+        {
+            dbus_error_name(error)
+        }
+        _ => None,
+    }
+}
+
 /// A proxy for one-off calls and property reads. zbus caches properties by default: the first
 /// read subscribes to change signals and fetches every property, and dropping the proxy
 /// unsubscribes. Nothing here watches property changes, so that was pure bus traffic on every
@@ -382,6 +417,31 @@ mod tests {
     use std::task::{Context, Poll, Wake, Waker};
 
     use blueroute_core::{CapabilitySource, ErrorKind, Sourced};
+
+    #[test]
+    fn standard_dbus_errors_are_named_and_only_missing_objects_count_as_bluez_replies() {
+        let fdo = |error: zbus::fdo::Error| zbus::Error::FDO(Box::new(error));
+        // RIG-25: an object BlueZ no longer has arrives as FDO, not MethodError.
+        let gone = fdo(zbus::fdo::Error::UnknownObject("gone".to_owned()));
+        assert_eq!(
+            super::dbus_error_name(&gone).as_deref(),
+            Some("org.freedesktop.DBus.Error.UnknownObject")
+        );
+        assert_eq!(
+            super::bluez_reply_error_name(&gone).as_deref(),
+            Some("org.freedesktop.DBus.Error.UnknownObject")
+        );
+        // BlueZ itself gone is named, but is not a BlueZ reply to classify by.
+        let no_bluez = fdo(zbus::fdo::Error::ServiceUnknown("org.bluez".to_owned()));
+        assert_eq!(
+            super::dbus_error_name(&no_bluez).as_deref(),
+            Some("org.freedesktop.DBus.Error.ServiceUnknown")
+        );
+        assert_eq!(super::bluez_reply_error_name(&no_bluez), None);
+        let io = zbus::Error::InputOutput(Arc::new(std::io::Error::other("bus closed")));
+        assert_eq!(super::dbus_error_name(&io), None);
+        assert_eq!(super::bluez_reply_error_name(&io), None);
+    }
 
     use super::*;
 

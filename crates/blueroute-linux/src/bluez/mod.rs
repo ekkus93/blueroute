@@ -338,9 +338,9 @@ async fn call_discovery_method(
 }
 
 fn discovery_error(method: &'static str, error: zbus::Error) -> CoreError {
-    let kind = match &error {
-        zbus::Error::MethodError(name, _, _) => discovery_method_error_kind(name.as_str()),
-        _ => ErrorKind::BluezUnavailable,
+    let kind = match crate::bluez_reply_error_name(&error) {
+        Some(name) => discovery_method_error_kind(&name),
+        None => ErrorKind::BluezUnavailable,
     };
     let operation = if method == START_DISCOVERY_METHOD {
         "start Bluetooth discovery"

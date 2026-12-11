@@ -562,6 +562,14 @@ impl StarHostRuntime for LinuxStarHostRuntime {
             {
                 repair.network = true;
             }
+            // RIG-26: an adapter that went away and came back (unplugged, driver reloaded) lost
+            // the NAP registration and the advertisement while BlueZ kept running, so the owner
+            // check above cannot see it; the adapter no longer lists the NAP service.
+            let adapter_replaced =
+                !repair.bluetooth && !active.bluez.nap_service_listed(&active.adapter).await?;
+            if adapter_replaced {
+                repair.bluetooth = true;
+            }
             if repair == HostRepair::default() {
                 return Ok(false);
             }
@@ -585,6 +593,11 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                     .bluez
                     .stop_network_advertisement(active.advertisement.clone())
                     .await?;
+                if adapter_replaced {
+                    // Same BlueZ, so the NAP is still recorded as ours and `start_nap` would
+                    // skip it. Unregistering what BlueZ no longer has only clears that record.
+                    active.bluez.stop_nap(active.adapter.clone()).await?;
+                }
                 let adapter = select_powered_adapter(&active.bluez).await?;
                 // `start_nap` registers again because the BlueZ owner changed.
                 active

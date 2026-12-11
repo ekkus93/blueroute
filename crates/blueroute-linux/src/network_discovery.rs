@@ -404,8 +404,8 @@ fn advertisement_path() -> Result<OwnedObjectPath, CoreError> {
 }
 
 fn advertisement_method_error(method: &'static str, error: zbus::Error) -> CoreError {
-    let kind = match &error {
-        zbus::Error::MethodError(name, _, _) => match name.as_str() {
+    let kind = match crate::bluez_reply_error_name(&error).as_deref() {
+        Some(name) => match name {
             "org.bluez.Error.NotReady" => ErrorKind::AdapterDisabled,
             "org.bluez.Error.AlreadyExists" => ErrorKind::InvalidState,
             "org.bluez.Error.DoesNotExist" | "org.freedesktop.DBus.Error.UnknownObject" => {
@@ -417,7 +417,7 @@ fn advertisement_method_error(method: &'static str, error: zbus::Error) -> CoreE
             | "org.bluez.Error.InvalidArguments" => ErrorKind::CapabilityUnavailable,
             _ => ErrorKind::CapabilityUnavailable,
         },
-        _ => ErrorKind::BluezUnavailable,
+        None => ErrorKind::BluezUnavailable,
     };
     let operation = if method == REGISTER_ADVERTISEMENT_METHOD {
         "register the BlueRoute discovery advertisement"

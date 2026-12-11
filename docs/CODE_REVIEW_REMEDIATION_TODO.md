@@ -421,6 +421,10 @@ link loss found eight more defects, all fixed and verified on the rig; see
   bus connections (2.5% → 1.3–2.3% CPU on the rig).
 - [x] **RIG-24:** A client restores an owned address removed from its live link, instead of
   stopping at `needs_attention`.
+- [x] **RIG-25:** Leave and cleanup treat a Bluetooth object BlueZ no longer has as absent, in
+  either of zbus's error forms.
+- [x] **RIG-26:** A host re-registers its NAP and advertisement after its adapter is unplugged and
+  replugged.
 
 ## CR-CLOSEOUT — Review all findings and reconcile original gates
 
