@@ -46,6 +46,7 @@ const notInNetworkOverview: DaemonApi["overview"] = () =>
     authenticated_remote_peers: null,
     internet_sharing_available: false,
     client_limit: null,
+    local_key_fingerprint: null,
   });
 
 function fakeApi(overrides: Partial<DaemonApi> = {}): DaemonApi {
@@ -70,6 +71,7 @@ function fakeApi(overrides: Partial<DaemonApi> = {}): DaemonApi {
         authenticated_remote_peers: null,
         internet_sharing_available: false,
         client_limit: { value: 4, source: "conservative_default" as const },
+        local_key_fingerprint: "ab".repeat(32),
       }),
     networks: () => Promise.resolve([{ id: "net-1", name: "Lab", member_count: 1 }]),
     devices: () =>
@@ -188,6 +190,38 @@ test("keeps technical identifiers inside the collapsed technical details", async
   const details = screen.getByText("Technical details").closest("details");
   expect(details?.open).toBe(false);
   expect(details?.textContent).toContain("node-2");
+});
+
+const twoDevices: DaemonApi["devices"] = () =>
+  Promise.resolve([
+    { id: "node-3", name: "Old PC", reachability: "unreachable" as const },
+    { id: "node-1", name: "This PC", reachability: "local" as const },
+  ]);
+
+test("a device opens its details, with identifiers folded under technical details", async () => {
+  render(<App api={fakeApi({ devices: twoDevices })} subscribe={fakeSubscribe().subscribe} />);
+  await screen.findByRole("heading", { name: "Lab" });
+  goTo("Devices");
+  fireEvent.click(await screen.findByRole("button", { name: "Old PC, details" }));
+  let dialog = document.querySelector("md-dialog") as HTMLElement;
+  expect(dialog.textContent).toContain("Offline");
+  expect(dialog.textContent).toContain("Not reachable right now");
+  let details = dialog.querySelector("details");
+  expect(details?.open).toBe(false);
+  expect(details?.textContent).toContain("node-3");
+  // Only this computer shows its key, for comparing by hand.
+  expect(dialog.textContent).not.toContain("ab".repeat(32));
+  fireEvent.click(button("Close"));
+  expect(document.querySelector("md-dialog")).toBeNull();
+
+  // The keyboard opens a row too.
+  fireEvent.keyDown(screen.getByRole("button", { name: "This PC, details" }), { key: "Enter" });
+  dialog = document.querySelector("md-dialog") as HTMLElement;
+  expect(dialog.textContent).toContain("This computer");
+  expect(dialog.textContent).not.toContain("Offline");
+  details = dialog.querySelector("details");
+  expect(details?.textContent).toContain("node-1");
+  expect(details?.textContent).toContain("ab".repeat(32));
 });
 
 test("explains a missing daemon with guidance and offers retry", async () => {

@@ -324,15 +324,35 @@ export function ListItem({
   headline,
   supporting,
   trailing,
+  onSelect,
+  label,
 }: {
   icon: IconName;
   avatarClass?: string;
   headline: ReactNode;
   supporting?: ReactNode;
   trailing?: ReactNode;
+  /** Makes the row a button (Enter or Space too); `label` names it for screen readers. */
+  onSelect?: () => void;
+  label?: string;
 }) {
+  const interactive =
+    onSelect === undefined
+      ? {}
+      : {
+          role: "button",
+          tabIndex: 0,
+          "aria-label": label,
+          onClick: onSelect,
+          onKeyDown: (event: React.KeyboardEvent) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              onSelect();
+            }
+          },
+        };
   return (
-    <li className="list-item">
+    <li className={onSelect ? "list-item selectable" : "list-item"} {...interactive}>
       <span className={["avatar", avatarClass].filter(Boolean).join(" ")}>
         <Icon name={icon} />
       </span>

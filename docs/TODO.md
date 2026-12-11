@@ -2622,9 +2622,15 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 
 ## P12-008 — Implement device/details UI
 
-- [ ] display name.
-- [ ] online/offline/path.
-- [ ] advanced capability/technical details.
+- [x] display name. (Each device's name as the daemon reports it; this computer's can be
+  changed in Settings.)
+- [x] online/offline/path. (2026-12-11: selecting a device opens its details: Online or Offline
+  and how it is reached in plain words; routed is shown but not reported until multi-hop routing
+  exists. No offline history: the protocol carries none.)
+- [ ] advanced capability/technical details. (2026-12-11, partial: the details fold the device
+  ID, and for this computer its key fingerprint, under "Technical details", each with a copy
+  button. Per-device capabilities stay open: the control protocol carries none for other
+  computers.)
 
 **Software partial (2026-11-12):** a host's device list now includes authenticated peers ("Connected directly", with the full NodeId under Technical details), from the daemon change above. Real display names, offline history and per-device capability details are not available: the control protocol carries none of them yet.
 

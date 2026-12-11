@@ -47,6 +47,9 @@ export interface DesktopOverview {
   internet_sharing_available: boolean;
   /** A policy setting, never a measured Bluetooth limit. */
   client_limit: { value: number; source: LimitSource } | null;
+  /** This computer's public key fingerprint, for comparing by hand when another computer
+   * enrolls it. Display only; it authorizes nothing. */
+  local_key_fingerprint: string | null;
 }
 
 export type LimitSource = "discovered" | "measured" | "configured" | "conservative_default";

@@ -43,6 +43,7 @@ const overview = (network: string | null): DesktopOverview => ({
   authenticated_remote_peers: 1,
   internet_sharing_available: false,
   client_limit: { value: 4, source: "conservative_default" },
+  local_key_fingerprint: "3f9a1c0e7b2d4a6f8e1c5b9d0a7f3e2c6b8d4f1a9e0c7b5d3a2f8e6c1b4d9a7f",
 });
 const inNetwork = scenario === "network" || scenario === "client";
 const api: DaemonApi = {

@@ -561,6 +561,42 @@ code {
   padding: 12px 4px;
 }
 
+.list-item.selectable {
+  cursor: pointer;
+  border-radius: 12px;
+}
+
+.list-item.selectable:hover {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent);
+}
+
+.list-item.selectable:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
+.copy-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Inside a dialog, labels sit above their values: the dialog is too narrow for two columns. */
+.dialog-content .kv {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin-top: 8px;
+}
+
+.dialog-content .kv dt:not(:first-child) {
+  margin-top: 10px;
+}
+
+.dialog-content .copy-row .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .list-item + .list-item {
   border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 60%, transparent);
 }

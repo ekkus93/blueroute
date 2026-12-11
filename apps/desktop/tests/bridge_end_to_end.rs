@@ -106,6 +106,8 @@ fn desktop_bridge_end_to_end_over_a_private_bus() -> Result<(), Box<dyn Error>> 
         assert_eq!(overview.adapter_available, Some(false));
         assert_eq!(overview.authenticated_remote_peers, None);
         assert!(!overview.internet_sharing_available);
+        // The fixture refuses diagnostics: the overview still loads, without a fingerprint.
+        assert_eq!(overview.local_key_fingerprint, None);
 
         let networks = bridge.networks().await.map_err(|e| format!("{e:?}"))?;
         assert_eq!(networks[0].name.as_str(), "Lab");
@@ -151,6 +153,7 @@ fn desktop_bridge_end_to_end_over_a_private_bus() -> Result<(), Box<dyn Error>> 
         assert!(commands.iter().all(|command| matches!(
             command,
             Command::GetStatus
+                | Command::GetDiagnostics
                 | Command::ListNetworks
                 | Command::ListNodes
                 | Command::GetClientLink

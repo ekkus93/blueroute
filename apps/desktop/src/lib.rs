@@ -61,6 +61,9 @@ pub struct DesktopOverview {
     /// How many computers may connect at once while this computer runs a network, and where
     /// that number comes from. A policy setting, never a measured Bluetooth limit.
     pub client_limit: Option<Sourced<u16>>,
+    /// This computer's public key fingerprint, shown for comparing by hand when another computer
+    /// enrolls it. Display only: it authorizes nothing. `None` when diagnostics did not report it.
+    pub local_key_fingerprint: Option<String>,
 }
 
 impl From<DaemonStatus> for DesktopOverview {
@@ -75,6 +78,7 @@ impl From<DaemonStatus> for DesktopOverview {
             authenticated_remote_peers: None,
             internet_sharing_available: false,
             client_limit: status.capabilities.connection_policy_ceiling.clone(),
+            local_key_fingerprint: None,
         }
     }
 }
@@ -191,11 +195,19 @@ impl DesktopBridge {
     }
 
     pub async fn overview(&self) -> Result<DesktopOverview, DesktopError> {
-        self.client
+        let mut overview = self
+            .client
             .status()
             .await
             .map(DesktopOverview::from)
-            .map_err(|error| DesktopError::from(error.kind()))
+            .map_err(|error| DesktopError::from(error.kind()))?;
+        // Optional: a failed diagnostics read only leaves the fingerprint unshown.
+        if let Ok(Response::Diagnostics(snapshot)) =
+            self.client.request(&Command::GetDiagnostics).await
+        {
+            overview.local_key_fingerprint = snapshot.local_control_tls_spki_sha256;
+        }
+        Ok(overview)
     }
 
     pub async fn networks(&self) -> Result<Vec<NetworkSummary>, DesktopError> {
