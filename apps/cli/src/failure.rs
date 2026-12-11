@@ -17,12 +17,15 @@ impl From<ClientError> for CliFailure {
     fn from(error: ClientError) -> Self {
         let code = match error.kind() {
             ClientErrorKind::Unavailable => 3,
-            ClientErrorKind::Authorization => 4,
+            ClientErrorKind::Authorization | ClientErrorKind::PeerAuthentication => 4,
             ClientErrorKind::Unsupported => 5,
             ClientErrorKind::Operational | ClientErrorKind::AddressConflict => 1,
         };
-        let detail = (error.kind() == ClientErrorKind::AddressConflict)
-            .then_some(error_guidance::Detail::AddressConflict);
+        let detail = match error.kind() {
+            ClientErrorKind::AddressConflict => Some(error_guidance::Detail::AddressConflict),
+            ClientErrorKind::PeerAuthentication => Some(error_guidance::Detail::PeerAuthentication),
+            _ => None,
+        };
         Self {
             code,
             message: error.to_string(),

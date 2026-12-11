@@ -54,8 +54,9 @@ use blueroute_core::{
 use blueroute_protocol::peer_pin::SpkiSha256;
 use blueroute_protocol::{
     ADDRESS_CONFLICT_ERROR, ApiVersion, Command, DBUS_INTERFACE_NAME, DBUS_OBJECT_PATH,
-    DaemonStatus, DiagnosticFailure, DiagnosticSnapshot, Event, NodeSummary, ProtocolCodecError,
-    Response, SystemDiagnosticMetadata, decode_command, encode_event, encode_response,
+    DaemonStatus, DiagnosticFailure, DiagnosticSnapshot, Event, NodeSummary,
+    PEER_AUTHENTICATION_ERROR, ProtocolCodecError, Response, SystemDiagnosticMetadata,
+    decode_command, encode_event, encode_response,
 };
 pub use client_leave::{
     ClientLeaveBackend, SystemClientLeave, disconnect_host_clients, leave_observed,
@@ -402,7 +403,7 @@ impl DaemonService {
                 self.join_network_operations()?
                     .join_network(network)
                     .await
-                    .map_err(core_error_to_request)?;
+                    .map_err(join_error_to_request)?;
                 self.update_current_network(Some(network))?;
                 // Watch the new session so a later link loss is reconnected (P6-010). The
                 // join already succeeded, so a failure here only loses that watch.
@@ -943,6 +944,8 @@ pub enum RequestError {
     Standard(fdo::Error),
     /// The network's private IPv4 range overlaps one already in use on this computer.
     AddressConflict(String),
+    /// A join was refused because the host could not be authenticated (API 1.8, RIG-12).
+    PeerAuthenticationFailed(String),
 }
 
 impl From<fdo::Error> for RequestError {
@@ -964,20 +967,25 @@ impl zbus::DBusError for RequestError {
             Self::AddressConflict(_) => {
                 zbus::names::ErrorName::from_static_str_unchecked(ADDRESS_CONFLICT_ERROR)
             }
+            Self::PeerAuthenticationFailed(_) => {
+                zbus::names::ErrorName::from_static_str_unchecked(PEER_AUTHENTICATION_ERROR)
+            }
         }
     }
 
     fn description(&self) -> Option<&str> {
         match self {
             Self::Standard(error) => error.description(),
-            Self::AddressConflict(message) => Some(message),
+            Self::AddressConflict(message) | Self::PeerAuthenticationFailed(message) => {
+                Some(message)
+            }
         }
     }
 
     fn create_reply(&self, call: &zbus::message::Header<'_>) -> zbus::Result<zbus::Message> {
         match self {
             Self::Standard(error) => error.create_reply(call),
-            Self::AddressConflict(message) => {
+            Self::AddressConflict(message) | Self::PeerAuthenticationFailed(message) => {
                 zbus::Message::error(call, self.name())?.build(&(message.as_str(),))
             }
         }
@@ -1003,6 +1011,7 @@ impl RequestError {
     fn class(&self) -> &'static str {
         match self {
             Self::AddressConflict(_) => "address_conflict",
+            Self::PeerAuthenticationFailed(_) => "peer_authentication_failed",
             Self::Standard(error) => fdo_error_class(error),
         }
     }
@@ -1011,8 +1020,19 @@ impl RequestError {
     fn fdo(&self) -> Option<&fdo::Error> {
         match self {
             Self::Standard(error) => Some(error),
-            Self::AddressConflict(_) => None,
+            Self::AddressConflict(_) | Self::PeerAuthenticationFailed(_) => None,
         }
+    }
+}
+
+/// As `core_error_to_request`, but a host that could not be authenticated gets its own error
+/// name (RIG-12): during a join, `AuthenticationFailed` is about the remote host, not about
+/// this caller's PolicyKit permission, which is checked before the command runs.
+fn join_error_to_request(error: CoreError) -> RequestError {
+    if error.kind() == ErrorKind::AuthenticationFailed {
+        RequestError::PeerAuthenticationFailed(error.message().to_owned())
+    } else {
+        core_error_to_request(error)
     }
 }
 
@@ -1326,6 +1346,36 @@ mod local_node_tests {
             );
             assert_eq!(denied.class(), "authorization_denied");
         });
+    }
+
+    #[test]
+    fn a_join_refused_by_the_host_is_not_reported_as_a_local_permission_failure() {
+        use zbus::DBusError;
+        // RIG-12: during a join, AuthenticationFailed is about the host.
+        let refused = join_error_to_request(CoreError::new(
+            ErrorKind::AuthenticationFailed,
+            "outbound PANU control TLS/Hello/registry admission failed",
+        ));
+        assert_eq!(
+            refused.name().as_str(),
+            blueroute_protocol::PEER_AUTHENTICATION_ERROR
+        );
+        assert_eq!(refused.class(), "peer_authentication_failed");
+        assert!(refused.fdo().is_none());
+        // Everything else keeps its mapping, including address conflicts.
+        let conflict = join_error_to_request(CoreError::new(ErrorKind::AddressConflict, "overlap"));
+        assert_eq!(
+            conflict.name().as_str(),
+            blueroute_protocol::ADDRESS_CONFLICT_ERROR
+        );
+        let failed = join_error_to_request(CoreError::new(ErrorKind::PanFailure, "no link"));
+        assert_eq!(failed.name().as_str(), "org.freedesktop.DBus.Error.Failed");
+        // Outside a join, AuthenticationFailed keeps its standard name.
+        let other = core_error_to_request(CoreError::new(ErrorKind::AuthenticationFailed, "pin"));
+        assert_eq!(
+            other.name().as_str(),
+            "org.freedesktop.DBus.Error.AccessDenied"
+        );
     }
 
     #[test]

@@ -19,14 +19,25 @@ use blueroute_linux::{
     ActiveIpv4Prefix, BluezBackend, InterfaceAddress, IpNetworkBackend,
     IpNetworkObservationBackend, NetworkManagerBackend, connect_tcp_from_ipv4_on_device,
 };
+use blueroute_protocol::control::ControlMessage;
 use blueroute_protocol::session::ControlSessionRegistry;
 use futures_lite::future;
 
+use crate::control_tls::ControlSessionRead;
 use crate::{
-    ApprovedControlSetup, CONTROL_TCP_PORT, DurablePeerTrustOperations, JoinIpLease, JoinPanLink,
-    LocalControlTlsIdentity, PinnedControlTlsPeer, RegisteredControlSession,
+    ApprovedControlSetup, CONTROL_TCP_PORT, ControlSessionError, ControlTlsError,
+    DurablePeerTrustOperations, JoinIpLease, JoinPanLink, LocalControlTlsIdentity,
+    PinnedControlTlsPeer, RegisteredControlSession, RegisteredControlSetupError,
     connect_registered_control_session,
 };
+
+/// One bounded socket-read slice per inbound read on the PANU side, as on the host.
+const INBOUND_READ_SLICE: Duration = Duration::from_millis(10);
+/// At most this many reads per supervision tick, so a flood of frames cannot starve the
+/// ownership checks and the outbound Heartbeat.
+const MAX_INBOUND_READS_PER_TICK: usize = 16;
+/// The Active stage's logical clock starts here (TlsHandshake 1, Hello 2, Active 3).
+const ACTIVE_CLOCK_BASE_MS: u64 = 3;
 
 /// Resolve the exact NAP TCP target only from a verified PANU lease.
 ///
@@ -253,13 +264,7 @@ pub fn connect_registered_panu_control_session<'a>(
     let deadline = setup.handshake_deadline;
     let session =
         connect_registered_control_session(socket, local, expected, trust, setup, registry)
-            .map_err(|error| {
-                CoreError::with_diagnostic(
-                    ErrorKind::AuthenticationFailed,
-                    "outbound PANU control TLS/Hello/registry admission failed",
-                    error.to_string(),
-                )
-            })?;
+            .map_err(|error| control_setup_failure(&error, Instant::now() >= deadline))?;
 
     // A PANU can disappear or be replaced during TLS/Hello. The pre-dial
     // snapshot cannot authorize retaining an authenticated session after that
@@ -394,6 +399,7 @@ pub fn run_registered_panu_supervision_until_stopped(
     stop: &AtomicBool,
 ) -> Result<(), CoreError> {
     let mut last_heartbeat = Instant::now();
+    let admitted = last_heartbeat;
     run_bounded_supervision_until_stopped(
         session,
         stop,
@@ -411,6 +417,17 @@ pub fn run_registered_panu_supervision_until_stopped(
             )?;
             // A stop requested during a blocking backend observation must
             // never cause another outbound TLS write.
+            if stop.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            drain_inbound_control_frames(session, |session| {
+                let now_ms = active_clock_ms(admitted, Instant::now()).ok_or_else(|| {
+                    ControlSessionError::Transport(std::io::Error::other(
+                        "outbound PANU session clock regressed",
+                    ))
+                })?;
+                session.receive_next_with_budget_at(now_ms, INBOUND_READ_SLICE)
+            })?;
             if stop.load(Ordering::Acquire) {
                 return Ok(());
             }
@@ -433,6 +450,87 @@ pub fn run_registered_panu_supervision_until_stopped(
         },
         RegisteredControlSession::cancel,
     )
+}
+
+/// Classify a failed TLS/Hello/registry setup. Running out of time, or a transport error, is the
+/// link being slow or briefly gone, not the host's key being wrong: it is retried (bounded) like
+/// any other transport failure (RIG-13). Every other failure, such as a certificate that does not
+/// match the enrolled key, stays an authentication failure that needs a person.
+fn control_setup_failure(error: &RegisteredControlSetupError, deadline_passed: bool) -> CoreError {
+    let timing = match error {
+        RegisteredControlSetupError::Control(ControlSessionError::Transport(_)) => true,
+        RegisteredControlSetupError::Control(ControlSessionError::Authentication(
+            ControlTlsError::HandshakeDeadlineExpired,
+        )) => true,
+        // A Hello exchange cut off by the shared deadline reports a generic failure.
+        RegisteredControlSetupError::Control(ControlSessionError::Authentication(
+            ControlTlsError::HelloExchangeFailed,
+        )) => deadline_passed,
+        _ => false,
+    };
+    if timing {
+        CoreError::with_diagnostic(
+            ErrorKind::PanFailure,
+            "the host did not complete the control handshake in time",
+            error.to_string(),
+        )
+    } else {
+        CoreError::with_diagnostic(
+            ErrorKind::AuthenticationFailed,
+            "outbound PANU control TLS/Hello/registry admission failed",
+            error.to_string(),
+        )
+    }
+}
+
+/// Consume the host's verified inbound frames, at most `MAX_INBOUND_READS_PER_TICK` per tick.
+/// Reading is what proves the host is alive: the ingress layer ends the session when the host's
+/// idle deadline passes without a valid frame. Without it the host's Heartbeats pile up unread
+/// until its own writes stall and it drops the session (RIG-13). A Goodbye, EOF or any read
+/// failure ends this session; the caller reconnects.
+fn drain_inbound_control_frames<T>(
+    owner: &mut T,
+    mut read: impl FnMut(&mut T) -> Result<ControlSessionRead, ControlSessionError>,
+) -> Result<(), CoreError> {
+    for _ in 0..MAX_INBOUND_READS_PER_TICK {
+        match read(owner) {
+            Ok(ControlSessionRead::Idle) => return Ok(()),
+            Ok(ControlSessionRead::Frames(frames)) => {
+                if frames
+                    .iter()
+                    .any(|frame| matches!(frame.message, ControlMessage::Goodbye))
+                {
+                    return Err(CoreError::new(
+                        ErrorKind::PanFailure,
+                        "the host ended the control session",
+                    ));
+                }
+            }
+            Ok(ControlSessionRead::Closed) => {
+                return Err(CoreError::new(
+                    ErrorKind::PanFailure,
+                    "the host closed the control session",
+                ));
+            }
+            Err(error) => {
+                return Err(CoreError::with_diagnostic(
+                    ErrorKind::PanFailure,
+                    "the control session to the host ended",
+                    error.to_string(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Map wall time since this session was admitted onto the Active stage's logical clock. A
+/// regressed or overflowing clock cannot grant extra session lifetime.
+fn active_clock_ms(admitted: Instant, now: Instant) -> Option<u64> {
+    let elapsed = now.checked_duration_since(admitted)?;
+    u64::try_from(elapsed.as_millis())
+        .ok()?
+        .checked_add(ACTIVE_CLOCK_BASE_MS)
 }
 
 /// Emit an authenticated Heartbeat only after a successful ownership check.
@@ -1106,5 +1204,124 @@ mod tests {
         .err()
         .expect("wrong network pin must be denied before dialing");
         assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
+    }
+
+    fn envelope(message: ControlMessage) -> blueroute_protocol::control::ControlEnvelope {
+        blueroute_protocol::control::ControlEnvelope {
+            version: blueroute_protocol::control::CONTROL_VERSION,
+            network: NetworkId::from_bytes([7; 16]),
+            sender: blueroute_core::NodeId::from_bytes([8; 16]),
+            session_id: [9; 16],
+            sequence: 1,
+            message,
+        }
+    }
+
+    #[test]
+    fn draining_stops_at_the_first_idle_read_and_keeps_the_session() {
+        let mut reads = vec![
+            Ok(ControlSessionRead::Idle),
+            Ok(ControlSessionRead::Frames(vec![envelope(
+                ControlMessage::Heartbeat,
+            )])),
+        ];
+        let mut count = 0;
+        drain_inbound_control_frames(&mut reads, |reads| {
+            count += 1;
+            reads.pop().unwrap()
+        })
+        .unwrap();
+        assert_eq!(count, 2);
+        assert!(reads.is_empty());
+    }
+
+    #[test]
+    fn draining_is_bounded_per_tick() {
+        let mut count = 0;
+        drain_inbound_control_frames(&mut (), |()| {
+            count += 1;
+            Ok(ControlSessionRead::Frames(vec![envelope(
+                ControlMessage::Heartbeat,
+            )]))
+        })
+        .unwrap();
+        assert_eq!(count, MAX_INBOUND_READS_PER_TICK);
+    }
+
+    #[test]
+    fn a_goodbye_eof_or_read_failure_ends_the_session_for_a_reconnect() {
+        let ended = [
+            Ok(ControlSessionRead::Frames(vec![
+                envelope(ControlMessage::Heartbeat),
+                envelope(ControlMessage::Goodbye),
+            ])),
+            Ok(ControlSessionRead::Closed),
+            Err(ControlSessionError::IdleDeadlineExpired),
+            Err(ControlSessionError::Transport(std::io::Error::other(
+                "reset",
+            ))),
+        ];
+        for result in ended {
+            let mut once = Some(result);
+            let error =
+                drain_inbound_control_frames(&mut (), |()| once.take().unwrap()).unwrap_err();
+            // Retryable: the reconnect loop treats it as transport trouble, not a bad key.
+            assert_eq!(error.kind(), ErrorKind::PanFailure);
+        }
+    }
+
+    #[test]
+    fn the_active_clock_starts_at_the_active_stage_and_never_runs_backwards() {
+        let admitted = Instant::now();
+        assert_eq!(
+            active_clock_ms(admitted, admitted),
+            Some(ACTIVE_CLOCK_BASE_MS)
+        );
+        assert_eq!(
+            active_clock_ms(admitted, admitted + Duration::from_millis(2500)),
+            Some(2500 + ACTIVE_CLOCK_BASE_MS)
+        );
+        assert_eq!(
+            active_clock_ms(admitted + Duration::from_secs(1), admitted),
+            None
+        );
+    }
+
+    #[test]
+    fn running_out_of_handshake_time_is_retried_but_a_key_mismatch_is_not() {
+        let setup = |error: ControlTlsError| {
+            RegisteredControlSetupError::Control(ControlSessionError::Authentication(error))
+        };
+        let retried = [
+            (setup(ControlTlsError::HandshakeDeadlineExpired), false),
+            (setup(ControlTlsError::HelloExchangeFailed), true),
+            (
+                RegisteredControlSetupError::Control(ControlSessionError::Transport(
+                    std::io::Error::other("reset"),
+                )),
+                false,
+            ),
+        ];
+        for (error, deadline_passed) in &retried {
+            assert_eq!(
+                control_setup_failure(error, *deadline_passed).kind(),
+                ErrorKind::PanFailure,
+                "{error}"
+            );
+        }
+        let refused = [
+            (setup(ControlTlsError::HandshakeFailed), true),
+            (setup(ControlTlsError::FingerprintMismatch), false),
+            (setup(ControlTlsError::CertificateIdentityMismatch), true),
+            // A Hello failure inside the budget is a protocol failure, not slowness.
+            (setup(ControlTlsError::HelloExchangeFailed), false),
+        ];
+        for (error, deadline_passed) in &refused {
+            assert_eq!(
+                control_setup_failure(error, *deadline_passed).kind(),
+                ErrorKind::AuthenticationFailed,
+                "{error}"
+            );
+        }
     }
 }

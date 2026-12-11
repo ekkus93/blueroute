@@ -44,6 +44,10 @@ const DEVICE_INTERFACE: &str = "org.freedesktop.NetworkManager.Device";
 
 const ACTIVE_CONNECTION_INTERFACE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 
+const IP4_CONFIG_INTERFACE: &str = "org.freedesktop.NetworkManager.IP4Config";
+
+const IP6_CONFIG_INTERFACE: &str = "org.freedesktop.NetworkManager.IP6Config";
+
 const CONNECTION_SETTING: &str = "connection";
 
 const USER_SETTING: &str = "user";
@@ -109,6 +113,11 @@ impl NetworkManagerBackend {
         })?;
         ensure_networkmanager_available(&connection).await?;
         Ok(Self { connection })
+    }
+
+    /// Whether this BlueRoute address is on its interface right now (not only in its profile).
+    pub async fn address_is_live(&self, address: &InterfaceAddress) -> Result<bool, CoreError> {
+        addresses::address_is_live(&self.connection, address).await
     }
 
     /// The unique bus name of the running NetworkManager instance, or `None` while it is gone.

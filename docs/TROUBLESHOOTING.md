@@ -38,6 +38,10 @@ Confirm both devices are discoverable as required by their local policy, then in
 
 The host admits only computers whose key was enrolled with `blueroute peer enroll`, up to its configured client limit (`connection_policy_ceiling`, shown in diagnostics with its source). A computer over the limit gets a session refusal while its Bluetooth link may stay up. Check that the enrolled fingerprint matches the joining computer's own `blueroute peer local-key`, and how many authenticated peers diagnostics already shows.
 
+### Host authentication failed
+
+A join was refused because the host could not be authenticated: the host's control key did not match the one recorded with `blueroute peer set-join-host`, or the host has not enrolled this computer's key. The CLI says so specifically (JSON `"kind": "peer_authentication"`, exit status 4) and the desktop app explains it in plain words; both come from a typed daemon error (`org.blueroute.Error.PeerAuthenticationFailed`), not from message text. Compare the three values `blueroute peer local-key` prints on the host with what you recorded, and check that the host ran `blueroute peer enroll` with this computer's values. This is not a local permission problem; retrying with `sudo` does not help.
+
 ### Permission denied
 
 Mutating daemon operations require system authorization. Retry through the supported CLI so the PolicyKit authorization path can run. Read-only commands should not require elevated privileges. Do not run the CLI with `sudo` as a workaround; it can hide the authorization problem and does not replace daemon policy.

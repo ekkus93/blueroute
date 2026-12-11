@@ -30,11 +30,11 @@ use blueroute_linux::{
     InterfaceAddress, IpNetworkBackend, LinuxRoute, NetworkInterfaceHandle, NetworkManagerBackend,
     NetworkStateBackend, NetworkStateEvent,
 };
-use fake::{Call, FakeNetworkManager, Settings, VERSION, clone_settings};
+use fake::{Call, FakeNetworkManager, Settings, VERSION, clone_settings, host_name};
 use zbus::zvariant::{OwnedValue, Str};
 
 const CHILD: &str = "BLUEROUTE_NM_BACKEND_CHILD";
-const SCENARIOS: usize = 10;
+const SCENARIOS: usize = 12;
 /// Bound for the whole child run, so a hang fails the test instead of the CI job.
 const CHILD_BOUND: Duration = Duration::from_secs(180);
 /// Bound for one subscription event; the backend polls every 250 ms.
@@ -42,6 +42,8 @@ const EVENT_BOUND: Duration = Duration::from_secs(10);
 const DEVICE_TYPE_ETHERNET: u32 = 1;
 const DEVICE_TYPE_BRIDGE: u32 = 13;
 const ADD_FLAGS: u32 = 0x1 | 0x20;
+/// The network host's Bluetooth address (the rig's host).
+const HOST: [u8; 6] = [0x98, 0x5f, 0x41, 0x11, 0xab, 0x74];
 const UPDATE_FLAGS: u32 = 0x1;
 
 #[test]
@@ -186,6 +188,25 @@ fn owned(owner: NetworkId, interface: &str, kind: &str) -> Settings {
 
 fn foreign(id: &str, interface: &str) -> Settings {
     profile(id, "802-3-ethernet", interface, None)
+}
+
+/// Someone else's Bluetooth PAN profile for `HOST`, such as a phone tether set up by hand.
+fn foreign_panu(id: &str) -> Settings {
+    let mut settings = profile(id, "bluetooth", "", None);
+    settings
+        .get_mut("connection")
+        .unwrap()
+        .remove("interface-name");
+    let mut bluetooth = std::collections::HashMap::new();
+    let bdaddr = zbus::zvariant::Value::from(HOST.to_vec());
+    bluetooth.insert("bdaddr".to_owned(), OwnedValue::try_from(bdaddr).unwrap());
+    bluetooth.insert("type".to_owned(), text("panu"));
+    settings.insert("bluetooth".to_owned(), bluetooth);
+    settings
+}
+
+fn client_prefix() -> IpPrefix {
+    IpPrefix::new(IpAddr::V4(Ipv4Addr::new(10, 201, 166, 2)), 24).unwrap()
 }
 
 /// `(method, profile)` for each call, asserting none of them was a scripted failure.
@@ -346,6 +367,26 @@ fn scenario_owned_bridge_lifecycle_is_idempotent_and_leaves_others_untouched() {
             .unwrap();
         assert_eq!(calls_then_clear(&fake), [("Reapply", path.clone())]);
         assert_eq!(backend.addresses().await.unwrap(), [address(a, "br-blue0")]);
+
+        // RIG-18: the profile still lists an address removed from the interface by hand, but
+        // the live view sees it gone, and an ensure puts it back.
+        let live = address(a, "br-blue0");
+        assert!(backend.address_is_live(&live).await.unwrap());
+        fake.remove_live_addresses_by_hand("br-blue0");
+        assert_eq!(
+            backend.addresses().await.unwrap(),
+            std::slice::from_ref(&live)
+        );
+        assert!(!backend.address_is_live(&live).await.unwrap());
+        backend.ensure_address(live.clone()).await.unwrap();
+        assert_eq!(calls_then_clear(&fake), [("Reapply", path.clone())]);
+        assert!(backend.address_is_live(&live).await.unwrap());
+        assert!(
+            !backend
+                .address_is_live(&address(a, "br-absent"))
+                .await
+                .unwrap()
+        );
 
         // Route: the same pattern.
         backend.ensure_route(route(a, "br-blue0")).await.unwrap();
@@ -969,6 +1010,100 @@ fn scenario_state_subscription_reports_inventory_then_changes() {
             other => panic!("expected the new connection, got {other:?}"),
         }
         assert_eq!(calls_then_clear(&fake), []);
+        fake.stop().await.unwrap();
+    });
+}
+
+#[test]
+#[ignore = "run by networkmanager_backend_scenarios_over_a_private_bus"]
+fn scenario_a_client_link_brings_back_the_bluetooth_device_networkmanager_dropped() {
+    scenario(|| async {
+        let fake = FakeNetworkManager::start().await.unwrap();
+        let wired = fake.add_profile(foreign("Wired", "eth0"));
+        fake.add_device("eth0", DEVICE_TYPE_ETHERNET, Some(&wired));
+        let untouched = snapshot(&fake, &[&wired]);
+        // Paired, but no profile names the host yet, so NetworkManager has no device for it:
+        // the state a leave or package removal leaves behind (RIG-10).
+        fake.pair_bluetooth_host(HOST);
+        let device = host_name(HOST);
+        assert!(!fake.has_device(&device));
+        let backend = NetworkManagerBackend::connect_system().await.unwrap();
+        let a = net_a();
+
+        let link = backend
+            .connect_owned_panu(a, HOST, client_prefix())
+            .await
+            .unwrap();
+        assert_eq!(link.as_str(), "bnep0");
+        let ours = fake
+            .active_profile(&device)
+            .expect("the owned profile is active");
+        assert_eq!(
+            calls_then_clear(&fake),
+            vec![
+                ("AddConnection2", ours.clone()),
+                ("ActivateConnection", ours.clone()),
+            ]
+        );
+
+        // Connecting again while connected changes nothing.
+        backend
+            .connect_owned_panu(a, HOST, client_prefix())
+            .await
+            .unwrap();
+        assert!(calls_then_clear(&fake).is_empty());
+
+        // Removing the owned profile disconnects, and NetworkManager drops its device again.
+        backend.remove_owned_panu(a).await.unwrap();
+        assert_eq!(calls_then_clear(&fake), vec![("Delete", ours.clone())]);
+        assert!(!fake.has_device(&device));
+        assert_eq!(fake.profiles(), vec![wired.clone()]);
+
+        // The next join still connects (on the rig it failed here), and leaves nothing behind.
+        let again = backend
+            .connect_owned_panu(a, HOST, client_prefix())
+            .await
+            .unwrap();
+        assert_eq!(again.as_str(), "bnep0");
+        backend.remove_owned_panu(a).await.unwrap();
+        backend.remove_owned_panu(a).await.unwrap();
+        assert_eq!(fake.profiles(), vec![wired.clone()]);
+        assert!(!fake.has_device(&device));
+        assert_unchanged(&fake, &untouched);
+        fake.stop().await.unwrap();
+    });
+}
+
+#[test]
+#[ignore = "run by networkmanager_backend_scenarios_over_a_private_bus"]
+fn scenario_a_client_link_never_replaces_a_foreign_connection_to_the_host() {
+    scenario(|| async {
+        let fake = FakeNetworkManager::start().await.unwrap();
+        fake.pair_bluetooth_host(HOST);
+        let theirs = fake.add_profile(foreign_panu("Tether"));
+        let device = host_name(HOST);
+        fake.activate_on(&theirs, &device);
+        let untouched = snapshot(&fake, &[&theirs]);
+        let backend = NetworkManagerBackend::connect_system().await.unwrap();
+
+        assert_eq!(
+            kind_of(
+                backend
+                    .connect_owned_panu(net_a(), HOST, client_prefix())
+                    .await,
+                "connect over a foreign active link",
+            ),
+            ErrorKind::InvalidState
+        );
+        // Refused before creating anything; their link stays up.
+        assert!(fake.calls().is_empty(), "{:#?}", fake.calls());
+        assert_eq!(fake.active_profile(&device), Some(theirs.clone()));
+        assert_eq!(fake.profiles(), vec![theirs.clone()]);
+
+        // Nothing owned means removal does nothing.
+        backend.remove_owned_panu(net_a()).await.unwrap();
+        assert!(fake.calls().is_empty(), "{:#?}", fake.calls());
+        assert_unchanged(&fake, &untouched);
         fake.stop().await.unwrap();
     });
 }

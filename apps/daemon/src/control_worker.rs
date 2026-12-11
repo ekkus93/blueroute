@@ -26,6 +26,9 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const REBIND_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_OWNED_SESSIONS: usize = 32;
 const SESSION_READ_SLICE: Duration = Duration::from_millis(10);
+/// Matches the PANU side's budget: a loaded Bluetooth PAN can take seconds per round trip, and
+/// TLS 1.3 plus the Hello exchange need about three (RIG-13).
+const CONTROL_HANDSHAKE_BUDGET: Duration = Duration::from_secs(15);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const HEARTBEAT_WRITE_BUDGET: Duration = Duration::from_millis(100);
 const GOODBYE_WRITE_BUDGET: Duration = Duration::from_millis(100);
@@ -172,7 +175,7 @@ fn control_setup(network: NetworkId, capabilities: NodeCapabilities) -> Approved
             segment: None,
             direct_neighbors: Vec::new(),
         },
-        handshake_deadline: Instant::now() + Duration::from_secs(5),
+        handshake_deadline: Instant::now() + CONTROL_HANDSHAKE_BUDGET,
         active_deadline,
     }
 }
@@ -1423,10 +1426,16 @@ mod tests {
             current_network(&NetworkMembershipStore::new(host_path).load().unwrap()).unwrap(),
             None
         );
-        assert!(
-            std::net::TcpListener::bind(endpoint).is_ok(),
-            "durable leave must release the host listener"
-        );
+        // The worker closes the session and the listener in separate steps of one tick, so the
+        // client can see the close first; allow that step, never an unreleased listener.
+        let release_by = Instant::now() + Duration::from_secs(1);
+        while std::net::TcpListener::bind(endpoint).is_err() {
+            assert!(
+                Instant::now() < release_by,
+                "durable leave must release the host listener"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
         let binds = operations.binds.load(Ordering::SeqCst);
         thread::sleep(REBIND_INTERVAL + Duration::from_millis(300));
         assert_eq!(

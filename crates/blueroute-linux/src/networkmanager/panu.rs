@@ -6,6 +6,11 @@
 //! address; activating it makes NetworkManager connect PANU through BlueZ and configure the
 //! interface, and deleting it disconnects. The profile carries the same ownership metadata as
 //! every other BlueRoute profile, so cleanup stays scoped to the owning NetworkId.
+//!
+//! NetworkManager keeps a Bluetooth device for a paired host only while some profile names that
+//! host, and drops it when the last such profile is deleted. After a leave or package removal
+//! deleted the owned profile there may be no device at all, so the profile is created first and
+//! the device is awaited afterwards (RIG-10).
 
 use super::dbus::{
     device_proxy, network_error, network_manager_proxy, object_path, settings_connection_proxy,
@@ -79,8 +84,10 @@ pub(super) async fn connect_owned_panu(
     host: [u8; 6],
     address: IpPrefix,
 ) -> Result<NetworkInterfaceHandle, CoreError> {
-    let device = bluetooth_device(connection, host).await?;
-    reject_foreign_active_connection(connection, &device, owner).await?;
+    // Fail before creating anything when the host device already runs someone else's profile.
+    if let Some(device) = find_bluetooth_device(connection, host).await? {
+        reject_foreign_active_connection(connection, &device, owner).await?;
+    }
     let wanted = panu_owned_settings(owner, host, address)?;
     let mut profiles = owned_panu_profiles(connection, owner).await?;
     let path = match profiles.len() {
@@ -102,7 +109,13 @@ pub(super) async fn connect_owned_panu(
             ));
         }
     };
-    match activate_and_wait(connection, &path, host).await {
+    let connected = async {
+        // The owned profile now names the host, so NetworkManager (re)creates its device for it.
+        let device = wait_for_bluetooth_device(connection, host).await?;
+        reject_foreign_active_connection(connection, &device, owner).await?;
+        activate_and_wait(connection, &path, host).await
+    };
+    match connected.await {
         Ok(interface) => Ok(interface),
         Err(error) => match remove_owned_panu(connection, owner).await {
             Ok(()) => Err(error),
@@ -254,24 +267,52 @@ async fn activate_once(
     }
 }
 
-/// NetworkManager's Bluetooth device for the remote `host`. It names the device by the host's
-/// address; there is one only while the host is paired.
+/// NetworkManager's Bluetooth device for the remote `host`, named by the host's address. There
+/// is one only while the host is paired and some profile names it.
+async fn find_bluetooth_device(
+    connection: &Connection,
+    host: [u8; 6],
+) -> Result<Option<NetworkDevice>, CoreError> {
+    let name = bd_address_text(host);
+    Ok(list_devices(connection)
+        .await?
+        .into_iter()
+        .find(|device| device_type_is_bluetooth(device) && device.interface.as_str() == name))
+}
+
 async fn bluetooth_device(
     connection: &Connection,
     host: [u8; 6],
 ) -> Result<NetworkDevice, CoreError> {
-    let name = bd_address_text(host);
-    list_devices(connection)
+    find_bluetooth_device(connection, host)
         .await?
-        .into_iter()
-        .find(|device| device_type_is_bluetooth(device) && device.interface.as_str() == name)
-        .ok_or_else(|| {
-            CoreError::with_diagnostic(
-                ErrorKind::PanFailure,
-                "NetworkManager has no Bluetooth device for the network host",
-                format!("host={name}"),
-            )
-        })
+        .ok_or_else(|| no_bluetooth_device(host))
+}
+
+/// The device for `host`, waiting up to `APPLY_TIMEOUT` for NetworkManager to create it after
+/// an owned profile started naming the host.
+async fn wait_for_bluetooth_device(
+    connection: &Connection,
+    host: [u8; 6],
+) -> Result<NetworkDevice, CoreError> {
+    let deadline = Instant::now() + APPLY_TIMEOUT;
+    loop {
+        if let Some(device) = find_bluetooth_device(connection, host).await? {
+            return Ok(device);
+        }
+        if Instant::now() >= deadline {
+            return Err(no_bluetooth_device(host));
+        }
+        Timer::after(RECONCILE_INTERVAL).await;
+    }
+}
+
+fn no_bluetooth_device(host: [u8; 6]) -> CoreError {
+    CoreError::with_diagnostic(
+        ErrorKind::PanFailure,
+        "NetworkManager has no Bluetooth device for the network host; is it paired?",
+        format!("host={}", bd_address_text(host)),
+    )
 }
 
 fn device_type_is_bluetooth(device: &NetworkDevice) -> bool {

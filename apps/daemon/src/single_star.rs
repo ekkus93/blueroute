@@ -546,13 +546,19 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                 active.network_manager_owner.as_deref(),
                 current_network_manager.as_deref(),
             )?;
-            // Without a restart, still observe the owned address: someone may have removed it.
+            // Without a restart, still observe the owned address: someone may have removed it
+            // from the profile, or from the interface itself while the profile still lists it
+            // (RIG-18: NetworkManager does not put back an address removed with `ip addr del`).
             if !repair.network
-                && !active
+                && (!active
                     .network_backend
                     .addresses()
                     .await?
                     .contains(&active.address)
+                    || !active
+                        .network_backend
+                        .address_is_live(&active.address)
+                        .await?)
             {
                 repair.network = true;
             }

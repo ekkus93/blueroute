@@ -31,7 +31,7 @@ pub struct ApiVersion {
 }
 
 impl ApiVersion {
-    pub const CURRENT: Self = Self { major: 1, minor: 7 };
+    pub const CURRENT: Self = Self { major: 1, minor: 8 };
 
     pub const fn new(major: u16, minor: u16) -> Self {
         Self { major, minor }
@@ -76,6 +76,10 @@ pub const DBUS_SERVICE_NAME: &str = "org.blueroute.Service1";
 /// already in use on this computer (API 1.6). Clients classify failures only by exact error names
 /// like this one, never by message text.
 pub const ADDRESS_CONFLICT_ERROR: &str = "org.blueroute.Error.AddressConflict";
+/// D-Bus error name for a `JoinNetwork` refused because the host could not be authenticated:
+/// its control key did not match the one recorded for it, or it did not accept this node (API
+/// 1.8, RIG-12). It is not a local permission problem, so clients must not suggest PolicyKit.
+pub const PEER_AUTHENTICATION_ERROR: &str = "org.blueroute.Error.PeerAuthenticationFailed";
 /// Well-known root object path for the v1 daemon API.
 pub const DBUS_OBJECT_PATH: &str = "/org/blueroute/Service1";
 /// Well-known D-Bus interface for the v1 daemon API.

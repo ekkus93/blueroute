@@ -175,6 +175,9 @@ fn offline_message(kind: ClientErrorKind) -> &'static str {
         ClientErrorKind::AddressConflict => {
             "This network's address range is already used on this computer (see `ip -4 route`)."
         }
+        ClientErrorKind::PeerAuthentication => {
+            "The host could not be authenticated. Compare its key with the one you recorded."
+        }
         ClientErrorKind::Operational => {
             "Daemon query failed. Use blueroute diagnostics show for details."
         }

@@ -45,6 +45,7 @@ const ERRORS: ReadonlySet<string> = new Set([
   "unexpected_response",
   "invalid_name",
   "address_conflict",
+  "peer_authentication",
 ]);
 
 export function normalizeError(error: unknown): DesktopError | "unknown" {

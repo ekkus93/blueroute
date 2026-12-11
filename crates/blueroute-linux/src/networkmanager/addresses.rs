@@ -1,7 +1,7 @@
 //! Addresses on BlueRoute-owned profiles: reading, ensuring and removing them, and the profile
 //! address encoding.
 
-use super::dbus::{network_error, owned_string, setting_string, settings_proxy};
+use super::dbus::{device_proxy, network_error, owned_string, setting_string, settings_proxy};
 use super::inventory::{connection_from_settings, get_settings};
 use super::ownership::{
     exactly_one_owned_profile, is_panu_profile, matching_profiles, profile_owner,
@@ -12,8 +12,8 @@ use super::profile::{
     activate_profile, add_owned_profile, device_by_interface, reapply_if_active, update_profile,
 };
 use super::{
-    APPLY_TIMEOUT, DEVICE_TYPE_BRIDGE, IPV4_SETTING, IPV6_SETTING, KIND_BRIDGE, KIND_INTERFACE,
-    NmSettings, RECONCILE_INTERVAL,
+    APPLY_TIMEOUT, DEVICE_TYPE_BRIDGE, IP4_CONFIG_INTERFACE, IP6_CONFIG_INTERFACE, IPV4_SETTING,
+    IPV6_SETTING, KIND_BRIDGE, KIND_INTERFACE, NM_SERVICE, NmSettings, RECONCILE_INTERVAL,
 };
 use crate::InterfaceAddress;
 use async_io::Timer;
@@ -151,6 +151,57 @@ pub(super) async fn remove_address(
     wait_for_address(connection, address, false).await
 }
 
+/// Whether `address` is configured on its interface right now, as NetworkManager observes the
+/// kernel (the device's `Ip4Config`/`Ip6Config`). A BlueRoute profile can still list an
+/// address that someone removed from the interface by hand (RIG-18); this sees that.
+pub(super) async fn address_is_live(
+    connection: &Connection,
+    address: &InterfaceAddress,
+) -> Result<bool, CoreError> {
+    let Some(device) = device_by_interface(connection, &address.interface).await? else {
+        return Ok(false);
+    };
+    let property = if address.prefix.address.is_ipv4() {
+        ("Ip4Config", IP4_CONFIG_INTERFACE)
+    } else {
+        ("Ip6Config", IP6_CONFIG_INTERFACE)
+    };
+    let config: OwnedObjectPath = device_proxy(connection, device.handle.as_str())
+        .await?
+        .get_property(property.0)
+        .await
+        .map_err(|error| {
+            network_error(
+                ErrorKind::NetworkBackendUnavailable,
+                "failed to read a NetworkManager device IP configuration",
+                error,
+            )
+        })?;
+    if config.as_str() == "/" {
+        return Ok(false);
+    }
+    let entries: Vec<HashMap<String, OwnedValue>> =
+        zbus::Proxy::new(connection, NM_SERVICE, config.as_str(), property.1)
+            .await
+            .map_err(|error| {
+                network_error(
+                    ErrorKind::NetworkBackendUnavailable,
+                    "failed to access a NetworkManager IP configuration",
+                    error,
+                )
+            })?
+            .get_property("AddressData")
+            .await
+            .map_err(|error| {
+                network_error(
+                    ErrorKind::NetworkBackendUnavailable,
+                    "failed to read NetworkManager active address data",
+                    error,
+                )
+            })?;
+    Ok(address_data_prefixes(&entries)?.contains(&address.prefix))
+}
+
 async fn wait_for_address(
     connection: &Connection,
     address: &InterfaceAddress,
@@ -200,8 +251,21 @@ fn address_prefixes(settings: &NmSettings) -> Result<Vec<IpPrefix>, CoreError> {
                     error.to_string(),
                 )
             })?;
+        result.extend(address_data_prefixes(&entries)?);
+    }
+    result.sort();
+    result.dedup();
+    Ok(result)
+}
+
+/// Parse NetworkManager `address-data`/`AddressData` entries (`address` and `prefix` keys).
+fn address_data_prefixes(
+    entries: &[HashMap<String, OwnedValue>],
+) -> Result<Vec<IpPrefix>, CoreError> {
+    let mut result = Vec::new();
+    {
         for entry in entries {
-            let address = setting_string(&entry, "address")?;
+            let address = setting_string(entry, "address")?;
             let prefix = u32::try_from(
                 entry
                     .get("prefix")
@@ -237,8 +301,6 @@ fn address_prefixes(settings: &NmSettings) -> Result<Vec<IpPrefix>, CoreError> {
             result.push(IpPrefix::new(address, prefix)?);
         }
     }
-    result.sort();
-    result.dedup();
     Ok(result)
 }
 

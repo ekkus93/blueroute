@@ -191,20 +191,16 @@ impl ActiveControlSession<'_> {
         let mut plaintext = [0_u8; 4096];
         let read_started = Instant::now();
         let read_deadline = read_started + timeout;
+        let idle_deadline = read_started + idle_remaining;
         let read_result = self.stream.read(&mut plaintext);
         let read_finished = Instant::now();
+        let timed_out = matches!(
+            &read_result,
+            Err(error) if matches!(error.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
+        );
         // The completion time, not the caller's pre-read time, determines
         // whether a late-arriving frame may refresh the idle deadline.
-        if read_finished >= read_deadline
-            && !matches!(
-                &read_result,
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                    )
-            )
-        {
+        if late_completion_expires_peer(read_finished, idle_deadline, timed_out) {
             // A late plaintext completion must never refresh peer liveness.
             let _ = self.ingress.receive_verified_plaintext(&[], expires_ms);
             self.terminal = true;
@@ -308,7 +304,11 @@ impl fmt::Display for ControlSessionError {
             Self::Authentication(error) => {
                 write!(f, "control session authentication failed: {error}")
             }
-            Self::Ingress(_) => f.write_str("control session durable authorization failed"),
+            Self::Ingress(crate::PinnedIngressError::Authorization(error)) => {
+                write!(f, "control session durable authorization failed: {error}")
+            }
+            // Expiry, framing and replay failures are not authorization failures (RIG-13).
+            Self::Ingress(error) => write!(f, "control session ingress failed: {error:?}"),
             Self::Transport(error) => write!(f, "control session transport failed: {error}"),
             Self::IdleDeadlineExpired => f.write_str("control session idle deadline expired"),
             Self::OutboundFailure => f.write_str("control session outbound write failed"),
@@ -348,6 +348,18 @@ pub fn export_control_session_id(
         .map_err(|_| ControlTlsError::ExporterUnavailable)
 }
 
+/// Whether a read that ended at `finished` must end the session as an idle expiry: it returned
+/// something (data, EOF or an error other than a timeout) at or after the peer's real idle
+/// deadline. Measured against the idle deadline, never the shorter poll slice: a frame that
+/// lands just past a 10 ms slice is on time and must not end a healthy session (RIG-13).
+fn late_completion_expires_peer(
+    finished: Instant,
+    idle_deadline: Instant,
+    timed_out: bool,
+) -> bool {
+    finished >= idle_deadline && !timed_out
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -366,6 +378,35 @@ mod tests {
     use crate::control_tls::certificate::PinnedControlTlsCertificate;
     use crate::control_tls::transport::ControlTlsStream;
     use std::sync::Arc;
+
+    #[test]
+    fn only_a_completion_past_the_idle_deadline_expires_the_peer() {
+        let start = Instant::now();
+        let idle_deadline = start + Duration::from_secs(30);
+        // A frame that completes just past a 10 ms poll slice is on time (RIG-13).
+        assert!(!late_completion_expires_peer(
+            start + Duration::from_millis(11),
+            idle_deadline,
+            false
+        ));
+        // At or after the real idle deadline, a completion never refreshes liveness.
+        assert!(late_completion_expires_peer(
+            idle_deadline,
+            idle_deadline,
+            false
+        ));
+        assert!(late_completion_expires_peer(
+            idle_deadline + Duration::from_millis(1),
+            idle_deadline,
+            false
+        ));
+        // A timeout is not a completion; the caller handles a full-budget timeout itself.
+        assert!(!late_completion_expires_peer(
+            idle_deadline + Duration::from_millis(1),
+            idle_deadline,
+            true
+        ));
+    }
 
     #[test]
     fn authenticated_hello_runs_inside_the_verified_tls_channel() {

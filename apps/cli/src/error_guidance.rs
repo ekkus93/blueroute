@@ -7,6 +7,8 @@ const ADMIN_GUIDE: &str = "https://github.com/ekkus93/blueroute/blob/master/docs
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Detail {
     AddressConflict,
+    /// The host of a join could not be authenticated (RIG-12); keeps exit category 4.
+    PeerAuthentication,
 }
 
 pub(crate) fn format_failure(code: i32, message: &str, json: bool) -> String {
@@ -29,6 +31,14 @@ pub(crate) fn format_failure_with(
              change or remove the conflicting network, or choose another BlueRoute address pool; \
              BlueRoute never changes routes it does not own.",
             format!("{GUIDE}#address-conflict"),
+        ),
+        (Some(Detail::PeerAuthentication), _) => (
+            "peer_authentication",
+            "The host could not be authenticated. Compare the host's `blueroute peer local-key` \
+             output with the values you recorded through `blueroute peer set-join-host`, and make \
+             sure the host enrolled this computer's key. This is not a local permission problem; \
+             do not retry with sudo.",
+            format!("{GUIDE}#host-authentication-failed"),
         ),
         (None, code) => match code {
             2 => (
@@ -127,5 +137,19 @@ mod tests {
         );
         let human = format_failure_with(1, Some(Detail::AddressConflict), "overlap", false);
         assert!(human.contains("ip -4 route") && human.contains("never changes routes"));
+        // RIG-12: a host that failed authentication keeps exit category 4, but the advice is
+        // about the host's key, never PolicyKit.
+        let host = format_failure_with(4, Some(Detail::PeerAuthentication), "refused", true);
+        let value: serde_json::Value = serde_json::from_str(&host).unwrap();
+        assert_eq!(value["error"]["code"], 4);
+        assert_eq!(value["error"]["kind"], "peer_authentication");
+        assert!(
+            value["error"]["help"]
+                .as_str()
+                .unwrap()
+                .ends_with("#host-authentication-failed")
+        );
+        let human = format_failure_with(4, Some(Detail::PeerAuthentication), "refused", false);
+        assert!(human.contains("peer local-key") && !human.contains("PolicyKit"));
     }
 }

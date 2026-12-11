@@ -133,6 +133,7 @@ pub async fn reconcile_client_once(
         Err(error) => return classify(error),
     };
 
+    let mut owned_addresses = observed.owned_addresses;
     // Only a PANU attachment in the PANU role counts as the client link.
     let live = observed
         .panu
@@ -147,15 +148,24 @@ pub async fn reconcile_client_once(
             }
         }
         // PANU down: re-establish. An owned profile that is still present is kept and reused.
-        None => match runtime.reestablish_panu(network, hint).await {
-            Ok(link) => link,
-            Err(error) => return classify(error),
-        },
+        None => {
+            let link = match runtime.reestablish_panu(network, hint.clone()).await {
+                Ok(link) => link,
+                Err(error) => return classify(error),
+            };
+            // NetworkManager brings the owned address up together with the link (RIG-05). Look
+            // again, so that address is adopted as ours instead of being taken for another
+            // network's use of the segment (RIG-16).
+            match runtime.observe(network, hint).await {
+                Ok(fresh) => owned_addresses = fresh.owned_addresses,
+                Err(error) => return classify(error),
+            }
+            link
+        }
     };
 
     // An owned lease on this link's interface is adopted; one elsewhere is not this link's.
-    let on_link: Vec<&InterfaceAddress> = observed
-        .owned_addresses
+    let on_link: Vec<&InterfaceAddress> = owned_addresses
         .iter()
         .filter(|address| address.owner == network && &address.interface == link.interface())
         .collect();
@@ -257,6 +267,8 @@ mod tests {
         observe_error: Option<CoreError>,
         segment_free: Option<Result<bool, CoreError>>,
         reestablish: Option<Result<String, CoreError>>,
+        /// What `observe` returns once the link was re-established (none: unchanged).
+        observed_after_reestablish: Option<ObservedClient>,
         apply: Option<Result<(), CoreError>>,
         supervisor: Option<CoreError>,
         calls: Vec<&'static str>,
@@ -312,6 +324,9 @@ mod tests {
             Box::pin(async move {
                 let mut script = self.0.lock().unwrap();
                 script.calls.push("reestablish");
+                if let Some(after) = script.observed_after_reestablish.take() {
+                    script.observed = after;
+                }
                 script
                     .reestablish
                     .clone()
@@ -412,7 +427,34 @@ mod tests {
         assert_eq!(run(&fake), ClientReconcileOutcome::Started);
         assert_eq!(
             fake.calls(),
-            ["observe", "reestablish", "segment", "apply", "supervisor"]
+            [
+                "observe",
+                "reestablish",
+                "observe",
+                "segment",
+                "apply",
+                "supervisor"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_address_that_comes_back_with_a_reestablished_link_is_adopted_not_a_conflict() {
+        // RIG-16: NetworkManager brought the owned lease up with the link. The segment check
+        // would now see that very address and call it another network's.
+        let fake = Fake::new(|s| {
+            s.reestablish = Some(Ok("bnep1".into()));
+            s.segment_free = Some(Ok(false));
+            s.observed_after_reestablish = Some(ObservedClient {
+                panu: Some(attachment("bnep1")),
+                owned_addresses: vec![address(net(), "bnep1", "192.168.77.2")],
+                ..ObservedClient::default()
+            });
+        });
+        assert_eq!(run(&fake), ClientReconcileOutcome::Started);
+        assert_eq!(
+            fake.calls(),
+            ["observe", "reestablish", "observe", "supervisor"]
         );
     }
 

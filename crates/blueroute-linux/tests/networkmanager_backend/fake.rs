@@ -5,8 +5,19 @@
 //!   `DeactivateConnection`;
 //! - `…Settings`: `ListConnections`, `AddConnection2`;
 //! - `…Settings.Connection`: `GetSettings`, `Update2`, `Delete`;
-//! - `…Device`: `Interface`, `DeviceType`, `Managed`, `State`, `ActiveConnection`, `Reapply`;
-//! - `…Connection.Active`: `Connection`.
+//! - `…Device`: `Interface`, `IpInterface`, `DeviceType`, `Managed`, `State`,
+//!   `ActiveConnection`, `Ip4Config`, `Ip6Config`, `Reapply`;
+//! - `…Connection.Active`: `Connection`;
+//! - `…IP4Config` and `…IP6Config`: `AddressData`.
+//!
+//! A device's live addresses are its active profile's `address-data` for that family, until a
+//! test removes them "by hand" (as `ip addr del` would, RIG-18). NetworkManager does not put
+//! them back by itself; activating or reapplying the profile does.
+//!
+//! Bluetooth follows NetworkManager 1.52 as seen on the rig (RIG-10): for a paired host there is
+//! a Bluetooth device, named by the host's address, only while some Bluetooth profile names that
+//! host; deleting the last such profile drops the device. Activating a profile on it brings up
+//! `bnep0`.
 //!
 //! State changes apply immediately, so the backend's polling waits succeed on their first check.
 //! Every mutating call is logged with the profile it targets, including calls that fail, and any
@@ -32,6 +43,8 @@ const PROFILE_SLOTS: u32 = 32;
 const DEVICE_SLOTS: u32 = 16;
 const ACTIVE_SLOTS: u32 = 64;
 const DEVICE_TYPE_BRIDGE: u32 = 13;
+const DEVICE_TYPE_BLUETOOTH: u32 = 5;
+const PAN_INTERFACE: &str = "bnep0";
 const DEVICE_STATE_DISCONNECTED: u32 = 30;
 const DEVICE_STATE_ACTIVATED: u32 = 100;
 
@@ -41,6 +54,10 @@ pub fn profile_path(id: u32) -> String {
 
 fn device_path(id: u32) -> String {
     format!("{MANAGER_PATH}/Devices/{id}")
+}
+
+fn ip_config_path(family: &str, id: u32) -> String {
+    format!("{MANAGER_PATH}/{family}/{id}")
 }
 
 fn active_path(id: u32) -> String {
@@ -69,6 +86,24 @@ pub fn clone_settings(settings: &Settings) -> Settings {
         .collect()
 }
 
+/// A Bluetooth address as NetworkManager names a Bluetooth device.
+pub fn host_name(host: [u8; 6]) -> String {
+    host.iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+/// Whether `settings` is a Bluetooth profile that connects to `host`.
+fn names_host(settings: &Settings, host: [u8; 6]) -> bool {
+    setting(settings, "connection", "type") == Some("bluetooth")
+        && settings
+            .get("bluetooth")
+            .and_then(|group| group.get("bdaddr"))
+            .and_then(|value| Vec::<u8>::try_from(value.clone()).ok())
+            .is_some_and(|bytes| bytes == host)
+}
+
 fn setting<'a>(settings: &'a Settings, group: &str, key: &str) -> Option<&'a str> {
     settings
         .get(group)?
@@ -92,10 +127,13 @@ pub struct Call {
 #[derive(Debug)]
 struct Device {
     interface: String,
+    ip_interface: String,
     device_type: u32,
     managed: bool,
     state: u32,
     active: Option<u32>,
+    /// The live addresses were removed outside NetworkManager.
+    addresses_removed_by_hand: bool,
 }
 
 #[derive(Default)]
@@ -103,6 +141,7 @@ struct State {
     profiles: BTreeMap<u32, Settings>,
     devices: BTreeMap<u32, Device>,
     actives: BTreeMap<u32, u32>,
+    paired_hosts: BTreeSet<[u8; 6]>,
     next_profile: u32,
     next_device: u32,
     next_active: u32,
@@ -140,7 +179,36 @@ impl State {
             ));
         }
         self.profiles.insert(id, settings);
+        self.sync_bluetooth_devices();
         Ok(id)
+    }
+
+    /// Give each paired host a Bluetooth device while a profile names it, and drop an idle one
+    /// once none does.
+    fn sync_bluetooth_devices(&mut self) {
+        for host in self.paired_hosts.clone() {
+            let name = host_name(host);
+            let named = self
+                .profiles
+                .values()
+                .any(|settings| names_host(settings, host));
+            let device = self
+                .devices
+                .iter()
+                .find(|(_, device)| {
+                    device.device_type == DEVICE_TYPE_BLUETOOTH && device.interface == name
+                })
+                .map(|(id, device)| (*id, device.active.is_some()));
+            match device {
+                None if named => {
+                    self.insert_device(&name, DEVICE_TYPE_BLUETOOTH);
+                }
+                Some((id, false)) if !named => {
+                    self.devices.remove(&id);
+                }
+                _ => {}
+            }
+        }
     }
 
     fn insert_device(&mut self, interface: &str, device_type: u32) -> u32 {
@@ -151,10 +219,12 @@ impl State {
             id,
             Device {
                 interface: interface.to_owned(),
+                ip_interface: String::new(),
                 device_type,
                 managed: true,
                 state: DEVICE_STATE_DISCONNECTED,
                 active: None,
+                addresses_removed_by_hand: false,
             },
         );
         id
@@ -173,6 +243,10 @@ impl State {
             self.actives.remove(&previous);
         }
         device.state = DEVICE_STATE_ACTIVATED;
+        device.addresses_removed_by_hand = false;
+        if device.device_type == DEVICE_TYPE_BLUETOOTH {
+            device.ip_interface = PAN_INTERFACE.to_owned();
+        }
         self.actives.insert(active, profile);
         Ok(active)
     }
@@ -183,8 +257,35 @@ impl State {
             if device.active == Some(active) {
                 device.active = None;
                 device.state = DEVICE_STATE_DISCONNECTED;
+                device.ip_interface.clear();
             }
         }
+    }
+
+    /// The live `AddressData` of device `id` for `family` ("ipv4" or "ipv6").
+    fn live_address_data(
+        &self,
+        id: u32,
+        family: &str,
+    ) -> fdo::Result<Vec<HashMap<String, OwnedValue>>> {
+        let device = self
+            .devices
+            .get(&id)
+            .ok_or_else(|| fdo::Error::UnknownObject(device_path(id)))?;
+        let data = device
+            .active
+            .filter(|_| !device.addresses_removed_by_hand)
+            .and_then(|active| self.actives.get(&active))
+            .and_then(|profile| self.profiles.get(profile))
+            .and_then(|settings| settings.get(family))
+            .and_then(|group| group.get("address-data"))
+            .map(|value| {
+                Vec::<HashMap<String, OwnedValue>>::try_from(
+                    value.try_clone().expect("cloneable value"),
+                )
+                .expect("address-data entries")
+            });
+        Ok(data.unwrap_or_default())
     }
 
     fn profile_of_active(&self, active: Option<u32>) -> String {
@@ -253,9 +354,22 @@ impl Manager {
                 None => state.insert_device(&interface, DEVICE_TYPE_BRIDGE),
             }
         } else {
-            slot(&device_text, &format!("{MANAGER_PATH}/Devices"))
+            let id = slot(&device_text, &format!("{MANAGER_PATH}/Devices"))
                 .filter(|id| state.devices.contains_key(id))
-                .ok_or_else(|| fdo::Error::UnknownObject(device_text.clone()))?
+                .ok_or_else(|| fdo::Error::UnknownObject(device_text.clone()))?;
+            let device = &state.devices[&id];
+            if device.device_type == DEVICE_TYPE_BLUETOOTH {
+                let fits = state.paired_hosts.iter().any(|host| {
+                    host_name(*host) == device.interface
+                        && names_host(&state.profiles[&profile], *host)
+                });
+                if !fits {
+                    return Err(fdo::Error::Failed(
+                        "profile does not connect to this Bluetooth device".into(),
+                    ));
+                }
+            }
+            id
         };
         let active = state.activate(profile, device)?;
         Ok(path(&active_path(active)))
@@ -366,6 +480,7 @@ impl Profile {
             .get_mut(&self.id)
             .ok_or_else(|| fdo::Error::UnknownObject(profile_path(self.id)))?;
         *stored = settings;
+        state.sync_bluetooth_devices();
         Ok(HashMap::new())
     }
 
@@ -386,6 +501,7 @@ impl Profile {
         for active in actives {
             state.deactivate(active);
         }
+        state.sync_bluetooth_devices();
         Ok(())
     }
 }
@@ -417,12 +533,20 @@ impl DeviceObject {
         if active.is_none() {
             return Err(fdo::Error::Failed("device is not active".into()));
         }
+        if let Some(device) = state.devices.get_mut(&self.id) {
+            device.addresses_removed_by_hand = false;
+        }
         Ok(())
     }
 
     #[zbus(property)]
     fn interface(&self) -> fdo::Result<String> {
         self.read(|device| device.interface.clone())
+    }
+
+    #[zbus(property)]
+    fn ip_interface(&self) -> fdo::Result<String> {
+        self.read(|device| device.ip_interface.clone())
     }
 
     #[zbus(property)]
@@ -443,6 +567,55 @@ impl DeviceObject {
     #[zbus(property)]
     fn active_connection(&self) -> fdo::Result<OwnedObjectPath> {
         self.read(|device| path(&device.active.map_or_else(|| "/".to_owned(), active_path)))
+    }
+
+    #[zbus(property)]
+    fn ip4_config(&self) -> fdo::Result<OwnedObjectPath> {
+        self.ip_config("IP4Config")
+    }
+
+    #[zbus(property)]
+    fn ip6_config(&self) -> fdo::Result<OwnedObjectPath> {
+        self.ip_config("IP6Config")
+    }
+}
+
+impl DeviceObject {
+    fn ip_config(&self, family: &str) -> fdo::Result<OwnedObjectPath> {
+        let id = self.id;
+        self.read(|device| {
+            path(&if device.active.is_some() {
+                ip_config_path(family, id)
+            } else {
+                "/".to_owned()
+            })
+        })
+    }
+}
+
+struct Ip4Config {
+    id: u32,
+    state: Shared,
+}
+
+#[interface(name = "org.freedesktop.NetworkManager.IP4Config")]
+impl Ip4Config {
+    #[zbus(property)]
+    fn address_data(&self) -> fdo::Result<Vec<HashMap<String, OwnedValue>>> {
+        lock(&self.state).live_address_data(self.id, "ipv4")
+    }
+}
+
+struct Ip6Config {
+    id: u32,
+    state: Shared,
+}
+
+#[interface(name = "org.freedesktop.NetworkManager.IP6Config")]
+impl Ip6Config {
+    #[zbus(property)]
+    fn address_data(&self) -> fdo::Result<Vec<HashMap<String, OwnedValue>>> {
+        lock(&self.state).live_address_data(self.id, "ipv6")
     }
 }
 
@@ -493,7 +666,21 @@ impl FakeNetworkManager {
         }
         for id in 1..=DEVICE_SLOTS {
             let state = state.clone();
-            builder = builder.serve_at(device_path(id), DeviceObject { id, state })?;
+            builder = builder.serve_at(
+                device_path(id),
+                DeviceObject {
+                    id,
+                    state: state.clone(),
+                },
+            )?;
+            builder = builder.serve_at(
+                ip_config_path("IP4Config", id),
+                Ip4Config {
+                    id,
+                    state: state.clone(),
+                },
+            )?;
+            builder = builder.serve_at(ip_config_path("IP6Config", id), Ip6Config { id, state })?;
         }
         for id in 1..=ACTIVE_SLOTS {
             let state = state.clone();
@@ -533,6 +720,45 @@ impl FakeNetworkManager {
             state.activate(profile, id).expect("active slot");
         }
         device_path(id)
+    }
+
+    /// Pair `host`: NetworkManager now keeps a Bluetooth device for it while a profile names it.
+    pub fn pair_bluetooth_host(&self, host: [u8; 6]) {
+        let mut state = self.state();
+        state.paired_hosts.insert(host);
+        state.sync_bluetooth_devices();
+    }
+
+    /// Seed `profile` as active on the existing device named `interface`.
+    pub fn activate_on(&self, profile: &str, interface: &str) {
+        let mut state = self.state();
+        let profile = slot(profile, SETTINGS_PATH).expect("seeded profile path");
+        let device = state
+            .devices
+            .iter()
+            .find(|(_, device)| device.interface == interface)
+            .map(|(id, _)| *id)
+            .expect("seeded device");
+        state.activate(profile, device).expect("active slot");
+    }
+
+    /// Remove the live addresses of the device named `interface` outside NetworkManager, as
+    /// `ip addr del` would. Its active profile still lists them.
+    pub fn remove_live_addresses_by_hand(&self, interface: &str) {
+        let mut state = self.state();
+        let device = state
+            .devices
+            .values_mut()
+            .find(|device| device.interface == interface)
+            .expect("seeded device");
+        device.addresses_removed_by_hand = true;
+    }
+
+    pub fn has_device(&self, interface: &str) -> bool {
+        self.state()
+            .devices
+            .values()
+            .any(|device| device.interface == interface)
     }
 
     pub fn settings(&self, profile: &str) -> Option<Settings> {

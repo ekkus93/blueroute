@@ -29,6 +29,8 @@ pub enum DesktopError {
     InvalidName,
     /// The network's address range is already used on this computer (typed daemon error).
     AddressConflict,
+    /// A join's host could not be authenticated (typed daemon error, API 1.8).
+    PeerAuthentication,
 }
 
 impl From<ClientErrorKind> for DesktopError {
@@ -39,6 +41,7 @@ impl From<ClientErrorKind> for DesktopError {
             ClientErrorKind::Unsupported => Self::Unsupported,
             ClientErrorKind::Operational => Self::Operational,
             ClientErrorKind::AddressConflict => Self::AddressConflict,
+            ClientErrorKind::PeerAuthentication => Self::PeerAuthentication,
         }
     }
 }
@@ -271,6 +274,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(DesktopError::AddressConflict).unwrap(),
             "address_conflict"
+        );
+        assert_eq!(
+            DesktopError::from(ClientErrorKind::PeerAuthentication),
+            DesktopError::PeerAuthentication
+        );
+        assert_eq!(
+            serde_json::to_value(DesktopError::PeerAuthentication).unwrap(),
+            "peer_authentication"
         );
     }
 

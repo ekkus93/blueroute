@@ -24,7 +24,8 @@ export type DesktopError =
   | "operational"
   | "unexpected_response"
   | "invalid_name"
-  | "address_conflict";
+  | "address_conflict"
+  | "peer_authentication";
 
 export interface PlatformCheck {
   summary: string;

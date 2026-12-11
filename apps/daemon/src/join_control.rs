@@ -24,7 +24,9 @@ use crate::{
     connect_registered_panu_control_session, run_registered_panu_supervision_until_stopped,
 };
 
-const HANDSHAKE_BUDGET: Duration = Duration::from_secs(5);
+/// TLS 1.3 plus the Hello exchange take about three round trips. Over a loaded Bluetooth PAN a
+/// round trip can take seconds (deep queues), so 5 s was too tight (RIG-13).
+const HANDSHAKE_BUDGET: Duration = Duration::from_secs(15);
 
 /// Everything the worker needs besides the per-join link, lease and host pin.
 #[derive(Clone)]

@@ -121,7 +121,12 @@ impl ControlSupervisors {
                         Err(error) => Err(error.clone()),
                     });
                     if let Ok(mut state) = worker_state.lock() {
-                        *state = SupervisedState::Ended(outcome.err().map(|e| e.to_string()));
+                        // Keep the diagnostic: it is what tells a log reader *why* the session ended.
+                        *state =
+                            SupervisedState::Ended(outcome.err().map(|e| match e.diagnostic() {
+                                Some(detail) => format!("{e}: {detail}"),
+                                None => e.to_string(),
+                            }));
                     }
                 })
                 .map_err(|error| {
@@ -193,6 +198,16 @@ impl ControlSupervisors {
         })
     }
 
+    /// Whether a worker is still registered for `network`. A failed `start` removes its entry
+    /// only after joining the worker, so `Ok(false)` means nothing for `network` is running.
+    pub fn is_supervised(&self, network: NetworkId) -> Result<bool, CoreError> {
+        Ok(self
+            .sessions
+            .lock()
+            .map_err(|_| lock_error())?
+            .contains_key(&network))
+    }
+
     pub fn state(&self, network: NetworkId) -> Option<SupervisedState> {
         let sessions = self.sessions.lock().ok()?;
         let state = sessions.get(&network)?.state.lock().ok()?;
@@ -259,13 +274,17 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
         assert_eq!(supervisors.state(net(2)), None);
+        // The join coordinator relies on this to free the next join (RIG-11).
+        assert!(!supervisors.is_supervised(net(2)).unwrap());
         // The network can be started again afterwards.
         futures_lite::future::block_on(supervisors.start(net(2), |stop, established| {
             established.report(Ok(()));
             supervise_until_stopped(stop, &AtomicUsize::new(0))
         }))
         .unwrap();
+        assert!(supervisors.is_supervised(net(2)).unwrap());
         supervisors.stop(net(2)).unwrap();
+        assert!(!supervisors.is_supervised(net(2)).unwrap());
     }
 
     #[test]
@@ -275,6 +294,7 @@ mod tests {
             futures_lite::future::block_on(supervisors.start(net(3), |_, _| Ok(()))).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::PanFailure);
         assert_eq!(supervisors.state(net(3)), None);
+        assert!(!supervisors.is_supervised(net(3)).unwrap());
     }
 
     #[test]
@@ -301,14 +321,18 @@ mod tests {
         let supervisors = ControlSupervisors::new();
         futures_lite::future::block_on(supervisors.start(net(5), |_, established| {
             established.report(Ok(()));
-            Err(CoreError::new(ErrorKind::PanFailure, "PANU link lost"))
+            Err(CoreError::with_diagnostic(
+                ErrorKind::PanFailure,
+                "PANU link lost",
+                "bnep0 went away",
+            ))
         }))
         .unwrap();
         until(|| matches!(supervisors.state(net(5)), Some(SupervisedState::Ended(_))));
         let Some(SupervisedState::Ended(Some(reason))) = supervisors.state(net(5)) else {
             panic!("expected an ended session with a reason");
         };
-        assert!(reason.contains("PANU link lost"));
+        assert_eq!(reason, "PANU link lost: bnep0 went away");
         supervisors.stop(net(5)).unwrap();
         assert_eq!(supervisors.state(net(5)), None);
     }
@@ -322,5 +346,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Internal);
         assert_eq!(supervisors.state(net(6)), None);
+        assert!(!supervisors.is_supervised(net(6)).unwrap());
     }
 }

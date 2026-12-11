@@ -9,7 +9,7 @@ The v1 local service uses:
 - service: `org.blueroute.Service1`
 - object: `/org/blueroute/Service1`
 - interface: `org.blueroute.Service1`
-- current semantic API version: `1.7`
+- current semantic API version: `1.8`
 
 Major versions are incompatible. Minor versions are additive. A client may use a server with the same major version when the client's minor version is less than or equal to the server's minor version. P5-005 is responsible for enforcing this negotiation before normal commands are sent.
 
@@ -34,6 +34,16 @@ separate signal rather than a new `Event` variant, so a 1.6 client, which only m
 never receives anything it cannot decode. `blueroute-client` exposes it through
 `BlueRouteClient::changes()` / `EventSubscription::next_change()`, and the shared watcher reports it
 as a change. A 1.6 server rejects a 1.7 client at version negotiation.
+
+API 1.8 adds the D-Bus error name `org.blueroute.Error.PeerAuthenticationFailed`
+(`blueroute_protocol::PEER_AUTHENTICATION_ERROR`, RIG-12). `JoinNetwork` returns it when the host
+could not be authenticated: its control key did not match the recorded one, or it did not admit
+this node. Before 1.8 this was the standard `AccessDenied`, which clients could not tell apart
+from a PolicyKit denial. Only `JoinNetwork` uses it; every other `AuthenticationFailed` keeps
+`AccessDenied`. `blueroute-client` maps it to `ClientErrorKind::PeerAuthentication`. The CLI keeps
+exit status `4` but reports `"kind": "peer_authentication"` with advice about the host's key, and
+the desktop shows `peer_authentication`. A 1.7 client classifies the name as an operational
+failure. A 1.7 server rejects a 1.8 client at version negotiation.
 
 ## Payload encoding
 

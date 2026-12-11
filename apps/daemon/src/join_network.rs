@@ -133,6 +133,14 @@ pub trait JoinRuntime: Send + Sync {
     ) -> JoinNetworkFuture<'a, JoinControlSession>;
     fn stop_control_session(&self, session: JoinControlSession) -> JoinNetworkFuture<'_, ()>;
 
+    /// After `start_control_session` failed: whether the runtime can prove that no control
+    /// session for `network` is left running. Only a proven `true`, together with a clean IP
+    /// and PANU rollback, frees the join guard for the next attempt (RIG-11); otherwise later
+    /// joins stay blocked until reconciliation.
+    fn control_session_retired(&self, _network: NetworkId) -> bool {
+        false
+    }
+
     /// A join committed: retain the live link as an optimization. Leave never depends on it.
     fn adopt_joined(&self, _network: NetworkId, _link: JoinPanLink, _lease: JoinIpLease) {}
 
@@ -536,10 +544,15 @@ where
                 Err(error) => {
                     // Control-session setup may have opened a TLS transport
                     // before returning Err without handing back its owner.
-                    // Even after IP and PANU cleanup, that unknown socket
-                    // cannot be proven closed; deny new joins until P6-009
-                    // runtime reconciliation establishes a clean slate.
-                    let (error, _) = self.rollback_after_ip(error, lease, link).await;
+                    // Unless the runtime proves no session is left running,
+                    // that socket cannot be proven closed even after IP and
+                    // PANU cleanup, so new joins stay denied until P6-009
+                    // reconciliation. A proven clean failure, such as a
+                    // mistyped host key, leaves the next join free (RIG-11).
+                    let (error, clean) = self.rollback_after_ip(error, lease, link).await;
+                    if clean && self.runtime.control_session_retired(network) {
+                        transition.reconciled();
+                    }
                     return Err(error);
                 }
             };
@@ -1066,6 +1079,12 @@ impl JoinRuntime for LinuxJoinRuntime {
         Box::pin(async move { self.supervisors.stop(session.network()) })
     }
 
+    /// A failed start already joined its worker thread (`ControlSupervisors::start`), which owned
+    /// the TLS socket; no entry left for `network` proves nothing is still running.
+    fn control_session_retired(&self, network: NetworkId) -> bool {
+        matches!(self.supervisors.is_supervised(network), Ok(false))
+    }
+
     fn adopt_joined(&self, network: NetworkId, link: JoinPanLink, _lease: JoinIpLease) {
         if let Ok(mut retained) = self.retained.lock() {
             retained.insert(network, link.attachment().clone());
@@ -1191,6 +1210,8 @@ mod tests {
         fail_leave_address: AtomicBool,
         /// The next preflight finds no advertising host.
         host_not_found: AtomicBool,
+        /// What `control_session_retired` reports after a control failure.
+        control_retired: AtomicBool,
     }
 
     impl FakeRuntime {
@@ -1213,6 +1234,7 @@ mod tests {
                 joined: Mutex::new(false),
                 fail_leave_address: AtomicBool::new(false),
                 host_not_found: AtomicBool::new(false),
+                control_retired: AtomicBool::new(false),
             }
         }
 
@@ -1315,6 +1337,10 @@ mod tests {
                 }
                 Ok(())
             })
+        }
+
+        fn control_session_retired(&self, _network: NetworkId) -> bool {
+            self.control_retired.load(Ordering::Acquire)
         }
 
         fn start_control_session<'a>(
@@ -1662,6 +1688,7 @@ mod tests {
                 joined: Mutex::new(false),
                 fail_leave_address: AtomicBool::new(false),
                 host_not_found: AtomicBool::new(false),
+                control_retired: AtomicBool::new(false),
             };
             let operations = TransactionalJoinNetworkOperations::with_runtime(store, runtime);
 
@@ -1808,6 +1835,43 @@ mod tests {
     }
 
     #[test]
+    fn a_proven_clean_control_failure_leaves_the_next_join_free() {
+        futures_lite::future::block_on(async {
+            let (_temp, _, store) = temp_store("control-retired");
+            let network = NetworkId::from_bytes([0x47; 16]);
+            let runtime = FakeRuntime {
+                fail_control: true,
+                control_retired: AtomicBool::new(true),
+                ..FakeRuntime::successful()
+            };
+            let operations = TransactionalJoinNetworkOperations::with_runtime(store, runtime);
+
+            // A mistyped host key fails the TLS pin after PANU and IP setup (RIG-11).
+            let error = operations.join_network(network).await.unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
+            assert!(operations.store.load().unwrap().is_empty());
+
+            // Rolled back cleanly and no session left running: the next attempt runs again
+            // (here it fails the same way) instead of being refused before preflight.
+            let again = operations.join_network(network).await.unwrap_err();
+            assert_eq!(again.kind(), ErrorKind::AuthenticationFailed);
+            let attempt = vec![
+                Step::Preflight,
+                Step::Panu,
+                Step::Address,
+                Step::Control,
+                Step::RemoveAddress,
+                Step::DisconnectPanu,
+            ];
+            assert_eq!(
+                operations.runtime.steps(),
+                [attempt.clone(), attempt].concat()
+            );
+            assert!(operations.store.load().unwrap().is_empty());
+        });
+    }
+
+    #[test]
     fn control_failure_removes_ip_then_disconnects_panu() {
         futures_lite::future::block_on(async {
             let (_temp, _, store) = temp_store("control-failure");
@@ -1826,6 +1890,7 @@ mod tests {
                 joined: Mutex::new(false),
                 fail_leave_address: AtomicBool::new(false),
                 host_not_found: AtomicBool::new(false),
+                control_retired: AtomicBool::new(false),
             };
             let operations = TransactionalJoinNetworkOperations::with_runtime(store, runtime);
 
@@ -2040,6 +2105,7 @@ mod tests {
                 joined: Mutex::new(false),
                 fail_leave_address: AtomicBool::new(false),
                 host_not_found: AtomicBool::new(false),
+                control_retired: AtomicBool::new(false),
             };
             let operations = TransactionalJoinNetworkOperations::with_runtime(store, runtime);
 
