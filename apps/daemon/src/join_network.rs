@@ -107,8 +107,16 @@ impl JoinControlSession {
 }
 
 pub trait JoinRuntime: Send + Sync {
-    fn preflight(&self, network: NetworkId) -> JoinNetworkFuture<'_, ()>;
-    fn establish_panu(&self, network: NetworkId) -> JoinNetworkFuture<'_, JoinPanLink>;
+    /// Read-only checks before any mutation: a confirmed host exists, and exactly one nearby
+    /// device advertises `network`, which is returned. Nothing is changed, so a failure here
+    /// leaves the next join free (RIG-04: a host not yet seen used to block every later join).
+    fn preflight(&self, network: NetworkId) -> JoinNetworkFuture<'_, PeerHandle>;
+    /// Connect PANU to the device `preflight` located.
+    fn establish_panu(
+        &self,
+        network: NetworkId,
+        host: PeerHandle,
+    ) -> JoinNetworkFuture<'_, JoinPanLink>;
     fn disconnect_panu(&self, link: JoinPanLink) -> JoinNetworkFuture<'_, ()>;
     fn configure_ip<'a>(
         &'a self,
@@ -446,12 +454,12 @@ where
             // Once PANU setup starts, a mismatch must trigger quarantined cleanup.
             let expected_client =
                 Ipv4StarAddressPlan::for_network(network, self.expected_ipv4_pool)?.first_client;
-            self.runtime.preflight(network).await?;
+            let host = self.runtime.preflight(network).await?;
             // PANU activation may have side effects even when its future
             // fails or is canceled. Never release ownership without cleanup.
             transition.mutation_started();
             *runtime_mutated = true;
-            let link = self.runtime.establish_panu(network).await?;
+            let link = self.runtime.establish_panu(network, host).await?;
             let lease = match self.runtime.configure_ip(network, &link).await {
                 Ok(lease) => lease,
                 Err(error) => {
@@ -753,6 +761,12 @@ impl LinuxJoinRuntime {
     }
 
     #[cfg(test)]
+    fn with_locator_for_tests(mut self, locator: Arc<dyn PeerLocator>) -> Self {
+        self.locator = locator;
+        self
+    }
+
+    #[cfg(test)]
     fn hardware_verified_for_tests(mut self) -> Self {
         self.hardware_verified = true;
         self
@@ -820,6 +834,21 @@ where
     CleanupFuture: Future<Output = Result<(), CoreError>>,
 {
     let peer = locator.locate(network).await?;
+    connect_located_panu(peer, connect, cleanup).await
+}
+
+/// Connect PANU to an already located host, tearing down an attachment that fails validation.
+pub(crate) async fn connect_located_panu<Connect, ConnectFuture, Cleanup, CleanupFuture>(
+    peer: PeerHandle,
+    connect: Connect,
+    cleanup: Cleanup,
+) -> Result<JoinPanLink, CoreError>
+where
+    Connect: FnOnce(PeerHandle) -> ConnectFuture,
+    ConnectFuture: Future<Output = Result<PanAttachment, CoreError>>,
+    Cleanup: FnOnce(PanAttachment) -> CleanupFuture,
+    CleanupFuture: Future<Output = Result<(), CoreError>>,
+{
     let attachment = connect(peer.clone()).await?;
     match JoinPanLink::new(peer, attachment.clone()) {
         Ok(link) => Ok(link),
@@ -835,7 +864,7 @@ where
 }
 
 impl JoinRuntime for LinuxJoinRuntime {
-    fn preflight(&self, network: NetworkId) -> JoinNetworkFuture<'_, ()> {
+    fn preflight(&self, network: NetworkId) -> JoinNetworkFuture<'_, PeerHandle> {
         Box::pin(async move {
             self.require_open()?;
             // No Bluetooth mutation without an operator-confirmed host for this network.
@@ -846,17 +875,21 @@ impl JoinRuntime for LinuxJoinRuntime {
                 )
             })?;
             pending.host_for(network)?;
-            Ok(())
+            // Untrusted: only which device to try. The control session authenticates it.
+            self.locator.locate(network).await
         })
     }
 
-    fn establish_panu(&self, network: NetworkId) -> JoinNetworkFuture<'_, JoinPanLink> {
+    fn establish_panu(
+        &self,
+        _network: NetworkId,
+        host: PeerHandle,
+    ) -> JoinNetworkFuture<'_, JoinPanLink> {
         Box::pin(async move {
             self.require_open()?;
             let bluez = BluezBackend::connect_system().await?;
-            establish_panu_with(
-                self.locator.as_ref(),
-                network,
+            connect_located_panu(
+                host,
                 |peer| bluez.connect_panu(peer),
                 |attachment| {
                     let bluez = &bluez;
@@ -1090,6 +1123,8 @@ mod tests {
         pause_rollback_until: Option<std::sync::Arc<AtomicBool>>,
         joined: Mutex<bool>,
         fail_leave_address: AtomicBool,
+        /// The next preflight finds no advertising host.
+        host_not_found: AtomicBool,
     }
 
     impl FakeRuntime {
@@ -1111,6 +1146,7 @@ mod tests {
                 pause_rollback_until: None,
                 joined: Mutex::new(false),
                 fail_leave_address: AtomicBool::new(false),
+                host_not_found: AtomicBool::new(false),
             }
         }
 
@@ -1124,17 +1160,27 @@ mod tests {
     }
 
     impl JoinRuntime for FakeRuntime {
-        fn preflight(&self, _network: NetworkId) -> JoinNetworkFuture<'_, ()> {
+        fn preflight(&self, _network: NetworkId) -> JoinNetworkFuture<'_, PeerHandle> {
             Box::pin(async move {
                 self.push(Step::Preflight);
                 if self.pause_preflight {
                     std::future::pending::<()>().await;
                 }
-                Ok(())
+                if self.host_not_found.swap(false, Ordering::SeqCst) {
+                    return Err(CoreError::new(
+                        ErrorKind::PanFailure,
+                        "no nearby device is advertising that BlueRoute network",
+                    ));
+                }
+                Ok(PeerHandle::new("/org/bluez/hci0/dev_FA_KE").unwrap())
             })
         }
 
-        fn establish_panu(&self, _network: NetworkId) -> JoinNetworkFuture<'_, JoinPanLink> {
+        fn establish_panu(
+            &self,
+            _network: NetworkId,
+            _host: PeerHandle,
+        ) -> JoinNetworkFuture<'_, JoinPanLink> {
             Box::pin(async move {
                 self.push(Step::Panu);
                 let peer = PeerHandle::new("/org/bluez/hci0/dev_FA_KE").unwrap();
@@ -1308,6 +1354,31 @@ mod tests {
                 .load()
                 .unwrap()
                 .network(&valid)
+                .unwrap()
+                .state,
+            MembershipState::Member
+        );
+    }
+
+    #[test]
+    fn rig_04_a_host_not_yet_seen_does_not_block_the_next_join() {
+        let (_temp, _, store) = temp_store("host-not-seen");
+        let network = NetworkId::from_bytes([0x7c; 16]);
+        let runtime = FakeRuntime::successful();
+        runtime.host_not_found.store(true, Ordering::SeqCst);
+        let operations = TransactionalJoinNetworkOperations::with_runtime(store, runtime);
+        let error = futures_lite::future::block_on(operations.join_network(network)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PanFailure);
+        // Nothing was mutated, so nothing was attempted after the lookup.
+        assert_eq!(operations.runtime.steps(), vec![Step::Preflight]);
+        // The host is visible now: the retry runs instead of being refused as overlapping.
+        futures_lite::future::block_on(operations.join_network(network)).unwrap();
+        assert_eq!(
+            operations
+                .store
+                .load()
+                .unwrap()
+                .network(&network)
                 .unwrap()
                 .state,
             MembershipState::Member
@@ -1520,6 +1591,7 @@ mod tests {
                 pause_rollback_until: None,
                 joined: Mutex::new(false),
                 fail_leave_address: AtomicBool::new(false),
+                host_not_found: AtomicBool::new(false),
             };
             let operations = TransactionalJoinNetworkOperations::with_runtime(store, runtime);
 
@@ -1683,6 +1755,7 @@ mod tests {
                 pause_rollback_until: None,
                 joined: Mutex::new(false),
                 fail_leave_address: AtomicBool::new(false),
+                host_not_found: AtomicBool::new(false),
             };
             let operations = TransactionalJoinNetworkOperations::with_runtime(store, runtime);
 
@@ -1896,6 +1969,7 @@ mod tests {
                 pause_rollback_until: None,
                 joined: Mutex::new(false),
                 fail_leave_address: AtomicBool::new(false),
+                host_not_found: AtomicBool::new(false),
             };
             let operations = TransactionalJoinNetworkOperations::with_runtime(store, runtime);
 
@@ -2290,7 +2364,10 @@ mod tests {
             let preflight = futures_lite::future::block_on(runtime.preflight(net())).unwrap_err();
             assert_eq!(preflight.kind(), ErrorKind::CapabilityUnavailable);
             // Closed before any BlueZ connection: this would otherwise fail differently (no bus).
-            let panu = futures_lite::future::block_on(runtime.establish_panu(net())).unwrap_err();
+            let panu = futures_lite::future::block_on(
+                runtime.establish_panu(net(), peer("AA_00_00_00_00_01")),
+            )
+            .unwrap_err();
             assert_eq!(panu.kind(), ErrorKind::CapabilityUnavailable);
             // The control session is closed too, and nothing was registered by the attempt.
             let link = JoinPanLink::new(
@@ -2327,9 +2404,11 @@ mod tests {
                     .kind(),
                 ErrorKind::AuthenticationFailed
             );
+            let host = peer("AA_00_00_00_00_01");
             let runtime = LinuxJoinRuntime::default()
                 .hardware_verified_for_tests()
-                .with_pending_join(pending.clone());
+                .with_pending_join(pending.clone())
+                .with_locator_for_tests(Arc::new(FakeLocator(Ok(host.clone()))));
             assert_eq!(
                 futures_lite::future::block_on(runtime.preflight(net()))
                     .unwrap_err()
@@ -2343,7 +2422,26 @@ mod tests {
                         .unwrap(),
                 )
                 .unwrap();
-            futures_lite::future::block_on(runtime.preflight(net())).unwrap();
+            // The located device is returned for the connection.
+            assert_eq!(
+                futures_lite::future::block_on(runtime.preflight(net())).unwrap(),
+                host
+            );
+            // RIG-04: the lookup is part of the read-only preflight, so a host not yet seen
+            // fails there, before the join marks itself as possibly holding live resources.
+            let unseen = LinuxJoinRuntime::default()
+                .hardware_verified_for_tests()
+                .with_pending_join(pending.clone())
+                .with_locator_for_tests(Arc::new(FakeLocator(Err(CoreError::new(
+                    ErrorKind::PanFailure,
+                    "no nearby device is advertising that BlueRoute network",
+                )))));
+            assert_eq!(
+                futures_lite::future::block_on(unseen.preflight(net()))
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::PanFailure
+            );
             // A host recorded for another network is not enough.
             assert!(
                 futures_lite::future::block_on(
