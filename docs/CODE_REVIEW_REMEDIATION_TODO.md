@@ -363,6 +363,19 @@ before the rerun (QA-A-04..06, 09), an environment limit (QA-A-07) and an open q
 `bluetoothd` running" variants need an adapter and stay with Part B. CR-QUALIFY stays open for
 Part B (06–07) and 08.
 
+**Part B, B1 host teardown (2026-12-11): first run FAILED, rerun PASSED.** Record:
+[CR-QUALIFY-B-EVIDENCE-2026-12-11.md](CR-QUALIFY-B-EVIDENCE-2026-12-11.md). On a two-machine
+Debian 13 rig, removing the package on the host left a client attached outside BlueRoute connected
+(RIG-02: BlueZ 5.82 never disconnects a NAP's clients). Fixed by disconnecting the clients bridged
+into the host's own bridge on every host teardown; the rerun passed every check of B1's first
+half. CR-QUALIFY-06 stays open for B1's joined-client half; 07 and 08 stay open.
+
+- [x] **RIG-02:** Host teardown (live leave, leave after restart, removal) disconnects the clients
+  whose NAP sessions the kernel shows bridged into the owned bridge, and observes them gone.
+- [ ] **RIG-01:** A host with no clients must not report Degraded or cycle its control listener.
+- [ ] **RIG-03:** Restarting the daemon while hosting must restore the host (NAP, advertisement,
+  listener) without `AddressConflict` from its own bridge address.
+
 ## CR-CLOSEOUT — Review all findings and reconcile original gates
 
 - [x] **CR-CLOSEOUT-01:** Review each F1–F8 fix against the companion specification, original
