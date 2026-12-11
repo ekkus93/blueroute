@@ -1,5 +1,7 @@
 # BlueRoute
 
+[![CI](https://github.com/ekkus93/blueroute/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ekkus93/blueroute/actions/workflows/ci.yml)
+
 BlueRoute is a friendly Linux application for creating ordinary TCP/IP networks over Bluetooth PAN/BNEP without requiring Wi-Fi infrastructure.
 
 The project is designed around a shared Rust core and background daemon, with CLI, TUI, and Tauri desktop front ends. Multi-hop networking is implemented with normal Linux IP routing between Bluetooth PAN segments rather than by tunneling IP through Bluetooth Mesh.
