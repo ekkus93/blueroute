@@ -324,10 +324,10 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 
 ## P1-005 — Measure single-link baseline
 
-- [ ] TCP throughput.
-- [ ] UDP behavior.
-- [ ] latency/loss.
-- [ ] CPU/memory.
+- [x] TCP throughput. (2026-12-11, one adapter pair: 1.62/1.64 Mbit/s each way; [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md))
+- [x] UDP behavior. (2026-12-11: paced 256 × 1 KiB lost 0; unpaced bursts lost 1–5)
+- [x] latency/loss. (2026-12-11: idle RTT 28–32 ms, 1–3 s under bulk load; ping 100/100)
+- [ ] CPU/memory. (2026-12-11: daemon CPU only, 1.5–2% idle, about 9% with a live session)
 - [ ] sustained transfer.
 - [ ] practical distances/radio conditions.
 
@@ -844,14 +844,23 @@ physical join acceptance remain OPEN. Production preflight remains fail-closed.
 **Dependency:** The existing transactional coordinator, fail-closed state handling, rollback tests and authorization are implemented (see `docs/P6-004-JOIN-ORCHESTRATION.md`). The production `JoinNetwork` preflight *intentionally* returns `CapabilityUnavailable` until authenticated P7-001..P7-004 control sessions are available. Address assignment groundwork from P6-005 is complete but production join is not. Do not equate an acceptance-probe PANU connection with an authenticated member.
 
 - [x] implement transaction/rollback and authorization orchestration groundwork.
-- [ ] establish PANU link.
-- [ ] obtain/assign IP.
-- [ ] start control session.
-- [ ] mark joined only after required networking succeeds.
+- [x] establish PANU link. (hardware-test build on the rig, 2026-12-11)
+- [x] obtain/assign IP. (hardware-test build on the rig, 2026-12-11)
+- [x] start control session. (hardware-test build on the rig, 2026-12-11)
+- [x] mark joined only after required networking succeeds. (wrong-key join refused and cleaned up on the rig, 2026-12-11)
 
 **Acceptance**
 
 - Compatible node joins without manual Bluetooth/network shell commands.
+
+**P6-004 two-machine join proven on one adapter pair (2026-12-11):** with `be9ed69` gate-open
+hardware-test builds, an Intel `8087:0a2a` client joined an Intel AX200 host using only BlueRoute
+commands (after Bluetooth pairing), refused a wrong host key with full cleanup, left, rejoined,
+and survived restarts, link loss and key revocation. Eight defects found there were fixed
+(RIG-10..13, RIG-16, RIG-18, RIG-12). See [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md). The production gate is still closed: opening it
+is a maintainer decision, and the acceptance above holds for this adapter pair only. Do not mark
+P6-004 complete until that decision and the remaining items (P6-007 multi-client, reboots) are
+settled.
 
 **P6-004 hardware-test join switch (software-only, 2026-11-12):** **Maintainer decision (2026-11-12):** a default-off `experimental-join` Cargo feature, never a runtime setting. `open_join_gate_for_hardware_testing` opens the gate only in a feature build with the confirmed-host record, control TLS, commit-time authorization and restart record store all wired (otherwise a feature build fails to start); the build logs an `experimental_join_enabled` warning and reports `+experimental-join` in its diagnostics version. Tests cover every missing-dependency refusal, refusal without the feature, and a guard that the feature is never a default. Rig instructions are in `docs/HARDWARE_ACCEPTANCE_BACKLOG.md`. With P7-003 typed host enrollment, a two-machine join can now be attempted from the CLI on a rig; **no hardware run has happened and production JoinNetwork stays closed in every packaged and CI build.**
 
@@ -1032,11 +1041,11 @@ P6-004/P7-003/P7-004 stay OPEN and hardware acceptance remains DEFERRED.
 - [x] qualify and reconcile existing PR #41 software acceptance tooling onto `master` (PR closure still pending; no duplicate PR).
 
 **Additional P6-006 software qualification (2026-10-14):** Mocked socket contract tests now verify actual script sequencing, strict UDP payload/loss summary and TCP SHA-256 mismatch rejection ([exact-head CI 38689429987](https://github.com/ekkus93/blueroute/actions/runs/38689429987), `7af480b252eb0ad4e0ef6e69c1732af5e8dcb800`). Real localhost TCP and UDP end-to-end smoke tests using the original Python helper also pass [exact-head CI 38689620724](https://github.com/ekkus93/blueroute/actions/runs/38689620724) at `dfcdcc2205b1bfd8d50d6a46b378a457e4b13816`. These are **SOFTWARE COMPLETE / HARDWARE DEFERRED**, not proof of Bluetooth PAN, two computers, Wi-Fi exclusion, independent DNS, or authenticated production JoinNetwork. Additional fail-closed UDP-source validation prevents 256 valid datagrams from different source endpoints from being combined into a false single-transfer PASS; a deterministic adversarial regression and localhost smoke tests passed [exact-head CI 38690957388](https://github.com/ekkus93/blueroute/actions/runs/38690957388) at `5a92748d0535539d070edf398882492de9cce878`.
-- [ ] ping.
-- [ ] SSH.
-- [ ] TCP bulk transfer.
-- [ ] UDP test.
-- [ ] separate raw IP success from name-resolution behavior.
+- [x] ping. (2026-12-11, through a BlueRoute join on one adapter pair: 100/100; [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md))
+- [x] SSH. (2026-12-11: PASS over the PAN)
+- [x] TCP bulk transfer. (2026-12-11: 16 MiB both ways, SHA-256 matched)
+- [x] UDP test. (2026-12-11: paced 0 lost; bursts lost 1–5 of 256)
+- [x] separate raw IP success from name-resolution behavior. (2026-12-11: raw IP passed; names resolve only through mDNS to the wired address)
 
 **Acceptance**
 

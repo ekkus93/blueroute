@@ -24,6 +24,7 @@ Use real Linux namespace/veth/routing tests, BlueZ and NetworkManager fakes, bro
 | P5-006/P5-007 | Real systemd daemon behavior and read/mutation PolicyKit permission checks. |
 | P6-001..P6-003 | Network creation/discovery/advertisement and explicit durable trust acceptance. Trust is *not* proof of live authenticated membership. |
 | P6-005 | Two live apply/remove cycles of /24 address allocation; see [P6-005 hardware evidence](P6-005-HARDWARE-EVIDENCE-2026-09-02.md). P6-004 join remains open. |
+| P6-004, P6-006, P1-005 (one adapter pair) | 2026-12-11, `be9ed69`, gate-open hardware-test builds, Intel AX200 host and Intel `8087:0a2a` client: join with wrong-key refusal, leave, rejoin; ping, SSH, 16 MiB TCP both ways, UDP loss, 1.6 Mbit/s each way; restarts, link loss and revocation. See [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md). Production join stays closed until decided. |
 
 ## Deferred physical test queue
 
@@ -81,40 +82,40 @@ succeeded (experimental-join build, this pair only) after fixing RIG-04..09; cli
 passed with Bluetooth stopped and running, and B2 (adapter recovery, connected desktop and TUI)
 passed. Still to run: a PANU link to a third device being left alone.
 
-## P6-009 joined-client restart checklist (S6, NOT STARTED)
+## P6-009 joined-client restart checklist (S6, PARTLY RUN 2026-12-11)
 
 Software for joined-client restart reconciliation is in place (design stages S1 to S5c, see [P6-009-CLIENT-RECONCILIATION.md](P6-009-CLIENT-RECONCILIATION.md)). None of it has run against a radio. **Precondition:** a joined client can only exist with the join gate open (`hardware_verified`), which stays unsettable in production until authenticated P7 transport and P6-004 two-machine acceptance exist. Run these on a two-machine rig (one NAP host, one PANU client) with a gate-open build, recording the full environment listed under *Required evidence* above, plus `blueroute --json network link`, `blueroute --json status` and `sudo journalctl -u blueroute.service` for each run. Keep Wi-Fi isolated so Bluetooth carries the checked traffic.
 
 For every scenario, also check: durable `Member` with role `client` survives; no NetworkManager profile, address, route or Bluetooth link without this network's BlueRoute ownership is changed; no duplicate owned profile appears; the lease address is the same deterministic address as before.
 
-- [ ] **Daemon restart with a live PANU:** `sudo systemctl restart blueroute.service` on the client while the link is up. Expected: `network link` goes `connecting` → `established` without the PANU link being dropped and re-made, health returns to Healthy, and host↔client ping and TCP work afterwards.
+- [x] **Daemon restart with a live PANU:** (PASSED 2026-12-11: `established` in 2.3 s on the same interface; traffic checks later in the same session passed; [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md)) `sudo systemctl restart blueroute.service` on the client while the link is up. Expected: `network link` goes `connecting` → `established` without the PANU link being dropped and re-made, health returns to Healthy, and host↔client ping and TCP work afterwards.
 - [ ] **Client reboot:** reboot the client. Expected: the daemon re-establishes PANU through the recorded device hint (the locator only if the hint fails), re-applies the lease, starts the pinned control session and reports `established` within the reconnect budget (8 attempts, 2 s doubling to a 60 s cap).
-- [ ] **Host absent at client start:** power off the host, restart the client daemon. Expected: `waiting` with growing delays, then `gave_up` after the budget with health Degraded and membership kept. Power the host on; `blueroute network reconnect` (and the desktop "Try connecting again") brings it to `established`.
+- [x] **Host absent at client start:** (PASSED 2026-12-11, host made unreachable by blocking instead of powering off; [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md)) power off the host, restart the client daemon. Expected: `waiting` with growing delays, then `gave_up` after the budget with health Degraded and membership kept. Power the host on; `blueroute network reconnect` (and the desktop "Try connecting again") brings it to `established`.
 - [ ] **Host restart:** restart the host computer while the client daemon is stopped, then start the client daemon. Expected: as for client reboot; the client reconnects to the same host identity (pinned key) and no other.
 - [ ] **Adapter unplug/replug, then daemon restart:** unplug the client adapter, replug it, then restart the client daemon. Expected: reconnects as for client reboot. Record the adapter's path change, if any.
 - [ ] **`bluetoothd` restart, then daemon restart:** `sudo systemctl restart bluetooth.service`, then restart the client daemon. Expected: reconnects; no stale PANU attachment is reported as ours.
 - [ ] **NetworkManager restart, then daemon restart:** `sudo systemctl restart NetworkManager.service`, then restart the client daemon. Expected: the owned profile and lease are re-observed or re-applied, never duplicated.
-- [ ] **Leave while connecting:** with the host powered off, restart the client daemon and run `blueroute network leave` during `connecting` or `waiting`. Expected: leave succeeds; the run stops; afterwards no control session, owned address, owned profile or PANU link for this network remains, and `network link` reports not a joined client.
+- [x] **Leave while connecting:** (PASSED 2026-12-11: 0.28 s, nothing owned left, pairing kept; [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md)) with the host powered off, restart the client daemon and run `blueroute network leave` during `connecting` or `waiting`. Expected: leave succeeds; the run stops; afterwards no control session, owned address, owned profile or PANU link for this network remains, and `network link` reports not a joined client.
 - [ ] **Leave after restart with nothing retained:** restart the client daemon with the host up and leave immediately. Expected: the PANU link to the recorded host is disconnected only when proven ours, owned state is removed, and a PANU link to any other device is left alone.
 
 **Host survives service restarts (P13-001..003, software written, not run; needs no join):** on a single host with a created network:
 
-- [ ] `sudo systemctl restart bluetooth.service`. Expected: health turns Degraded briefly, then within about 15 s the log shows `host_runtime_repaired`, a second computer sees the network advertised again, and health is Healthy, with no BlueRoute restart.
+- [ ] (2026-12-11: repaired 15.5 s after the restart with no BlueRoute restart and the advertisement re-registered, but the advertisement was not scanned from a second computer and health showed Error, not Degraded; [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md)) `sudo systemctl restart bluetooth.service`. Expected: health turns Degraded briefly, then within about 15 s the log shows `host_runtime_repaired`, a second computer sees the network advertised again, and health is Healthy, with no BlueRoute restart.
 - [ ] `sudo systemctl restart NetworkManager.service`. Expected: the owned bridge and address are present afterwards, exactly one of each (no duplicates), and health returns to Healthy.
-- [ ] Remove the owned address by hand (`nmcli`, outside BlueRoute). Expected: it is restored within about 15 s; no other connection is touched.
-- [ ] Stop `bluetooth.service` and leave it stopped. Expected: health stays Degraded with `host_runtime_check` logged once, not every tick.
+- [x] (PASSED 2026-12-11 after RIG-18: removed with `ip addr del`, restored in 5 s; `nmcli` cannot remove a manual profile's only address; [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md)) Remove the owned address by hand (`nmcli`, outside BlueRoute). Expected: it is restored within about 15 s; no other connection is touched.
+- [ ] (2026-12-11: logged once as expected, but health was Error, not Degraded; decide which is right; [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md)) Stop `bluetooth.service` and leave it stopped. Expected: health stays Degraded with `host_runtime_check` logged once, not every tick.
 
 **Host leave after a failed restore (P6-008, software written, not run; needs no join):** on a single host, create a network, make the restore fail at the next daemon start (for example with `bluetooth.service` stopped), then run `blueroute network leave`.
 
-- [ ] Expected: leave succeeds, the owned BlueRoute bridge, address and profile are gone, other NetworkManager connections are untouched, and `blueroute status` shows no network. Stop NetworkManager instead and expect leave to fail with membership kept, then succeed after NetworkManager is back.
+- [ ] (2026-12-11: first half PASSED with the restore failed by an address conflict; the NetworkManager-stopped half not run; [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md)) Expected: leave succeeds, the owned BlueRoute bridge, address and profile are gone, other NetworkManager connections are untouched, and `blueroute status` shows no network. Stop NetworkManager instead and expect leave to fail with membership kept, then succeed after NetworkManager is back.
 
 **Link loss while the daemon keeps running (P6-010, software written, not run):** the reconnector watches the supervised control session and reconnects when it ends by itself. Check on the same rig:
 
 - [ ] **Range loss and return:** walk the client out of range and back. Expected: within a few seconds (the supervisor checks the PANU link every second), `network link` shows `connecting`/`waiting` and health `Reconnecting`; back in range it returns to `established` and Healthy without any command.
-- [ ] **Host gone too long:** power the host off for longer than the reconnect budget. Expected: `gave_up`, health Degraded, membership kept; after powering the host on, `blueroute network reconnect` restores the link.
+- [x] **Host gone too long:** (PASSED 2026-12-11 with the host blocked in BlueZ instead of powered off: `gave_up` at +220 s, Degraded, membership kept; `network reconnect` → `established` in 6 s; [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md)) power the host off for longer than the reconnect budget. Expected: `gave_up`, health Degraded, membership kept; after powering the host on, `blueroute network reconnect` restores the link.
 - [ ] **Adapter unplug/replug, `bluetoothd` restart, NetworkManager restart without a daemon restart:** expected as for range loss; record any case where the session does not end and loss goes undetected (that is P13-002..P13-004 work).
-- [ ] **Host daemon stopped, radio up:** stop `blueroute.service` on the host only. Record how long until the client notices; the client has no inbound idle deadline, so this relies on a failed heartbeat write.
-- [ ] **Leave during a link-loss reconnect:** expected as for leave while connecting.
+- [x] **Host daemon stopped, radio up:** (2026-12-11: the client noticed in 1.4 s, now that it reads the host's frames, RIG-13c; [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md)) stop `blueroute.service` on the host only. Record how long until the client notices; the client has no inbound idle deadline, so this relies on a failed heartbeat write.
+- [x] **Leave during a link-loss reconnect:** (PASSED 2026-12-11; [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md)) expected as for leave while connecting.
 
 ## Software-only control-session evidence (through 2026-10-21)
 

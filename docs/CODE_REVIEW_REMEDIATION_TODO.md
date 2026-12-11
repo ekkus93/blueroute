@@ -397,6 +397,20 @@ machine), so CR-QUALIFY-06 and 08 stay open.
 - [x] **RIG-08:** The join commit waits briefly for the peer-pin lock.
 - [x] **RIG-09:** PANU activation is retried when NetworkManager loses the udev rename race.
 
+**Join acceptance on the rig (2026-12-11, `be9ed69`):** proving join under traffic, restarts and
+link loss found eight more defects, all fixed and verified on the rig; see
+[P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md).
+
+- [x] **RIG-10:** Wait for NetworkManager's Bluetooth device for the host before connecting.
+- [x] **RIG-11:** A control failure proven clean does not block the next join.
+- [x] **RIG-12:** A host that fails authentication is reported with its own error
+  (`org.blueroute.Error.PeerAuthenticationFailed`, API 1.8), not as a PolicyKit denial.
+- [x] **RIG-13:** The control session survives bulk transfers: real idle deadline on the host,
+  retryable handshake timeouts with a 15 s budget, and the client reads the host's frames.
+- [x] **RIG-16:** The address that comes back with a re-established link is adopted, not a
+  conflict.
+- [x] **RIG-18:** The host check restores an owned address removed from the interface by hand.
+
 ## CR-CLOSEOUT — Review all findings and reconcile original gates
 
 - [x] **CR-CLOSEOUT-01:** Review each F1–F8 fix against the companion specification, original
