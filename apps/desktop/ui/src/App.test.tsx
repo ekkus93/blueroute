@@ -86,11 +86,6 @@ function fakeApi(overrides: Partial<DaemonApi> = {}): DaemonApi {
   };
 }
 
-/** Queries scoped to the "Your network" card (network names also appear in Settings). */
-function yourNetwork() {
-  return within(screen.getByRole("region", { name: "Your network" }));
-}
-
 function fakeSubscribe() {
   let emit: (signal: DaemonSignal) => void = ignoreSignal;
   const subscribe: SubscribeToSignals = (onSignal) => {
@@ -100,28 +95,90 @@ function fakeSubscribe() {
   return { subscribe, send: (signal: DaemonSignal) => emit(signal) };
 }
 
+const BUTTONS = "md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button";
+
+/** The one Material button whose label is `name`, or `null`. */
+function queryButton(name: string): HTMLElement | null {
+  const found = [...document.querySelectorAll<HTMLElement>(BUTTONS)].filter(
+    (element) => element.textContent?.trim() === name,
+  );
+  if (found.length > 1) throw new Error(`${found.length} buttons are labelled "${name}"`);
+  return found[0] ?? null;
+}
+
+function button(name: string): HTMLElement {
+  const found = queryButton(name);
+  if (found === null) throw new Error(`no button is labelled "${name}"`);
+  return found;
+}
+
+const findButton = (name: string) => waitFor(() => button(name));
+const isDisabled = (element: HTMLElement) => element.hasAttribute("disabled");
+
+/** Moves to a page through the navigation rail. */
+function goTo(page: "Network" | "Devices" | "Diagnose" | "Settings") {
+  fireEvent.click(
+    within(screen.getByRole("navigation", { name: "BlueRoute" })).getByRole("button", {
+      name: new RegExp(`^${page}`),
+    }),
+  );
+}
+
+/** Types into a Material text field (without its component registered, value is a plain prop). */
+function typeInto(label: string, value: string) {
+  const field = screen.getByLabelText(label) as HTMLElement & { value: string };
+  field.value = value;
+  fireEvent.input(field);
+}
+
+const notInNetwork = { overview: notInNetworkOverview };
+
+test("the rail splits the app into pages and marks the current one", async () => {
+  render(<App api={fakeApi()} subscribe={fakeSubscribe().subscribe} />);
+  const rail = screen.getByRole("navigation", { name: "BlueRoute" });
+  const current = () => within(rail).getByRole("button", { current: "page" }).textContent;
+  expect(current()).toContain("Network");
+  expect(await screen.findByRole("heading", { name: "Lab" })).toBeTruthy();
+  goTo("Devices");
+  expect(current()).toContain("Devices");
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Devices");
+  expect(screen.queryByRole("heading", { name: "Lab" })).toBeNull();
+  // Old PC is unreachable, so Diagnose says problems were found without relying on color.
+  expect(within(rail).getByRole("button", { name: /^Diagnose/ }).textContent).toContain(
+    "problems found",
+  );
+});
+
 test("shows plain-language state, never offers Internet sharing, and disables the unwired join action", async () => {
   render(<App api={fakeApi()} subscribe={fakeSubscribe().subscribe} />);
-  expect(await screen.findByRole("heading", { name: "Your network" })).toBeTruthy();
-  expect(yourNetwork().getByText("Lab")).toBeTruthy();
-  expect(screen.getByText(/Connected through another device/)).toBeTruthy();
-  expect(screen.getByText(/Not reachable right now/)).toBeTruthy();
+  await screen.findByRole("heading", { name: "Lab" });
   expect(screen.getByText("Working well")).toBeTruthy();
-  expect(
-    (screen.getByRole("button", { name: "Join a nearby network" }) as HTMLButtonElement).disabled,
-  ).toBe(true);
-  expect(screen.queryByText(/internet sharing/i)).toBeNull();
+  expect(screen.getAllByText("Connected through another device").length).toBeGreaterThan(0);
+  goTo("Devices");
+  expect(screen.getAllByText("Not reachable right now").length).toBeGreaterThan(0);
+  for (const page of ["Network", "Devices", "Diagnose", "Settings"] as const) {
+    goTo(page);
+    expect(screen.getByRole("main").textContent?.toLowerCase()).not.toContain("internet");
+  }
+  cleanup();
+
+  render(<App api={fakeApi(notInNetwork)} subscribe={fakeSubscribe().subscribe} />);
+  const join = await findButton("Join a nearby network");
+  expect(isDisabled(join)).toBe(true);
+  expect(screen.getByText(/Joining \(Ready\) from this app is coming soon/)).toBeTruthy();
 });
 
 test("keeps technical identifiers inside the collapsed technical details", async () => {
   render(<App api={fakeApi()} subscribe={fakeSubscribe().subscribe} />);
-  await screen.findByText("Technical details");
+  await screen.findByRole("heading", { name: "Lab" });
+  for (const page of ["Network", "Devices", "Settings"] as const) {
+    goTo(page);
+    expect(screen.getByRole("main").textContent).not.toContain("node-2");
+  }
+  goTo("Diagnose");
   const details = screen.getByText("Technical details").closest("details");
   expect(details?.open).toBe(false);
   expect(details?.textContent).toContain("node-2");
-  expect(
-    screen.getByRole("main").textContent?.replace(details?.textContent ?? "", ""),
-  ).not.toContain("node-2");
 });
 
 test("explains a missing daemon with guidance and offers retry", async () => {
@@ -129,7 +186,7 @@ test("explains a missing daemon with guidance and offers retry", async () => {
   render(<App api={api} subscribe={fakeSubscribe().subscribe} />);
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toMatch(/background service is not running/);
-  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  expect(button("Try again")).toBeTruthy();
 });
 
 test("refreshes on daemon signals and shows a reconnecting banner when the link drops", async () => {
@@ -141,15 +198,14 @@ test("refreshes on daemon signals and shows a reconnecting banner when the link 
   });
   const bus = fakeSubscribe();
   render(<App api={api} subscribe={bus.subscribe} />);
-  await screen.findByRole("region", { name: "Your network" });
-  await yourNetwork().findByText("Lab");
+  await screen.findByRole("heading", { name: "Lab" });
   act(() => bus.send("changed"));
-  await waitFor(() => expect(yourNetwork().getByText("Lab 2")).toBeTruthy());
+  await screen.findByRole("heading", { name: "Lab 2" });
   act(() => bus.send("disconnected"));
   expect(screen.getByText(/Trying to reconnect/)).toBeTruthy();
   // Retained data stays visible but is labelled as possibly stale (WATCH-3).
   expect(screen.getByText(/What is shown below may be out of date/)).toBeTruthy();
-  expect(yourNetwork().getByText("Lab 2")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Lab 2" })).toBeTruthy();
   act(() => bus.send("connected"));
   await waitFor(() =>
     expect(screen.queryByText(/What is shown below may be out of date/)).toBeNull(),
@@ -167,20 +223,20 @@ test("rereads once the live subscription is up, so an earlier change is not miss
   });
   const bus = fakeSubscribe();
   render(<App api={api} subscribe={bus.subscribe} />);
-  await screen.findByRole("region", { name: "Your network" });
-  await yourNetwork().findByText("Lab");
+  await screen.findByRole("heading", { name: "Lab" });
   act(() => bus.send("connected"));
-  await waitFor(() => expect(yourNetwork().getByText("Lab 2")).toBeTruthy());
+  expect(await screen.findByRole("heading", { name: "Lab 2" })).toBeTruthy();
 });
 
 test("a failing signal subscription does not break the page", async () => {
   const subscribe = vi.fn<SubscribeToSignals>(() => Promise.reject(new Error("no events")));
   render(<App api={fakeApi()} subscribe={subscribe} />);
-  expect(await screen.findByRole("heading", { name: "Your network" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Lab" })).toBeTruthy();
 });
 
-function typeName(value: string) {
-  fireEvent.change(screen.getByLabelText("Network name"), { target: { value } });
+async function openCreate() {
+  fireEvent.click(await findButton("Start a network"));
+  return screen.getByLabelText("Network name");
 }
 
 test("creates a network with the trimmed name, confirms it and refreshes", async () => {
@@ -188,16 +244,22 @@ test("creates a network with the trimmed name, confirms it and refreshes", async
   const networks = vi.fn<DaemonApi["networks"]>(() =>
     Promise.resolve([{ id: "net-1", name: "Lab", member_count: 1 }]),
   );
-  render(<App api={fakeApi({ createNetwork, networks })} subscribe={fakeSubscribe().subscribe} />);
-  await screen.findByRole("heading", { name: "Your network" });
-  const button = screen.getByRole("button", { name: "Create a network" }) as HTMLButtonElement;
-  expect(button.disabled).toBe(true);
-  typeName("  Workshop ");
-  expect(button.disabled).toBe(false);
-  fireEvent.click(button);
+  render(
+    <App
+      api={fakeApi({ ...notInNetwork, createNetwork, networks })}
+      subscribe={fakeSubscribe().subscribe}
+    />,
+  );
+  await openCreate();
+  expect(isDisabled(button("Start network"))).toBe(true);
+  typeInto("Network name", "  Workshop ");
+  expect(isDisabled(button("Start network"))).toBe(false);
+  fireEvent.click(button("Start network"));
   expect(await screen.findByText(/“Workshop” was created/)).toBeTruthy();
   expect(createNetwork).toHaveBeenCalledExactlyOnceWith("Workshop");
   await waitFor(() => expect(networks.mock.calls.length).toBeGreaterThan(1));
+  // The dialog closed after success.
+  expect(screen.queryByLabelText("Network name")).toBeNull();
 });
 
 test("shows plain guidance when creating fails and lets the user retry", async () => {
@@ -205,12 +267,14 @@ test("shows plain guidance when creating fails and lets the user retry", async (
     .fn<DaemonApi["createNetwork"]>()
     .mockImplementationOnce(() => Promise.reject("permission_denied"))
     .mockImplementationOnce(() => Promise.reject("invalid_name"));
-  render(<App api={fakeApi({ createNetwork })} subscribe={fakeSubscribe().subscribe} />);
-  await screen.findByRole("heading", { name: "Your network" });
-  typeName("Workshop");
-  fireEvent.click(screen.getByRole("button", { name: "Create a network" }));
+  render(
+    <App api={fakeApi({ ...notInNetwork, createNetwork })} subscribe={fakeSubscribe().subscribe} />,
+  );
+  await openCreate();
+  typeInto("Network name", "Workshop");
+  fireEvent.click(button("Start network"));
   expect((await screen.findByRole("alert")).textContent).toContain("do not have permission");
-  fireEvent.click(screen.getByRole("button", { name: "Create a network" }));
+  fireEvent.click(await findButton("Start network"));
   await waitFor(() =>
     expect(screen.getByRole("alert").textContent).toContain("That name can't be used"),
   );
@@ -218,27 +282,58 @@ test("shows plain guidance when creating fails and lets the user retry", async (
 
 test("does not offer creation when the computer cannot start a network", async () => {
   render(
-    <App api={fakeApi({ platformCheck: blockedPlatform })} subscribe={fakeSubscribe().subscribe} />,
+    <App
+      api={fakeApi({ ...notInNetwork, platformCheck: blockedPlatform })}
+      subscribe={fakeSubscribe().subscribe}
+    />,
   );
-  await screen.findByRole("heading", { name: "Your network" });
-  expect((screen.getByLabelText("Network name") as HTMLInputElement).disabled).toBe(true);
-  expect(
-    (screen.getByRole("button", { name: "Create a network" }) as HTMLButtonElement).disabled,
-  ).toBe(true);
+  const start = await findButton("Start a network");
+  expect(isDisabled(start)).toBe(true);
+  fireEvent.click(start);
+  expect(screen.queryByLabelText("Network name")).toBeNull();
   expect(screen.getByText(/Starting a network: Not available on this computer/)).toBeTruthy();
+  expect(screen.getByRole("list", { name: "Things to fix" }).textContent).toContain(
+    "Bluetooth is turned off",
+  );
+});
+
+test("the create workflow is a labelled form that submits from the keyboard", async () => {
+  const createNetwork = vi.fn<DaemonApi["createNetwork"]>(() => Promise.resolve());
+  render(
+    <App api={fakeApi({ ...notInNetwork, createNetwork })} subscribe={fakeSubscribe().subscribe} />,
+  );
+  await openCreate();
+  typeInto("Network name", "Lab 2");
+  fireEvent.submit(screen.getByRole("form", { name: "Create a network" }));
+  await waitFor(() => expect(createNetwork).toHaveBeenCalledWith("Lab 2"));
+});
+
+test("an address conflict when creating explains the clash in plain words", async () => {
+  const createNetwork = vi.fn<DaemonApi["createNetwork"]>(() => Promise.reject("address_conflict"));
+  render(
+    <App api={fakeApi({ ...notInNetwork, createNetwork })} subscribe={fakeSubscribe().subscribe} />,
+  );
+  await openCreate();
+  typeInto("Network name", "Workshop");
+  fireEvent.click(button("Start network"));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("already in use on this computer");
+  expect(alert.textContent).toContain("VPN");
 });
 
 test("Diagnose a problem reports only what the daemon reported, with guidance", async () => {
   render(<App api={fakeApi()} subscribe={fakeSubscribe().subscribe} />);
+  await screen.findByRole("heading", { name: "Lab" });
+  goTo("Diagnose");
   const list = await screen.findByRole("list", { name: "Problems found" });
   expect(list.textContent).toContain("Old PC can't be reached right now");
   expect(list.textContent).not.toMatch(/Bluetooth is off/);
-  expect(screen.getByText("Other things to try").closest("details")?.open).toBe(false);
+  expect(screen.getByRole("region", { name: "Other things to try" })).toBeTruthy();
 });
 
 test("Diagnose a problem explains an unavailable service and a missing adapter", async () => {
   const down = fakeApi({ overview: () => Promise.reject("daemon_unavailable") });
-  render(<App api={down} subscribe={fakeSubscribe().subscribe} />);
+  render(<App api={down} subscribe={fakeSubscribe().subscribe} initialDestination="diagnose" />);
   const list = await screen.findByRole("list", { name: "Problems found" });
   expect(list.textContent).toContain("background service is not running");
   cleanup();
@@ -254,40 +349,60 @@ test("Diagnose a problem explains an unavailable service and a missing adapter",
         internet_sharing_enabled: false,
       }),
   });
-  render(<App api={noBluetooth} subscribe={fakeSubscribe().subscribe} />);
+  render(
+    <App api={noBluetooth} subscribe={fakeSubscribe().subscribe} initialDestination="diagnose" />,
+  );
   const found = await screen.findByRole("list", { name: "Problems found" });
   expect(found.textContent).toContain("Bluetooth is off or missing");
   expect(found.textContent).toContain("lacks a needed network feature");
 });
 
-test("the create workflow is a labelled form that submits from the keyboard", async () => {
-  const createNetwork = vi.fn<DaemonApi["createNetwork"]>(() => Promise.resolve());
-  render(<App api={fakeApi({ createNetwork })} subscribe={fakeSubscribe().subscribe} />);
-  const input = (await screen.findByLabelText("Network name")) as HTMLInputElement;
-  fireEvent.change(input, { target: { value: "Lab 2" } });
-  fireEvent.submit(screen.getByRole("form", { name: "Create a network" }));
-  await waitFor(() => expect(createNetwork).toHaveBeenCalledWith("Lab 2"));
+test("Diagnose a problem reports a client link that gave up or needs attention", async () => {
+  render(
+    <App
+      api={fakeApi({ clientLink: gaveUpLink })}
+      subscribe={fakeSubscribe().subscribe}
+      initialDestination="diagnose"
+    />,
+  );
+  const list = await screen.findByRole("list", { name: "Problems found" });
+  expect(list.textContent).toContain("stopped trying");
+  expect(list.textContent).toContain("still part of the network");
+  cleanup();
+
+  render(
+    <App
+      api={fakeApi({ clientLink: hostKeyMissingLink })}
+      subscribe={fakeSubscribe().subscribe}
+      initialDestination="diagnose"
+    />,
+  );
+  const found = await screen.findByRole("list", { name: "Problems found" });
+  expect(found.textContent).toContain("the host's key is missing");
 });
 
 test("leaving needs a confirmation, then calls the daemon once and refreshes", async () => {
   const leaveNetwork = vi.fn<DaemonApi["leaveNetwork"]>(() => Promise.resolve());
-  render(<App api={fakeApi({ leaveNetwork })} subscribe={fakeSubscribe().subscribe} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Leave this network" }));
+  const overview = vi.fn<DaemonApi["overview"]>(fakeApi().overview);
+  render(<App api={fakeApi({ leaveNetwork, overview })} subscribe={fakeSubscribe().subscribe} />);
+  fireEvent.click(await findButton("Leave this network"));
   expect(leaveNetwork).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Stay" }));
-  expect(screen.queryByRole("button", { name: "Yes, leave" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Leave this network" }));
-  fireEvent.click(screen.getByRole("button", { name: "Yes, leave" }));
+  fireEvent.click(button("Stay"));
+  expect(queryButton("Yes, leave")).toBeNull();
+  fireEvent.click(button("Leave this network"));
+  fireEvent.click(button("Yes, leave"));
   await waitFor(() => expect(leaveNetwork).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText(/You left “Lab”/)).toBeTruthy();
+  await waitFor(() => expect(overview.mock.calls.length).toBeGreaterThan(1));
 });
 
 test("a refused leave shows the reason and keeps the network", async () => {
   const leaveNetwork = vi.fn<DaemonApi["leaveNetwork"]>(() => Promise.reject("permission_denied"));
   render(<App api={fakeApi({ leaveNetwork })} subscribe={fakeSubscribe().subscribe} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Leave this network" }));
-  fireEvent.click(screen.getByRole("button", { name: "Yes, leave" }));
+  fireEvent.click(await findButton("Leave this network"));
+  fireEvent.click(button("Yes, leave"));
   expect(await screen.findByText(/do not have permission/)).toBeTruthy();
-  expect(yourNetwork().getByText("Lab")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Lab" })).toBeTruthy();
 });
 
 test("there is no leave button when not in a network", async () => {
@@ -297,15 +412,15 @@ test("there is no leave button when not in a network", async () => {
       subscribe={fakeSubscribe().subscribe}
     />,
   );
-  await screen.findByRole("heading", { name: "Your network" });
-  expect(screen.queryByRole("button", { name: "Leave this network" })).toBeNull();
+  expect(await screen.findByText("You are not part of a network yet")).toBeTruthy();
+  expect(queryButton("Leave this network")).toBeNull();
 });
 
 test("a host or non-member shows no client link and no reconnect action", async () => {
   render(<App api={fakeApi()} subscribe={fakeSubscribe().subscribe} />);
-  await screen.findByRole("heading", { name: "Your network" });
+  await screen.findByRole("heading", { name: "Lab" });
   expect(screen.queryByText(/computer that runs this network/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Try connecting again" })).toBeNull();
+  expect(queryButton("Try connecting again")).toBeNull();
 });
 
 test("a connecting or connected client link has no retry button", async () => {
@@ -313,14 +428,14 @@ test("a connecting or connected client link has no retry button", async () => {
     <App api={fakeApi({ clientLink: connectingLink })} subscribe={fakeSubscribe().subscribe} />,
   );
   expect(await screen.findByText(/Connecting to the computer/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Try connecting again" })).toBeNull();
+  expect(queryButton("Try connecting again")).toBeNull();
   cleanup();
 
   render(
     <App api={fakeApi({ clientLink: establishedLink })} subscribe={fakeSubscribe().subscribe} />,
   );
   expect(await screen.findByText(/^Connected to the computer/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Try connecting again" })).toBeNull();
+  expect(queryButton("Try connecting again")).toBeNull();
 });
 
 test("a client that gave up offers a retry that calls the daemon once and refreshes", async () => {
@@ -334,9 +449,9 @@ test("a client that gave up offers a retry that calls the daemon once and refres
       subscribe={fakeSubscribe().subscribe}
     />,
   );
-  await screen.findByRole("region", { name: "Your network" });
-  expect(await yourNetwork().findByText(/stopped trying/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Try connecting again" }));
+  const link = within(await screen.findByRole("region", { name: "Connection to the host" }));
+  expect(link.getByText(/stopped trying/)).toBeTruthy();
+  fireEvent.click(button("Try connecting again"));
   await waitFor(() => expect(retryClientReconnect).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(clientLink.mock.calls.length).toBeGreaterThan(1));
 });
@@ -351,117 +466,113 @@ test("a client needing attention shows the daemon's reason and a refused retry e
       subscribe={fakeSubscribe().subscribe}
     />,
   );
-  await screen.findByRole("region", { name: "Your network" });
-  expect(await yourNetwork().findByText(/the host's key is missing/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Try connecting again" }));
+  expect(await screen.findByText(/the host's key is missing/)).toBeTruthy();
+  fireEvent.click(button("Try connecting again"));
   expect((await screen.findByRole("alert")).textContent).toContain("do not have permission");
 });
 
 test("explains BlueRoute plainly and shows health as a labelled badge", async () => {
+  render(<App api={fakeApi(notInNetwork)} subscribe={fakeSubscribe().subscribe} />);
+  expect(await screen.findByText(/share a small private network over Bluetooth/)).toBeTruthy();
+  cleanup();
+
   const degraded = fakeApi({
     overview: () =>
-      Promise.resolve({
-        local_node: "node-1",
-        network: "net-1",
-        health: "degraded" as const,
-        adapter_available: true,
-        can_host: true,
-        can_join: null,
-        authenticated_remote_peers: null,
-        internet_sharing_available: false,
-        client_limit: { value: 4, source: "conservative_default" as const },
-      }),
+      fakeApi()
+        .overview()
+        .then((overview) => ({ ...overview, health: "degraded" as const })),
   });
   render(<App api={degraded} subscribe={fakeSubscribe().subscribe} />);
-  expect(await screen.findByText(/share a small private network over Bluetooth/)).toBeTruthy();
-  const badge = screen.getByText("Working, with problems");
-  expect(badge.className).toContain("badge-warning");
+  const badge = await screen.findByText("Working, with problems");
+  expect(badge.className).toContain("tone-warning");
+  expect(badge.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
 });
+
+/** The dialog's Rename button (the settings card has a tonal one with the same label). */
+function rename(): HTMLElement {
+  const buttons = [...document.querySelectorAll<HTMLElement>("md-filled-button")];
+  return buttons.find((element) => element.textContent?.trim() === "Rename") as HTMLElement;
+}
 
 test("settings rename this computer, say identity is unchanged, and list remembered networks", async () => {
   const setDeviceName = vi.fn<DaemonApi["setDeviceName"]>(() => Promise.resolve());
   const devices = vi.fn<DaemonApi["devices"]>(() =>
     Promise.resolve([{ id: "node-1", name: "BlueRoute Device", reachability: "local" as const }]),
   );
-  render(<App api={fakeApi({ setDeviceName, devices })} subscribe={fakeSubscribe().subscribe} />);
-  const settings = await screen.findByRole("region", { name: "Settings" });
-  expect(settings.textContent).toContain("This computer is called BlueRoute Device");
-  expect(settings.textContent).toContain("identity stays the same");
+  render(
+    <App
+      api={fakeApi({ setDeviceName, devices })}
+      subscribe={fakeSubscribe().subscribe}
+      initialDestination="settings"
+    />,
+  );
+  const computer = await screen.findByRole("region", { name: "This computer" });
+  expect(computer.textContent).toContain("This computer is called BlueRoute Device");
+  expect(computer.textContent).toContain("identity never changes");
   expect(screen.getByRole("list", { name: "Remembered networks" }).textContent).toContain("Lab");
-  const rename = screen.getByRole("button", { name: "Rename" }) as HTMLButtonElement;
+  fireEvent.click(button("Rename"));
+  expect(screen.getByText(/identity stays the same/)).toBeTruthy();
   // Empty or unchanged names cannot be submitted.
-  expect(rename.disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText("New name"), { target: { value: " BlueRoute Device " } });
-  expect(rename.disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText("New name"), { target: { value: "  Kitchen laptop " } });
-  fireEvent.click(rename);
+  expect(isDisabled(rename())).toBe(true);
+  typeInto("New name", " BlueRoute Device ");
+  expect(isDisabled(rename())).toBe(true);
+  typeInto("New name", "  Kitchen laptop ");
+  fireEvent.click(rename());
   expect(await screen.findByText(/now “Kitchen laptop”/)).toBeTruthy();
   expect(setDeviceName).toHaveBeenCalledExactlyOnceWith("Kitchen laptop");
   await waitFor(() => expect(devices.mock.calls.length).toBeGreaterThan(1));
-  // No Internet Sharing anywhere in settings.
-  expect(settings.textContent?.toLowerCase()).not.toContain("internet");
 });
 
 test("a refused rename explains why and keeps the old name", async () => {
   const setDeviceName = vi.fn<DaemonApi["setDeviceName"]>(() =>
     Promise.reject("permission_denied"),
   );
-  Promise.resolve([{ id: "node-1", name: "Old name", reachability: "local" as const }]);
   render(
     <App
       api={fakeApi({ setDeviceName, devices: oldNameDevices })}
       subscribe={fakeSubscribe().subscribe}
+      initialDestination="settings"
     />,
   );
-  await screen.findByRole("region", { name: "Settings" });
-  fireEvent.change(screen.getByLabelText("New name"), { target: { value: "New" } });
+  fireEvent.click(await findButton("Rename"));
+  typeInto("New name", "New");
   fireEvent.submit(screen.getByRole("form", { name: "Rename this computer" }));
   expect((await screen.findByRole("alert")).textContent).toContain("do not have permission");
   expect(screen.getByText(/This computer is called/).textContent).toContain("Old name");
 });
 
 test("a remembered network this computer is not in shows only in settings, with no leave", async () => {
-  render(
-    <App api={fakeApi({ overview: notInNetworkOverview })} subscribe={fakeSubscribe().subscribe} />,
-  );
-  await screen.findByRole("region", { name: "Your network" });
-  expect(yourNetwork().getByText("You are not part of a network yet.")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Leave this network" })).toBeNull();
-  expect(screen.getByRole("list", { name: "Remembered networks" }).textContent).toContain("Lab");
+  render(<App api={fakeApi(notInNetwork)} subscribe={fakeSubscribe().subscribe} />);
+  expect(await screen.findByText("You are not part of a network yet")).toBeTruthy();
+  expect(queryButton("Leave this network")).toBeNull();
+  expect(screen.queryByText("Lab")).toBeNull();
+  goTo("Settings");
+  const remembered = screen.getByRole("list", { name: "Remembered networks" });
+  expect(remembered.textContent).toContain("Lab");
+  expect(remembered.textContent).not.toContain("Current");
   // A limit the daemon does not report is shown as such, never as a number.
-  expect(screen.getByText("Advanced").closest("details")?.textContent).toContain("not reported");
-});
-
-test("an address conflict when creating explains the clash in plain words", async () => {
-  const createNetwork = vi.fn<DaemonApi["createNetwork"]>(() => Promise.reject("address_conflict"));
-  render(<App api={fakeApi({ createNetwork })} subscribe={fakeSubscribe().subscribe} />);
-  await screen.findByRole("heading", { name: "Your network" });
-  fireEvent.change(screen.getByLabelText("Network name"), { target: { value: "Workshop" } });
-  fireEvent.click(screen.getByRole("button", { name: "Create a network" }));
-  const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain("already in use on this computer");
-  expect(alert.textContent).toContain("VPN");
-});
-
-test("Diagnose a problem reports a client link that gave up or needs attention", async () => {
-  render(<App api={fakeApi({ clientLink: gaveUpLink })} subscribe={fakeSubscribe().subscribe} />);
-  const list = await screen.findByRole("list", { name: "Problems found" });
-  expect(list.textContent).toContain("stopped trying");
-  expect(list.textContent).toContain("still part of the network");
-  cleanup();
-
-  render(
-    <App api={fakeApi({ clientLink: hostKeyMissingLink })} subscribe={fakeSubscribe().subscribe} />,
-  );
-  const found = await screen.findByRole("list", { name: "Problems found" });
-  expect(found.textContent).toContain("the host's key is missing");
+  expect(screen.getByRole("region", { name: "Advanced" }).textContent).toContain("not reported");
 });
 
 test("settings show the client limit as a labelled setting, not a measured limit", async () => {
-  render(<App api={fakeApi()} subscribe={fakeSubscribe().subscribe} />);
-  const settings = await screen.findByRole("region", { name: "Settings" });
-  const advanced = within(settings).getByText("Advanced").closest("details");
-  expect(advanced?.open).toBe(false);
-  expect(advanced?.textContent).toContain("4 (BlueRoute's cautious default)");
-  expect(advanced?.textContent).toContain("not a measured Bluetooth limit");
+  render(
+    <App api={fakeApi()} subscribe={fakeSubscribe().subscribe} initialDestination="settings" />,
+  );
+  const advanced = await screen.findByRole("region", { name: "Advanced" });
+  expect(advanced.textContent).toContain("4 (BlueRoute's cautious default)");
+  expect(advanced.textContent).toContain("not a measured Bluetooth limit");
+});
+
+test("the appearance choice applies at once and is remembered", async () => {
+  window.localStorage.clear();
+  render(
+    <App api={fakeApi()} subscribe={fakeSubscribe().subscribe} initialDestination="settings" />,
+  );
+  const dark = await screen.findByLabelText("Dark");
+  fireEvent(dark, new Event("change", { bubbles: true }));
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  expect(window.localStorage.getItem("blueroute.theme")).toBe("dark");
+  fireEvent(screen.getByLabelText("Match my system"), new Event("change", { bubbles: true }));
+  expect(document.documentElement.dataset.theme).toBeUndefined();
+  expect(window.localStorage.getItem("blueroute.theme")).toBeNull();
 });

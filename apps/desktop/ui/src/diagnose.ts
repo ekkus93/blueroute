@@ -120,13 +120,13 @@ export function diagnose(view: View, link: LinkState): Finding[] {
     findings.push({
       id: "client_gave_up",
       title: "This computer stopped trying to reach the computer that runs the network",
-      help: 'Make sure that computer is on and in range, then choose "Try connecting again" under Your network. You are still part of the network.',
+      help: 'Make sure that computer is on and in range, then choose "Try connecting again" on the Network page. You are still part of the network.',
     });
   } else if (clientLink?.type === "needs_attention") {
     findings.push({
       id: "client_needs_attention",
       title: "The connection to the computer that runs the network needs attention",
-      help: `${clientLink.data.reason}. Fix that, then choose "Try connecting again" under Your network.`,
+      help: `${clientLink.data.reason}. Fix that, then choose "Try connecting again" on the Network page.`,
     });
   }
   const unreachable = devices.filter((device) => device.reachability === "unreachable");

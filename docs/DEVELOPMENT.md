@@ -96,6 +96,8 @@ The linter is [oxlint](https://oxc.rs) (pinned in `package.json`, configured in 
 
 To run the app against the daemon on this machine, use `npm run tauri dev` from `apps/desktop` (it starts the Vite dev server and opens the window).
 
+The look is Material 3: Google's `@material/web` components for buttons, fields, radios and dialogs, the color roles in `ui/src/theme/colors.css`, and the layout in `ui/src/theme/app.css`. Fonts (Plus Jakarta Sans, Inter, JetBrains Mono) and Material Symbols icons are bundled, so the app needs no network access and keeps its strict CSP. To change the palette, edit the seed in `scripts/theme.mjs` and run `npm run theme`; commit the regenerated `colors.css`. For design work without a daemon, run `npx vite` and open `http://127.0.0.1:1420/preview.html?scenario=idle|network|client|blocked|error|lost&page=network|devices|diagnose|settings&theme=light|dark`; it renders the real app against canned answers and is not part of the build.
+
 `packaging/debian/build-package.sh` builds two packages: `blueroute` (daemon, CLI, TUI) and `blueroute-desktop` (the app, launcher and icon). Building them needs the pinned Node.js as well as Rust, because the app embeds its built frontend; it also needs `dpkg-dev` for `dpkg-shlibdeps`.
 
 ## Test classes
