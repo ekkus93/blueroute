@@ -372,9 +372,12 @@ half. CR-QUALIFY-06 stays open for B1's joined-client half; 07 and 08 stay open.
 
 - [x] **RIG-02:** Host teardown (live leave, leave after restart, removal) disconnects the clients
   whose NAP sessions the kernel shows bridged into the owned bridge, and observes them gone.
-- [ ] **RIG-01:** A host with no clients must not report Degraded or cycle its control listener.
-- [ ] **RIG-03:** Restarting the daemon while hosting must restore the host (NAP, advertisement,
-  listener) without `AddressConflict` from its own bridge address.
+- [x] **RIG-01:** A host with no clients must not report Degraded or cycle its control listener.
+  Host operations wait for the transition guard instead of failing on contact; idle host Healthy
+  for 150 s on the rig.
+- [x] **RIG-03:** Restarting the daemon while hosting must restore the host (NAP, advertisement,
+  listener) without `AddressConflict` from its own bridge address. The owned bridge's own subnet
+  route is exempt like its address; restart with and without a client verified on the rig.
 
 ## CR-CLOSEOUT — Review all findings and reconcile original gates
 

@@ -74,9 +74,9 @@ FU-QUALIFY-01, LC-QUALIFY-02 and QR-QUALIFY-02.
 Part B started on 2026-12-11 on a two-machine Debian 13 rig (Intel `8087:0a2a` host, Intel AX200
 client): [CR-QUALIFY-B-EVIDENCE-2026-12-11.md](CR-QUALIFY-B-EVIDENCE-2026-12-11.md). B1's host
 teardown with a client attached outside BlueRoute failed first (RIG-02: the client stayed
-connected) and passed after the fix. Still to run: B1 with a BlueRoute-joined client and B2. Open
-rig defects: RIG-01 (host with no clients reports Degraded) and RIG-03 (daemon restart while
-hosting fails with `AddressConflict`).
+connected) and passed after the fix. Still to run: B1 with a BlueRoute-joined client and B2. Two
+more rig defects, RIG-01 (host with no clients reported Degraded) and RIG-03 (daemon restart while
+hosting failed with `AddressConflict`), were fixed and verified on the rig the same day.
 
 ## P6-009 joined-client restart checklist (S6, NOT STARTED)
 

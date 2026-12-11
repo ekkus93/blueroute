@@ -4,7 +4,8 @@
 **FAILED** on the first run (`fc93e98`): removal left the client connected (RIG-02). After the fix
 in `25f9f0f`, the rerun **PASSED** every check of that half. B1's second
 half (a BlueRoute-joined client, `experimental-join` on both machines) and B2 were **not run**, so
-CR-QUALIFY-06..08 stay open. Two further defects seen on the rig, RIG-01 and RIG-03, are open.
+CR-QUALIFY-06..08 stay open. Two further defects seen on the rig, RIG-01 and RIG-03, were fixed
+the same day and verified on the rig (see the end of this record).
 
 Procedure: [CR-QUALIFY-PROCEDURE.md](CR-QUALIFY-PROCEDURE.md), Part B. Host names and Bluetooth
 addresses are replaced with roles below; NetworkIds are kept.
@@ -109,7 +110,7 @@ instances were 0, C's `bnep0` was gone, and C's audio device stayed connected.
 - B2: adapter recovery without restart, and the connected desktop and TUI.
 - Other adapters, distributions or BlueZ versions. These results hold for this pair only.
 
-## Other defects seen on the rig (open)
+## Other defects seen on the rig (fixed)
 
 - **RIG-01: a host with no clients reports Degraded and its listener cycles.** With no client
   attached (the bridge has no carrier), H's journal shows `BlueRoute NAP listener retired:
@@ -121,5 +122,25 @@ instances were 0, C's `bnep0` was gone, and C's audio device stayed connected.
   with `bridge not initialized`) and the listener bind was denied repeatedly, until the network was
   left and created again.
 
-Both affect host behavior that P6-008/P6-009 and B2 depend on, and are tracked in the
-remediation TODO's CR-QUALIFY section.
+**RIG-01 cause and fix.** The host runtime serializes every operation on one transition guard,
+and a contended guard failed at once with `InvalidState`. While idle, the control listener observes
+its endpoint every 250 ms, so the 15-second health check (which reasserts the host under the same
+guard) regularly met it: the check failed (Degraded) or the listener's observation failed (retired).
+With a client attached the listener spends its time in session work and they rarely met. Host
+operations now wait up to 10 s for the guard instead.
+
+**RIG-03 cause and fix.** On start, the conflict check exempts the host's own owned address, but
+NetworkManager reports the bridge's address (10.201.x.1/24) and its subnet route (10.201.x.0/24).
+Only the exact address was exempt, so the route counted as a foreign use of the segment. The unit
+test used a `.0` address, which hid this. Both entries for the owned bridge's own segment are now
+exempt; anything else on the bridge, and the segment on any other interface, still conflicts.
+
+**Verified on the rig with the fixed build (package sha256 `4573dbe7…92d6`):**
+
+- an idle host (no client) stayed Healthy for 150 s, with no listener retirement and no failed
+  host check in the journal;
+- `systemctl restart blueroute` while hosting with no client: no `AddressConflict`, Healthy within
+  20 s, advertising instances 1, the control listener bound on the host address, and a client
+  then connected and was bridged in;
+- restart with that client attached: Healthy, the client's session stayed on the bridge, no
+  retirement or failed check over the next 40 s; `network leave` then disconnected it.
