@@ -2465,6 +2465,8 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 - [ ] nearby/known networks.
 - [ ] create/join/leave.
 
+**TUI redesign (2026-12-11):** the Overview and Networks views merged into one **Network** view matching the desktop app (network name instead of its ID, coloured health, connected-device count from the live device list, the joined client's link to its host with `network reconnect` offered only when it is needed, and outside a network a readiness checklist and remembered networks); a styled frame (rounded borders, highlighted tabs, a live/connecting badge and a full-width lost-contact banner); key hints in the footer. Untrusted names and reasons still pass through the diagnostics escaping. Checked by rendering against a live host on the rig.
+
 **TUI actions (maintainer decision, 2026-11-12):** the TUI stays read-only. A mutation needs a PolicyKit prompt, which a full-screen raw-mode terminal cannot host, and production code may not launch `pkttyagent`. The networks view instead shows the exact command to run in a normal shell, with the current network filled in: `blueroute network leave` (and `network link`) in a network, `blueroute network create NAME` otherwise, and that join is not available yet. The create/join/leave box stays open with this recorded.
 
 **Acceptance**
@@ -2473,9 +2475,13 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 
 ## P11-004 — Implement devices screen
 
-- [ ] direct/routed indication.
-- [ ] connection state.
+- [x] direct/routed indication. (2026-12-11: every reachability shown in plain words; routed is
+  rendered but the daemon does not report it until multi-hop routing exists.)
+- [x] connection state. (2026-12-11: a filled dot for a reachable device, an open one for an
+  unreachable one, and the joined client's link to its host on the Network view.)
 - [ ] details/trust actions.
+
+**Devices view (2026-12-11):** this computer first, then the others, each with a coloured dot and how it is reached in plain words ("Connected directly", "Not reachable right now"), so PAN role terms are not needed. Trust actions stay shell commands.
 
 **TUI trust actions (2026-11-12):** read-only by the same decision as P11-003; the devices view shows `blueroute peer local-key`, `blueroute peer enroll NODE_ID FINGERPRINT` (with where to read the values) and `blueroute peer forget NODE_ID` to run in a shell.
 

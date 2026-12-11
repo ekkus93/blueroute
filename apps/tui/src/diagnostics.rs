@@ -6,7 +6,7 @@ use blueroute_protocol::DiagnosticSnapshot;
 const MAX_ROWS: usize = 8;
 const MAX_FIELD_CHARS: usize = 120;
 
-fn safe_field(value: &str) -> String {
+pub(crate) fn safe_field(value: &str) -> String {
     let mut result = String::new();
     for (index, ch) in value.chars().enumerate() {
         if index >= MAX_FIELD_CHARS {
