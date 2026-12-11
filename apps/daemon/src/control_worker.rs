@@ -23,6 +23,10 @@ use crate::{
 };
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// How often live sessions and the listener are rechecked against durable membership and the
+/// backend-observed NAP endpoint. Each recheck reads NetworkManager's profiles over D-Bus, so
+/// doing it every tick cost about 8% CPU on an idle host (rig, 2026-12-11).
+const SUPERVISE_INTERVAL: Duration = Duration::from_secs(1);
 const REBIND_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_OWNED_SESSIONS: usize = 32;
 const SESSION_READ_SLICE: Duration = Duration::from_millis(10);
@@ -231,8 +235,10 @@ fn run_worker(
     let mut sessions: Vec<RegisteredControlSession<'_>> = Vec::new();
     let mut registered_at: BTreeMap<[u8; 16], Instant> = BTreeMap::new();
     let mut heartbeat_sent_at: BTreeMap<[u8; 16], Instant> = BTreeMap::new();
+    let mut supervised_at: Option<Instant> = None;
     while !stop.load(Ordering::Acquire) {
         if listener.is_none() {
+            supervised_at = None;
             sessions.clear();
             registered_at.clear();
             heartbeat_sent_at.clear();
@@ -292,12 +298,17 @@ fn run_worker(
             }
         }
         let owner = listener.as_mut().expect("checked bound listener");
-        if let Err(error) =
-            future::block_on(owner.supervise_registered_from_durable_network_operations(
-                &mut sessions,
-                &membership,
-                operations.as_ref(),
-            ))
+        let supervise_due = supervised_at.is_none_or(|last| last.elapsed() >= SUPERVISE_INTERVAL);
+        if supervise_due {
+            supervised_at = Some(Instant::now());
+        }
+        if supervise_due
+            && let Err(error) =
+                future::block_on(owner.supervise_registered_from_durable_network_operations(
+                    &mut sessions,
+                    &membership,
+                    operations.as_ref(),
+                ))
         {
             eprintln!("BlueRoute NAP listener retired: {:?}", error.kind());
             sessions.clear();
@@ -385,7 +396,9 @@ fn run_worker(
         if stop.load(Ordering::Acquire) {
             break;
         }
-        if sessions.len() < MAX_OWNED_SESSIONS {
+        // Nobody is connecting: skip the observations that guard an accept. A waiting
+        // connection is accepted only through the full before/after ownership checks.
+        if sessions.len() < MAX_OWNED_SESSIONS && owner.has_pending_connection() {
             // Never take a peer-provided network as the expected identity.
             // Listener admission rechecks this durable value on each gate.
             let expected = membership.load().and_then(|saved| current_network(&saved));

@@ -433,6 +433,7 @@ dependencies = [
  "futures-lite",
  "getrandom 0.4.3",
  "rcgen",
+ "rustix 1.1.4",
  "rustls",
  "serde_json",
  "sha2",

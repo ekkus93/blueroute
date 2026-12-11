@@ -123,6 +123,7 @@ The P6-002 advertisement, BlueZ name/alias, MAC, `Trusted=true` and source IP ar
 A `PeerLocator` boundary maps a `NetworkId` to candidate BlueZ `PeerHandle`s (devices currently advertising that network). Its result is an untrusted hint. Rules:
 
 - A locator that finds zero or several candidates fails closed with a "nearby network not found / ambiguous" error; it never picks one silently.
+- If no device advertises the network yet, the locator scans for up to 30 s, reading BlueZ's view every 0.5 s, and stops the scan before returning (2026-12-11, after the rig showed discovery can take about 40 s to see the host). The scan is a BlueZ discovery session on the locator's own connection: it changes no networking state and BlueZ ends it if the daemon goes away, so it is not a pre-authentication mutation. Several candidates seen while scanning are refused at once.
 - Establishing the PANU link to a candidate is the **only** mutation allowed before authentication. It is reversed by `disconnect_panu` if D3 fails.
 - No TCP connection is made, and no address is configured as a BlueRoute member, until D3's pre-dial checks pass. (IP configuration for the PANU interface is required to reach the NAP and happens before the TLS dial; it is owned, rolled back on failure and never treated as membership.)
 

@@ -86,7 +86,7 @@ Discovery metadata is **not** authenticated identity or permission to join.
 
 ### Joining and peer trust: not yet available end-to-end
 
-`blueroute network join NETWORK_ID` exists in the CLI. The authenticated join behind it is built, but every packaged build refuses it until it has passed a two-computer test on real hardware. There is no end-user join procedure today.
+`blueroute network join NETWORK_ID` exists in the CLI. The authenticated join behind it is built and has passed a two-computer test on one pair of Bluetooth adapters, but every packaged build still refuses it until it is proven more widely. There is no end-user join procedure today. When it opens, a join finds the host by itself, scanning for up to 30 seconds if the host has not been seen yet; `discover start` is not needed first.
 
 `blueroute peer trust NODE_ID` records legacy peer trust; it does **not** enroll a verified TLS key, authenticate a control session or grant membership. `blueroute peer local-key` and `blueroute peer verify-local-key` are read-only identity inspection/comparison aids; they do not enroll keys. Never accept an advertised fingerprint merely because it appeared in discovery.
 

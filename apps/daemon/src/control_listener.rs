@@ -133,6 +133,24 @@ impl ObservedControlListener {
         self.network
     }
 
+    /// Whether a TCP connection is waiting to be accepted, without accepting it: one `poll(2)`
+    /// that does not wait. It lets the worker skip the ownership observations that guard an
+    /// accept while nobody is connecting, which otherwise cost several D-Bus calls per tick.
+    /// A retired listener, or a failed check, answers `true` so the caller's next poll runs
+    /// and reports it.
+    pub(crate) fn has_pending_connection(&self) -> bool {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let Some(listener) = &self.listener else {
+            return true;
+        };
+        let mut fds = [PollFd::new(listener, PollFlags::IN)];
+        let now = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        poll(&mut fds, Some(&now)).map_or(true, |ready| ready > 0)
+    }
+
     /// Takes ownership only of an already bound, non-wildcard IPv4 listener
     /// at the exact endpoint supplied by a fresh independent NAP observation.
     /// For production, obtain the socket via the guarded owned-NAP binder.
@@ -776,6 +794,31 @@ mod tests {
         inbound.read_exact(&mut byte).unwrap();
         assert_eq!(&byte, b"x");
         // A socket being accepted is not authenticated peer evidence.
+    }
+
+    #[test]
+    fn a_waiting_connection_is_seen_without_accepting_it() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = match listener.local_addr().unwrap() {
+            SocketAddr::V4(addr) => addr,
+            SocketAddr::V6(_) => panic!("test listener must be IPv4"),
+        };
+        let mut owner = ObservedControlListener::new(network(7), addr, listener).unwrap();
+        assert!(!owner.has_pending_connection());
+        let _remote = TcpStream::connect(addr).unwrap();
+        assert!(owner.has_pending_connection());
+        // Seeing it does not accept it: it is still there for the guarded accept.
+        assert!(owner.has_pending_connection());
+        assert!(
+            owner
+                .accept_if_current(Some(network(7)), Some(addr))
+                .unwrap()
+                .is_some()
+        );
+        assert!(!owner.has_pending_connection());
+        // A retired listener answers true, so the caller's next poll reports the retirement.
+        owner.listener.take();
+        assert!(owner.has_pending_connection());
     }
 
     #[test]
