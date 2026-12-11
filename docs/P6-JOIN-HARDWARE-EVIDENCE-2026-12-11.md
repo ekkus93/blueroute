@@ -117,7 +117,7 @@ loss and that a session was live again before the next step, which bounds each r
 | `systemctl restart bluetooth` | `host_runtime_check` failed once, then `host_runtime_repaired` 15.5 s later; advertisement back; Healthy. |
 | Owned address removed with `ip addr del` | Restored in 5 s (`host_runtime_repaired`); other active connections unchanged (after RIG-18; before it, never restored). |
 | Owned address removed with `nmcli` | Not possible: NetworkManager refuses to remove the only address of a manual profile. |
-| `systemctl stop bluetooth`, left stopped 40 s | Logged once, not every tick. Health was **Error**, not the Degraded the backlog expects (see notes). Started again: Healthy in 4 s. |
+| `systemctl stop bluetooth`, left stopped 40 s | Logged once, not every tick. Health was **Error**; the backlog expected Degraded, and the maintainer decided the same day that Error is right (nothing works until Bluetooth is back). Started again: Healthy in 4 s. |
 | Leave after a failed restore | Restore failed with `AddressConflict` (a foreign dummy interface on the same range); `network leave` succeeded; no bridge, no owned profile, no advertisement; the foreign interface and its address untouched. |
 
 ## Adapter power-off and unplug (P13-004), on C
