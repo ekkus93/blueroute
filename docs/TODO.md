@@ -73,7 +73,7 @@ authority for those (RLC-01/02).
 | P0-003 | `[x]` | Rust formatting/lint policy is configured; `cargo fmt --all -- --check` and locked Clippy with `-D warnings` are green on `master`. |
 | P0-004 | `[-]` | CI runs on pull requests and `master`; formatting failure was previously demonstrated, and a deliberately failing *ignored* Rust integration test is now verified as a failure signal by the live CI workflow ([exact-head CI 39920496143](https://github.com/ekkus93/blueroute/actions/runs/39920496143) passed at `0706756c`). Frontend-specific checks remain pending frontend introduction. |
 | P0-005 | `[x]` | Development documentation complete. |
-| P1-001..P1-007 | `[-]` | **PARTIAL (2026-12-11, one two-machine rig):** the inventory, basic stability, manual PAN connectivity, the NetworkManager/BlueZ boundary ([P1-004 ADR](P1-004-PAN-BOUNDARY-ADR.md)) and the single-link baseline are recorded with linked results ([rig reports](platforms/RIG-2026-12-11.md)). Still open: a Dell Chromebook 3100 fixture, a reboot test, traffic with Wi-Fi off, sustained transfer, distance, and every multi-client limit. One pair of adapters is not a general claim. |
+| P1-001..P1-007 | `[-]` | **PARTIAL (2026-12-11, one two-machine rig):** the inventory, basic stability, manual PAN connectivity, the NetworkManager/BlueZ boundary ([P1-004 ADR](P1-004-PAN-BOUNDARY-ADR.md)) and the single-link baseline are recorded with linked results ([rig reports](platforms/RIG-2026-12-11.md)). Still open: a Dell Chromebook 3100 fixture, a reboot test, traffic with Wi-Fi off, distance, and every multi-client limit. One pair of adapters is not a general claim. |
 | P1-008 | `[x]` | Capability-matrix format complete. |
 | P1-009 | `[ ]` | **HARDWARE DEFERRED** pending a materially different Bluetooth controller/system class. |
 | P2-001..P2-008 | `[x]` | Domain implementation and tests are complete; the full locked workspace test suite is green on `master`. **Code review (2026-11-13):** CR-F3 (P2-005): graph reinsertion/rebinding consistency fixed at `4583c6e`. |
@@ -328,7 +328,7 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 - [x] UDP behavior. (2026-12-11: paced 256 × 1 KiB lost 0; unpaced bursts lost 1–5)
 - [x] latency/loss. (2026-12-11: idle RTT 28–32 ms, 1–3 s under bulk load; ping 100/100)
 - [x] CPU/memory. (2026-12-11, after RIG-20/23/27/28: daemon CPU 0.07% idle, 0.58% hosting one client, 0.67% joined; resident memory 7.5 MiB hosting, 10.9 MiB joined; [rig reports](platforms/RIG-2026-12-11.md))
-- [ ] sustained transfer.
+- [x] sustained transfer. (2026-12-11: 30 min TCP C→H at 1.60 Mbit/s average, 0 retransmits, link Healthy throughout, daemon memory flat; [rig reports](platforms/RIG-2026-12-11.md))
 - [ ] practical distances/radio conditions.
 
 **Acceptance**
