@@ -261,7 +261,7 @@ Status reviewed 2026-11-13 (code-review remediation, CR-F7). "Implemented" means
 - **Topology distribution is designed, not built.** The control wire carries no route, topology or membership messages. Origin-signed link-state is accepted as direction (P8-005) and deferred until the first two-node join passes. Route planning, segment allocation, failover and forwarding remain software models with no live multi-segment topology to act on.
 - **Diagnostics are partial.** The daemon reports local health and capabilities, owned interface addresses on a host, and the host's authenticated control peers. It does not report observed PANU links per peer, routes or a topology graph.
 - **Adapter changes and suspend are not handled while running.** An adapter power cycle, re-plug or suspend/resume (P13-004/005) depends on BlueZ and controller behavior that has not been observed.
-- **Packaging is Debian only.** `blueroute` ships the daemon, CLI and TUI; `blueroute-desktop` is a separate package. Clean install, upgrade and uninstall on real systems are not yet qualified (removal cleanup is tested with fakes and an isolated dpkg database only).
+- **Packaging is Debian only.** `blueroute` ships the daemon, CLI and TUI; `blueroute-desktop` is a separate package. Install, upgrade, removal and purge, including removal cleanup, passed qualification Part A in a disposable Debian 13 VM without a Bluetooth adapter on 2026-11-17 (`fc93e98`, [evidence](CR-QUALIFY-A-EVIDENCE-2026-11-17-RERUN.md)). Part B, with a real adapter and client link, and installation on representative machines (P15) are not yet qualified.
 - Internet sharing is not implemented and remains disabled by default.
 
 ```mermaid
