@@ -308,6 +308,7 @@ mod tests {
                 id: node,
                 name: DisplayName::new("Local test").unwrap(),
                 reachability: Reachability::Local,
+                reported: None,
             }],
             links: vec![DiagnosticTopologyLink {
                 id: "simulated".into(),

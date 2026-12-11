@@ -47,6 +47,11 @@ function CopyValue({ label, value }: { label: string; value: string }) {
   );
 }
 
+function reportedText(capability: { value: boolean } | null | undefined): string {
+  if (capability === null || capability === undefined) return "Not reported";
+  return capability.value ? "Yes" : "No";
+}
+
 export function DeviceDetails({
   device,
   fingerprint,
@@ -107,7 +112,20 @@ export function DeviceDetails({
               </dd>
             </>
           )}
+          {!local && device.reported && (
+            <>
+              <dt>BlueRoute version</dt>
+              <dd className="mono">{device.reported.software_version}</dd>
+              <dt>Bluetooth adapter</dt>
+              <dd>{reportedText(device.reported.capabilities.adapter_usable)}</dd>
+              <dt>Can start a network</dt>
+              <dd>{reportedText(device.reported.capabilities.nap)}</dd>
+              <dt>Can join a network</dt>
+              <dd>{reportedText(device.reported.capabilities.panu)}</dd>
+            </>
+          )}
         </dl>
+        {!local && device.reported && <p className="supporting">Reported by this device.</p>}
       </details>
     </Dialog>
   );

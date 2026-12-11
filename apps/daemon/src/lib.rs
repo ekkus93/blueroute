@@ -84,7 +84,7 @@ pub use control_tls::{
     verify_control_tls_peer,
 };
 pub use control_worker::{
-    AuthenticatedControlPeers, DaemonControlWorker, spawn_daemon_control_worker,
+    AuthenticatedControlPeers, DaemonControlWorker, JoinedHostGuard, spawn_daemon_control_worker,
     spawn_daemon_control_worker_with_peers,
 };
 pub use device_name::DeviceNameStore;
@@ -721,14 +721,17 @@ impl DaemonService {
         let local_id = local.as_ref().map(|node| node.id);
         let mut nodes: Vec<NodeSummary> = local.into_iter().collect();
         if let Some(peers) = &self.control_peers {
-            for peer in peers.snapshot() {
-                if Some(peer) == local_id {
+            // Only peers with a live mutually authenticated session are listed. Their Hello
+            // claims are attached for display; the name is never taken from them.
+            for (peer, facts) in peers.hosted().into_iter().chain(peers.joined_host()) {
+                if Some(peer) == local_id || nodes.iter().any(|node| node.id == peer) {
                     continue;
                 }
                 nodes.push(NodeSummary {
                     id: peer,
                     name: authenticated_peer_name(peer).map_err(core_error_to_dbus)?,
                     reachability: Reachability::DirectLink,
+                    reported: Some(facts),
                 });
             }
         }
@@ -750,6 +753,7 @@ impl DaemonService {
                 None => DisplayName::new("Local node").map_err(core_error_to_dbus)?,
             },
             reachability: Reachability::Local,
+            reported: None,
         }))
     }
 
@@ -1251,6 +1255,15 @@ mod local_node_tests {
             assert_eq!(listed[1].id, peer);
             assert_eq!(listed[1].reachability, Reachability::DirectLink);
             assert_eq!(listed[1].name.as_str(), "Device abababab");
+            // Its Hello claims ride along for display; this computer reports none.
+            assert_eq!(
+                listed[1]
+                    .reported
+                    .as_ref()
+                    .map(|r| r.software_version.as_str()),
+                Some("0.1.0")
+            );
+            assert!(listed[0].reported.is_none());
             assert_eq!(service.diagnostics_snapshot().unwrap().visible_nodes, 2);
             let Response::Node(Some(found)) = decode(
                 &service
@@ -1275,6 +1288,35 @@ mod local_node_tests {
             };
             // The local node is never duplicated even if it appeared in the peer list.
             peers.set_for_tests(vec![local]);
+            assert_eq!(nodes().await.len(), 1);
+
+            // A joined client lists its host only while its authenticated session is up.
+            peers.set_for_tests(Vec::new());
+            let facts = blueroute_protocol::ReportedFacts {
+                software_version: "0.2.0".to_owned(),
+                capabilities: NodeCapabilities::default(),
+            };
+            let guard = peers.publish_joined_host(peer, facts.clone());
+            let listed = nodes().await;
+            assert_eq!(listed.len(), 2);
+            assert_eq!(listed[1].id, peer);
+            assert_eq!(listed[1].reachability, Reachability::DirectLink);
+            assert_eq!(listed[1].reported, Some(facts.clone()));
+            // A host's diagnostics count of its own clients is unaffected.
+            assert!(peers.snapshot().is_empty());
+            // Listed once even if the same peer is also a hosted client.
+            peers.set_for_tests(vec![peer]);
+            assert_eq!(nodes().await.len(), 2);
+            peers.set_for_tests(Vec::new());
+            drop(guard);
+            assert_eq!(nodes().await.len(), 1);
+
+            // An older session's guard never removes a newer session's host.
+            let old = peers.publish_joined_host(peer, facts.clone());
+            let new = peers.publish_joined_host(peer, facts);
+            drop(old);
+            assert_eq!(nodes().await.len(), 2);
+            drop(new);
             assert_eq!(nodes().await.len(), 1);
         });
     }

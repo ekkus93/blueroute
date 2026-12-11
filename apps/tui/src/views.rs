@@ -434,6 +434,7 @@ mod tests {
             id: NodeId::from_bytes([byte; 16]),
             name: DisplayName::new(label).unwrap(),
             reachability,
+            reported: None,
         }
     }
 

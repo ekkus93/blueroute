@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use blueroute_core::{NetworkId, NodeCapabilities, NodeId, Sourced};
 use blueroute_linux::NetworkMembershipStore;
+use blueroute_protocol::ReportedFacts;
 use blueroute_protocol::control::{ControlMessage, HelloFacts};
 use blueroute_protocol::session::{ConnectionDeadline, ConnectionStage, ControlSessionRegistry};
 use futures_lite::future;
@@ -38,30 +39,106 @@ const HEARTBEAT_WRITE_BUDGET: Duration = Duration::from_millis(100);
 const GOODBYE_WRITE_BUDGET: Duration = Duration::from_millis(100);
 const ACTIVE_CLOCK_BASE_MS: u64 = 3;
 
-/// The peers that currently hold an authenticated control session on this host (P6-007
-/// diagnostics). Updated by the worker every tick; empty when no listener is bound.
+/// The peers that currently hold an authenticated control session with this computer: a host's
+/// clients (P6-007 diagnostics; updated by the worker every tick, empty when no listener is
+/// bound) and a joined client's host (while its supervised session is up).
 #[derive(Clone, Default)]
-pub struct AuthenticatedControlPeers(Arc<Mutex<Vec<NodeId>>>);
+pub struct AuthenticatedControlPeers(Arc<Mutex<PeerBoard>>);
+
+/// Peers with a live mutually authenticated control session, with what each reported about
+/// itself in its Hello (display only; nothing is decided from it).
+#[derive(Debug, Default)]
+struct PeerBoard {
+    /// A host's clients, sorted and without duplicates.
+    hosted: Vec<(NodeId, ReportedFacts)>,
+    /// A joined client's host, while its supervised session is up.
+    joined_host: Option<(NodeId, ReportedFacts, u64)>,
+    next_generation: u64,
+}
 
 impl AuthenticatedControlPeers {
-    /// Sorted and without duplicates. A poisoned lock reads as empty rather than stale.
+    /// A host's authenticated clients, sorted and without duplicates. A poisoned lock reads as
+    /// empty rather than stale.
     pub fn snapshot(&self) -> Vec<NodeId> {
-        self.0.lock().map(|peers| peers.clone()).unwrap_or_default()
+        self.hosted().into_iter().map(|(peer, _)| peer).collect()
+    }
+
+    /// A host's authenticated clients with what each reported about itself.
+    pub fn hosted(&self) -> Vec<(NodeId, ReportedFacts)> {
+        self.0
+            .lock()
+            .map(|board| board.hosted.clone())
+            .unwrap_or_default()
+    }
+
+    /// A joined client's host while its authenticated session is up, with what it reported.
+    pub fn joined_host(&self) -> Option<(NodeId, ReportedFacts)> {
+        self.0.lock().ok().and_then(|board| {
+            board
+                .joined_host
+                .as_ref()
+                .map(|(peer, facts, _)| (*peer, facts.clone()))
+        })
+    }
+
+    /// Record a joined client's live session to its host until the returned guard is dropped.
+    pub fn publish_joined_host(&self, peer: NodeId, facts: ReportedFacts) -> JoinedHostGuard {
+        let generation = self.0.lock().map_or(0, |mut board| {
+            board.next_generation += 1;
+            let generation = board.next_generation;
+            board.joined_host = Some((peer, facts, generation));
+            generation
+        });
+        JoinedHostGuard {
+            peers: self.clone(),
+            generation,
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn set_for_tests(&self, peers: Vec<NodeId>) {
-        if let Ok(mut slot) = self.0.lock() {
-            *slot = peers;
+        let facts = ReportedFacts {
+            software_version: "0.1.0".to_owned(),
+            capabilities: NodeCapabilities::default(),
+        };
+        if let Ok(mut board) = self.0.lock() {
+            board.hosted = peers
+                .into_iter()
+                .map(|peer| (peer, facts.clone()))
+                .collect();
         }
     }
 
     fn publish(&self, sessions: &[RegisteredControlSession<'_>]) {
-        let mut peers: Vec<NodeId> = sessions.iter().map(|session| session.peer()).collect();
-        peers.sort_by_key(|peer| *peer.as_bytes());
-        peers.dedup();
-        if let Ok(mut slot) = self.0.lock() {
-            *slot = peers;
+        let mut peers: Vec<(NodeId, ReportedFacts)> = sessions
+            .iter()
+            .map(|session| (session.peer(), ReportedFacts::from(session.facts())))
+            .collect();
+        peers.sort_by_key(|(peer, _)| *peer.as_bytes());
+        peers.dedup_by_key(|(peer, _)| *peer);
+        if let Ok(mut board) = self.0.lock() {
+            board.hosted = peers;
+        }
+    }
+}
+
+/// Clears a joined client's host from [`AuthenticatedControlPeers`] when its session ends, unless
+/// a newer session has replaced it meanwhile.
+#[must_use = "the host is listed only while the guard lives"]
+pub struct JoinedHostGuard {
+    peers: AuthenticatedControlPeers,
+    generation: u64,
+}
+
+impl Drop for JoinedHostGuard {
+    fn drop(&mut self) {
+        if let Ok(mut board) = self.peers.0.lock()
+            && board
+                .joined_host
+                .as_ref()
+                .is_some_and(|(_, _, generation)| *generation == self.generation)
+        {
+            board.joined_host = None;
         }
     }
 }

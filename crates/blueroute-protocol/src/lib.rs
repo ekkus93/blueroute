@@ -32,7 +32,7 @@ pub struct ApiVersion {
 }
 
 impl ApiVersion {
-    pub const CURRENT: Self = Self { major: 1, minor: 8 };
+    pub const CURRENT: Self = Self { major: 1, minor: 9 };
 
     pub const fn new(major: u16, minor: u16) -> Self {
         Self { major, minor }
@@ -98,6 +98,28 @@ pub struct NodeSummary {
     pub id: NodeId,
     pub name: DisplayName,
     pub reachability: Reachability,
+    /// What this computer said about itself in the Hello of its live authenticated control
+    /// session (API 1.9). `None` for this computer and when no such session is up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported: Option<ReportedFacts>,
+}
+
+/// Another computer's own claims from its Hello, received over a mutually authenticated control
+/// session (API 1.9). Authentication proves who sent them, not that they are true: they are shown
+/// for information and never used to decide anything.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ReportedFacts {
+    pub software_version: String,
+    pub capabilities: NodeCapabilities,
+}
+
+impl From<&control::HelloFacts> for ReportedFacts {
+    fn from(facts: &control::HelloFacts) -> Self {
+        Self {
+            software_version: facts.software_version.clone(),
+            capabilities: facts.capabilities.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -416,6 +438,7 @@ mod tests {
             id: NodeId::from_bytes([value; 16]),
             name: DisplayName::new(format!("Node {value}")).unwrap(),
             reachability: Reachability::DirectLink,
+            reported: None,
         }
     }
 

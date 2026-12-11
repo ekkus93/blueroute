@@ -132,6 +132,11 @@ impl<'a> RegisteredControlSession<'a> {
         self.key.peer
     }
 
+    /// What the peer reported about itself in its Hello: claims, for display only.
+    pub const fn facts(&self) -> &blueroute_protocol::control::HelloFacts {
+        self.session.facts()
+    }
+
     pub const fn session_id(&self) -> &[u8; 16] {
         &self.session_id
     }

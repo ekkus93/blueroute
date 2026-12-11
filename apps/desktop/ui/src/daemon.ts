@@ -73,6 +73,21 @@ export interface NodeSummary {
   id: string;
   name: string;
   reachability: Reachability;
+  /** What another computer said about itself over its authenticated connection (API 1.9).
+   * Its own claims, for display only. Absent for this computer. */
+  reported?: ReportedFacts | null;
+}
+
+export interface ReportedFacts {
+  software_version: string;
+  capabilities: ReportedCapabilities;
+}
+
+/** The capabilities the app shows; the daemon sends more, which are ignored here. */
+export interface ReportedCapabilities {
+  adapter_usable?: { value: boolean; source: LimitSource } | null;
+  panu?: { value: boolean; source: LimitSource } | null;
+  nap?: { value: boolean; source: LimitSource } | null;
 }
 
 export const daemon = {

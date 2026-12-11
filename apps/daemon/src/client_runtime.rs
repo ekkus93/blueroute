@@ -227,6 +227,7 @@ mod tests {
             )),
             registry: Arc::new(Mutex::new(ControlSessionRegistry::new())),
             capabilities: NodeCapabilities::default(),
+            peers: crate::AuthenticatedControlPeers::default(),
         };
         (temp, config)
     }

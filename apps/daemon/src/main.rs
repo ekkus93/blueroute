@@ -165,6 +165,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let client_records = Arc::new(ClientRecordStore::new(client_record_directory(
         &state_directory,
     )));
+    let control_peers = AuthenticatedControlPeers::default();
     let join_network_operations = Arc::new(configure_join_gate(
         TransactionalJoinNetworkOperations::with_ipv4_pool(
             NetworkMembershipStore::new(membership_path.clone()),
@@ -179,6 +180,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 trust: peer_trust_operations.clone(),
                 registry: Arc::new(Mutex::new(ControlSessionRegistry::new())),
                 capabilities: capabilities.clone(),
+                peers: control_peers.clone(),
             },
         )?
         .with_client_records(client_records.clone())
@@ -233,7 +235,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let worker_network_operations: Arc<dyn NetworkOperations> = network_operations.clone();
     let host_check: Arc<dyn NetworkOperations> = network_operations.clone();
     let worker_peer_trust = peer_trust_operations.clone();
-    let control_peers = AuthenticatedControlPeers::default();
     // A stored name wins; an unreadable file is reported and left untouched (not overwritten
     // until the user renames), and the default name is shown meanwhile.
     let device_names = Arc::new(DeviceNameStore::new(device_name_directory(

@@ -19,8 +19,8 @@ use blueroute_protocol::control::HelloFacts;
 use blueroute_protocol::session::{ConnectionDeadline, ConnectionStage, ControlSessionRegistry};
 
 use crate::{
-    ApprovedControlSetup, DurablePeerTrustOperations, Established, JoinIpLease, JoinPanLink,
-    LocalControlTlsIdentity, PanuControlRoute, PinnedControlTlsPeer,
+    ApprovedControlSetup, AuthenticatedControlPeers, DurablePeerTrustOperations, Established,
+    JoinIpLease, JoinPanLink, LocalControlTlsIdentity, PanuControlRoute, PinnedControlTlsPeer,
     connect_registered_panu_control_session, run_registered_panu_supervision_until_stopped,
 };
 
@@ -35,6 +35,8 @@ pub struct JoinControlConfig {
     pub trust: Arc<DurablePeerTrustOperations>,
     pub registry: Arc<Mutex<ControlSessionRegistry>>,
     pub capabilities: NodeCapabilities,
+    /// Lists the host (with its reported Hello facts) while the session is up.
+    pub peers: AuthenticatedControlPeers,
 }
 
 fn setup(network: NetworkId, capabilities: NodeCapabilities) -> ApprovedControlSetup {
@@ -88,6 +90,9 @@ pub fn run_join_control(
         }
     };
     established.report(Ok(()));
+    let _listed = config
+        .peers
+        .publish_joined_host(session.peer(), session.facts().into());
     run_registered_panu_supervision_until_stopped(
         &mut session,
         route(),

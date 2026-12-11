@@ -219,6 +219,45 @@ const twoDevices: DaemonApi["devices"] = () =>
     { id: "node-1", name: "This PC", reachability: "local" as const },
   ]);
 
+const reportingDevices: DaemonApi["devices"] = () =>
+  Promise.resolve([
+    { id: "node-1", name: "This PC", reachability: "local" as const },
+    {
+      id: "node-2",
+      name: "Laptop",
+      reachability: "direct_link" as const,
+      reported: {
+        software_version: "0.2.0",
+        capabilities: {
+          adapter_usable: { value: true, source: "discovered" as const },
+          nap: { value: false, source: "discovered" as const },
+          panu: null,
+        },
+      },
+    },
+  ]);
+
+test("another device's reported version and capabilities sit under technical details", async () => {
+  render(
+    <App api={fakeApi({ devices: reportingDevices })} subscribe={fakeSubscribe().subscribe} />,
+  );
+  await screen.findByRole("heading", { name: "Lab" });
+  goTo("Devices");
+  fireEvent.click(await screen.findByRole("button", { name: "Laptop, details" }));
+  const details = document.querySelector("md-dialog details") as HTMLDetailsElement;
+  expect(details.open).toBe(false);
+  const text = details.textContent ?? "";
+  expect(text).toContain("BlueRoute version0.2.0");
+  expect(text).toContain("Bluetooth adapterYes");
+  expect(text).toContain("Can start a networkNo");
+  expect(text).toContain("Can join a networkNot reported");
+  expect(text).toContain("Reported by this device.");
+  fireEvent.click(button("Close"));
+  // This computer reports nothing about itself here.
+  fireEvent.click(screen.getByRole("button", { name: "This PC, details" }));
+  expect(document.querySelector("md-dialog")?.textContent).not.toContain("BlueRoute version");
+});
+
 test("a device opens its details, with identifiers folded under technical details", async () => {
   render(<App api={fakeApi({ devices: twoDevices })} subscribe={fakeSubscribe().subscribe} />);
   await screen.findByRole("heading", { name: "Lab" });

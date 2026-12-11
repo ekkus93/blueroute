@@ -688,6 +688,7 @@ mod tests {
             id: NodeId::from_bytes([9; 16]),
             name: DisplayName::new("Peer nine").unwrap(),
             reachability: blueroute_core::Reachability::Unreachable,
+            reported: None,
         };
         let list = vec![node.clone()];
         assert!(format_nodes(&list, false).unwrap().contains("Peer nine"));

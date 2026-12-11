@@ -2627,10 +2627,11 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 - [x] online/offline/path. (2026-12-11: selecting a device opens its details: Online or Offline
   and how it is reached in plain words; routed is shown but not reported until multi-hop routing
   exists. No offline history: the protocol carries none.)
-- [ ] advanced capability/technical details. (2026-12-11, partial: the details fold the device
-  ID, and for this computer its key fingerprint, under "Technical details", each with a copy
-  button. Per-device capabilities stay open: the control protocol carries none for other
-  computers.)
+- [x] advanced capability/technical details. (2026-12-11: "Technical details" folds the device
+  ID, and for this computer its key fingerprint, each with a copy button. For another computer it
+  also shows the BlueRoute version and whether it reports a usable adapter and can start or join
+  a network, from the Hello of its live authenticated session (local API 1.9), labelled
+  "Reported by this device". A joined client now lists its host while that session is up.)
 
 **Software partial (2026-11-12):** a host's device list now includes authenticated peers ("Connected directly", with the full NodeId under Technical details), from the daemon change above. Real display names, offline history and per-device capability details are not available: the control protocol carries none of them yet.
 

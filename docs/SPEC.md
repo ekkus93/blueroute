@@ -241,7 +241,7 @@ This specification describes the product target. The following status records wh
 Status reviewed 2026-11-13 (code-review remediation, CR-F7). "Implemented" means implemented and tested in software; physical Bluetooth acceptance is tracked separately and is still outstanding for everything joining involves.
 
 - `blueroute-core` contains hardware-independent identifiers, configuration, membership (schema v3 with a persisted host/client role), health, capability, address allocation, NAP admission policy, topology and route-planning models.
-- `blueroute-protocol` contains the versioned local D-Bus command/response/event types (API 1.8), bounded control-frame codecs, replay/session models and strict peer claims.
+- `blueroute-protocol` contains the versioned local D-Bus command/response/event types (API 1.9), bounded control-frame codecs, replay/session models and strict peer claims.
 - `blueroute-linux` contains direct system-D-Bus adapters for BlueZ and NetworkManager, PAN lifecycle operations, address/route/forwarding ownership helpers, durable state stores, service-owner observation and the read-only system capability probe.
 - `blueroute-client` provides the version-gated system-D-Bus client used by every front end. Each operation is bound to one validated daemon owner (CR-F8), an event subscription ends when that owner goes away or is replaced even without an event (CR-F2), including while an event's version is being checked, and an event is delivered only if its owner still holds the name after that check (FU-02). A subscription belongs to one continuous ownership period: once its owner gives the name up, the subscription is over even if the same connection takes the name back (A→B→A). Ownership notices are ordered against the final `GetNameOwner` reply by receive position, and a returning owner is reached only through a fresh, revalidated subscription (LC-OWNER). zbus stops reading a connection while any of its match streams is full, so a subscription keeps reading its ownership-notice and signal streams during every await of its own checks: queued notices are settled before the final check, a period end that arrives while the final check is pending is recorded and ordered against its reply (one before the reply withholds the item, one after it retires the next call), and undelivered signals wait in a backlog of at most 256 items, past which the subscription ends with a typed lag error rather than stall the connection. Retirement (including one found after the decision), lag and drop release the subscription's streams, so a retired handle holds nothing back; only a call cancelled after reading a period end leaves its streams until the next call or drop (QR-QUEUE). `reconnect(timeout)` retries only the read-only owner lookup and Version negotiation, never a command, and its `timeout` bounds the whole operation: one deadline from the first poll covers every lookup, negotiation and retry delay (delays are cut to the time left). Two checks enforce it. Before dispatch, every poll checks the deadline before advancing pending negotiation and each new lookup or Version call is started only before it, so an expired reconnect sends nothing new even when a reply that arrived while it was not polled would let it move on (RRC-01); a call started in time may still be answered afterwards. After each attempt, an outcome counts only if decided before the deadline (a later reply loses, compatible or not, and the result is the typed `ReconnectTimeout`). A zero budget contacts nothing, and the informational server version changes only on a timely compatible reply (RQR-01). The one shared watcher behind the desktop and TUI reconnects with bounded backoff and rereads on every change signal.
 - `blueroute-daemon`:
@@ -407,8 +407,7 @@ Representative semantic operations:
 - `CreateNetwork`
 - `JoinNetwork`
 - `LeaveNetwork`
-- `ListNodes`
-- `GetNode`
+- `ListNodes` / `GetNode`: this computer plus the peers with a live mutually authenticated control session (a host's clients; a joined client's host while its session is up), each named from its ID. API 1.9 adds `reported` to each peer: the software version and capabilities from its Hello. Authentication proves who sent them, not that they are true, so they are shown as that computer's report and never used for any decision.
 - `SetDeviceName` (a display label kept owner-only in the state directory; never part of identity, keys, membership or authorization)
 - `StartDiscovery`
 - `StopDiscovery`
@@ -656,6 +655,7 @@ The initial enrollment flow may use explicit approval. Future invitation codes/Q
 - Validate all local IPC and peer protocol input.
 - Persist secrets with restrictive permissions.
 - Treat display names and Bluetooth metadata as untrusted presentation data.
+- Treat a peer's Hello facts (version, capabilities) as its own claims: display them as reported by that peer, never decide anything from them.
 - Do not automatically expose an Internet uplink.
 - Internet sharing is explicit, visible, and reversible.
 - Logs redact secrets and credentials.
