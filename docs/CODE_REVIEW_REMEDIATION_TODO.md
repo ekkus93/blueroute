@@ -421,6 +421,9 @@ link loss found eight more defects, all fixed and verified on the rig; see
   bus connections (2.5% → 1.3–2.3% CPU on the rig).
 - [x] **RIG-27:** A joined client rereads NetworkManager when NetworkManager reports a change, and
   every 30 s otherwise (1.2–1.5% → 0.85–0.98% CPU on the rig).
+- [x] **RIG-28:** A joined client rechecks its BlueZ link when BlueZ reports a change to that
+  link, and every 10 s otherwise (0.85–0.98% → 0.67% CPU on the rig; link loss still noticed
+  within 1.3 s).
 - [x] **RIG-24:** A client restores an owned address removed from its live link, instead of
   stopping at `needs_attention`.
 - [x] **RIG-25:** Leave and cleanup treat a Bluetooth object BlueZ no longer has as absent, in

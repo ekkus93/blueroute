@@ -128,6 +128,9 @@ jobs:
       - name: NetworkManager change notices against a stand-in NetworkManager (RIG-27)
         run: dbus-run-session -- cargo test -p blueroute-linux --test nm_changes --locked -- --ignored
 
+      - name: BlueZ link change notices against a stand-in BlueZ (RIG-28)
+        run: dbus-run-session -- cargo test -p blueroute-linux --test bluez_link_changes --locked -- --ignored
+
       - name: Validate CLI typed broker error exits
         run: dbus-run-session -- cargo test -p blueroute --test cli_exit_contract --locked cli_exit_statuses_propagate_typed_broker_failures -- --ignored --exact
 

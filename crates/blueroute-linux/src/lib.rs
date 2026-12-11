@@ -2,6 +2,7 @@
 
 mod bluez;
 mod bnep;
+mod bus_changes;
 mod capability_report;
 mod forwarding;
 mod forwarding_reconciliation;
@@ -11,7 +12,6 @@ mod kernel_address;
 mod membership_store;
 mod network_discovery;
 mod networkmanager;
-mod nm_changes;
 mod pan;
 mod route_executor;
 mod route_projection;
@@ -86,6 +86,7 @@ pub use bluez::BluezBackend;
 pub use bnep::{
     BNEP_ROLE_NAP, BnepControl, BnepSession, BridgedClient, KernelBnep, disconnect_bridged_clients,
 };
+pub use bus_changes::{BluezLinkChanges, NetworkManagerChanges};
 pub use capability_report::{
     BluetoothControllerReport, CapabilityDiagnostic, CapabilityDiagnosticLevel,
     RuntimePrerequisite, SystemCapabilityProbe, SystemCapabilityReport, SystemSupportLevel,
@@ -96,7 +97,6 @@ pub use kernel_address::{KernelAddressBackend, KernelAddressLease};
 pub use membership_store::NetworkMembershipStore;
 pub use network_discovery::NetworkAdvertisement;
 pub use networkmanager::NetworkManagerBackend;
-pub use nm_changes::NetworkManagerChanges;
 pub use pan::peer_bd_address;
 pub use route_executor::{
     LinuxOwnedRouteOperator, LinuxRouteChange, LinuxRouteExecutionReport,
