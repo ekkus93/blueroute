@@ -76,6 +76,8 @@ const api: DaemonApi = {
   createNetwork: () => new Promise((resolve) => setTimeout(resolve, 800)),
   leaveNetwork: () => new Promise((resolve) => setTimeout(resolve, 800)),
   retryClientReconnect: () => Promise.resolve(),
+  exportSupportBundle: () =>
+    Promise.resolve("/home/you/Downloads/blueroute-support-2026-12-11-134205-UTC.json"),
   setDeviceName: () => new Promise((resolve) => setTimeout(resolve, 800)),
 };
 const subscribe = (onSignal: (signal: "connected" | "changed" | "disconnected") => void) => {

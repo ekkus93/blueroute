@@ -37,6 +37,14 @@ test("retrying the client link takes no arguments and maps to one fixed command"
   expect(invoke.mock.calls).toEqual([["retry_client_reconnect"]]);
 });
 
+test("saving a support bundle takes no arguments: the app cannot choose the path", async () => {
+  invoke.mockResolvedValue("/home/me/Downloads/blueroute-support-x.json");
+  await expect(daemon.exportSupportBundle()).resolves.toBe(
+    "/home/me/Downloads/blueroute-support-x.json",
+  );
+  expect(invoke.mock.calls).toEqual([["export_support_bundle"]]);
+});
+
 test("leaving takes no arguments and maps to one fixed command", async () => {
   invoke.mockResolvedValue(undefined);
   await daemon.leaveNetwork();

@@ -152,7 +152,7 @@ function Page({
       )}
 
       {destination === "diagnose" ? (
-        <DiagnoseScreen view={view} link={link} refresh={refresh} />
+        <DiagnoseScreen view={view} link={link} refresh={refresh} api={api} />
       ) : view.phase === "loading" ? (
         <Loading />
       ) : view.phase === "error" ? (

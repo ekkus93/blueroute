@@ -3,19 +3,26 @@
 //! The Tauri command layer exposes these narrow operations without granting web content raw
 //! D-Bus access or arbitrary daemon command dispatch. Everything is a read-only snapshot except
 //! `create_network`, `leave_network`, `retry_client_reconnect` and `set_device_name`, the only
-//! mutations, which the daemon still authorizes through PolicyKit.
+//! mutations, which the daemon still authorizes through PolicyKit. `export_support_bundle` reads
+//! only, then writes one new, private file the user asked for; web content never names the path.
 mod platform_check;
 mod watch;
 
 pub use platform_check::{ActionAvailability, PlatformCheck, PlatformIssue};
 pub use watch::{DaemonSignal, reconnect_delay, watch_daemon};
 
+use blueroute_client::support_bundle::{collect_redacted, timestamped_file_name, write_new};
 use blueroute_client::{BlueRouteClient, ClientErrorKind};
 use blueroute_core::{DisplayName, HealthLevel, NetworkId, NodeId, Sourced};
 use blueroute_protocol::{
     ClientLinkState, Command, DaemonStatus, NetworkSummary, NodeSummary, Response,
 };
 use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// How many numbered names to try when bundles made in the same second share a name.
+const EXPORT_NAME_ATTEMPTS: u32 = 100;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -31,6 +38,8 @@ pub enum DesktopError {
     AddressConflict,
     /// A join's host could not be authenticated (typed daemon error, API 1.8).
     PeerAuthentication,
+    /// The support bundle could not be written to a new file.
+    ExportFailed,
 }
 
 impl From<ClientErrorKind> for DesktopError {
@@ -178,6 +187,29 @@ impl DesktopBridge {
             Response::Ack => Ok(()),
             _ => Err(DesktopError::UnexpectedResponse),
         }
+    }
+
+    /// Read the daemon's state, redact it and write it to a new file in `directory`, readable by
+    /// its owner only. The name carries the time; an existing file is never replaced (a number is
+    /// added instead). Returns the file written.
+    pub async fn export_support_bundle(&self, directory: &Path) -> Result<PathBuf, DesktopError> {
+        let bundle =
+            collect_redacted(&self.client, "blueroute-desktop", env!("CARGO_PKG_VERSION")).await;
+        let name = timestamped_file_name(SystemTime::now());
+        let stem = name.trim_end_matches(".json");
+        for attempt in 1..=EXPORT_NAME_ATTEMPTS {
+            let path = if attempt == 1 {
+                directory.join(&name)
+            } else {
+                directory.join(format!("{stem}-{attempt}.json"))
+            };
+            match write_new(&path, &bundle) {
+                Ok(()) => return Ok(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(_) => return Err(DesktopError::ExportFailed),
+            }
+        }
+        Err(DesktopError::ExportFailed)
     }
 
     /// Read-only: the joined client's link to its host, or `None` when this computer is not a

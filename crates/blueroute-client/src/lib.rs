@@ -1,5 +1,6 @@
 #![doc = "Reusable client for the BlueRoute daemon API."]
 
+pub mod support_bundle;
 mod watch;
 pub use watch::{WatchSignal, reconnect_delay, watch};
 

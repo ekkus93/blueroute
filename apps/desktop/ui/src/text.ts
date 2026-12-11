@@ -57,6 +57,10 @@ export const ERROR_TEXT: Record<DesktopError | "unknown", { title: string; help:
     title: "The other computer could not be verified",
     help: "Its security key did not match the one recorded for it, or it has not accepted this computer. Check the key on both computers, then try again.",
   },
+  export_failed: {
+    title: "The support bundle could not be saved",
+    help: "Check that your Downloads folder exists and has free space, then try again.",
+  },
   invalid_name: {
     title: "That name can't be used",
     help: "Use 1 to 64 characters, without line breaks or other control characters.",

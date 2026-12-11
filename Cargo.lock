@@ -412,6 +412,7 @@ dependencies = [
  "blueroute-daemon",
  "blueroute-protocol",
  "futures-lite",
+ "serde_json",
  "zbus",
 ]
 

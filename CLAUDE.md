@@ -51,7 +51,7 @@ and a `SAFETY` comment. Do not add others. `dbg!` is denied. Warnings fail CI.
 - Production JoinNetwork stays blocked until authenticated P7 transport exists.
 - Advertisements, MAC/IP claims, display names and trust-only approvals are NOT authenticated membership.
 - Authorization binds to NetworkId, NodeId, an independently confirmed SPKI SHA-256, a TLS 1.3 peer-key proof, an exporter-bound Hello, and current durable approval.
-- The desktop bridge is read-only except `create_network`, `leave_network`, `retry_client_reconnect` and `set_device_name` (the only Tauri mutations; the daemon still enforces PolicyKit): unknown stays unknown, the platform check treats "unknown" as unsupported, Join is disabled, and internet sharing is hidden.
+- The desktop bridge is read-only except `create_network`, `leave_network`, `retry_client_reconnect` and `set_device_name` (the only Tauri mutations; the daemon still enforces PolicyKit), plus `export_support_bundle`, which takes no arguments and writes one new private file in Downloads at a path the bridge chooses: unknown stays unknown, the platform check treats "unknown" as unsupported, Join is disabled, and internet sharing is hidden.
 
 ## Testing
 

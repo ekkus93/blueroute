@@ -25,7 +25,8 @@ export type DesktopError =
   | "unexpected_response"
   | "invalid_name"
   | "address_conflict"
-  | "peer_authentication";
+  | "peer_authentication"
+  | "export_failed";
 
 export interface PlatformCheck {
   summary: string;
@@ -88,4 +89,9 @@ export const daemon = {
   retryClientReconnect: () => invoke<void>("retry_client_reconnect"),
   /** Mutation. Renames this computer (a label only). The daemon authorizes it through PolicyKit. */
   setDeviceName: (name: string) => invoke<void>("set_device_name", { name }),
+  /**
+   * Reads only, then writes one new, private, redacted support bundle into the Downloads folder
+   * (or the home folder). Takes no arguments: the app chooses the name. Returns the file's path.
+   */
+  exportSupportBundle: () => invoke<string>("export_support_bundle"),
 } as const;

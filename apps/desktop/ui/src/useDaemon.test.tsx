@@ -62,6 +62,7 @@ function deferredApi(label: string) {
     leaveNetwork: () => Promise.resolve(),
     retryClientReconnect: () => Promise.resolve(),
     setDeviceName: () => Promise.resolve(),
+    exportSupportBundle: () => Promise.resolve(""),
   };
   return {
     api,

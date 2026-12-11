@@ -1,10 +1,64 @@
 // Diagnose a problem (P12-010): what the daemon reported, general things to try, and the
 // technical details (identifiers stay here, collapsed, out of the everyday screens).
-import React from "react";
+import React, { useState } from "react";
 import { diagnose, GENERAL_TIPS } from "../diagnose";
-import { Button, Card, EmptyState, ListItem, Loading } from "../components";
+import { Button, Card, EmptyState, ListItem, Loading, useSnackbar } from "../components";
+import type { DesktopError } from "../daemon";
 import { Icon } from "../icons";
-import type { LinkState, View } from "../useDaemon";
+import { normalizeError } from "../useDaemon";
+import type { DaemonApi, LinkState, View } from "../useDaemon";
+import { Failure } from "./actions";
+
+/** Save a redacted support bundle (P13-009); the app chooses where, in the Downloads folder. */
+function SupportBundle({ api }: { api: DaemonApi }) {
+  const snackbar = useSnackbar();
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+  const [error, setError] = useState<DesktopError | "unknown" | null>(null);
+  const save = () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    api.exportSupportBundle().then(
+      (path) => {
+        setBusy(false);
+        setSaved(path);
+        snackbar("Support bundle saved");
+      },
+      (failure: unknown) => {
+        setBusy(false);
+        setError(normalizeError(failure));
+      },
+    );
+  };
+  return (
+    <Card
+      id="bundle-heading"
+      heading="Support bundle"
+      icon="download"
+      help={
+        <>
+          A file to attach to a bug report: BlueRoute's status, diagnostics, networks, devices and
+          connection state. IDs, names, Bluetooth addresses and keys are replaced with placeholders.
+          Read it before you share it.
+        </>
+      }
+      action={
+        <Button variant="tonal" icon="download" onClick={save} disabled={busy}>
+          {busy ? "Saving…" : "Save to Downloads"}
+        </Button>
+      }
+    >
+      {error && <Failure error={error} />}
+      {saved && (
+        <dl className="kv">
+          <dt>Saved</dt>
+          <dd className="mono">{saved}</dd>
+        </dl>
+      )}
+    </Card>
+  );
+}
 
 function tri(value: boolean | null): string {
   if (value === null) return "not confirmed yet";
@@ -15,10 +69,12 @@ export function DiagnoseScreen({
   view,
   link,
   refresh,
+  api,
 }: {
   view: View;
   link: LinkState;
   refresh: () => void;
+  api: DaemonApi;
 }) {
   const findings = diagnose(view, link);
   return (
@@ -67,6 +123,8 @@ export function DiagnoseScreen({
           ))}
         </div>
       </Card>
+
+      <SupportBundle api={api} />
 
       {view.phase === "ready" && (
         <section className="card" aria-label="Technical details">

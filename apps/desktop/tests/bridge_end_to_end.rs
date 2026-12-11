@@ -118,6 +118,46 @@ fn desktop_bridge_end_to_end_over_a_private_bus() -> Result<(), Box<dyn Error>> 
             Err(DesktopError::UnexpectedResponse)
         );
 
+        // The support bundle: a new private file per export, never over another, with every ID
+        // redacted; sections the daemon refused are listed, not fatal.
+        let directory =
+            std::env::temp_dir().join(format!("blueroute-desktop-bundle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory)?;
+        let first = bridge
+            .export_support_bundle(&directory)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        let second = bridge
+            .export_support_bundle(&directory)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        assert_ne!(first, second);
+        assert!(first.starts_with(&directory) && second.starts_with(&directory));
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&first)?.permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let text = std::fs::read_to_string(&first)?;
+        let bundle: serde_json::Value = serde_json::from_str(&text)?;
+        assert_eq!(bundle["app"], "blueroute-desktop");
+        assert_eq!(bundle["redacted"], true);
+        assert!(bundle["unavailable"]["diagnostics"].is_string());
+        for id in [[1_u8; 16], [2; 16]] {
+            let hex: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+            assert!(!text.contains(&hex), "an ID was not redacted");
+            assert!(!text.contains(&hex[..8]), "an ID prefix was not redacted");
+        }
+        assert!(!text.contains("Lab"), "a network name was not redacted");
+        assert_eq!(
+            bridge
+                .export_support_bundle(&directory.join("missing"))
+                .await,
+            Err(DesktopError::ExportFailed)
+        );
+        std::fs::remove_dir_all(&directory)?;
+
         // Mutations: the trimmed name reaches the daemon; typed refusals map to typed errors.
         assert_eq!(bridge.create_network("  Workshop ").await, Ok(()));
         assert_eq!(

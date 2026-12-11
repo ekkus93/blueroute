@@ -152,6 +152,8 @@ See [troubleshooting](TROUBLESHOOTING.md) for driver/firmware problems, addition
 
 `blueroute diagnostics export` writes `blueroute-support.json` in the current folder (or give another file name). It holds BlueRoute's status, diagnostics, networks, devices and connection state, with IDs, names, Bluetooth addresses and keys replaced by placeholders such as `id-1` and `mac-1`; versions, health and the IP addresses on BlueRoute's own interfaces are kept. The file is readable by you only and an existing file is never overwritten. Read it before attaching it to a bug report. It does not include system logs; add `journalctl -u blueroute.service` output yourself if asked.
 
+In the desktop app, **Diagnose → Support bundle → Save to Downloads** writes the same bundle to your Downloads folder (your home folder if there is none), named with the date and time in UTC, for example `blueroute-support-2026-12-11-215111-UTC.json`, and shows where it went.
+
 ## What remains before the intended user experience
 
 BlueRoute still needs independently verified key enrollment, production authenticated joining, joined-client leave/recovery, the full Ratatui TUI and desktop workflows and real multi-device Bluetooth acceptance. Physical tests must establish that traffic actually uses Bluetooth rather than Wi-Fi and document the exact tested Linux/controller combinations. This guide describes **currently available development behavior**, not a plug-and-play release.

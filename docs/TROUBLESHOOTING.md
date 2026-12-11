@@ -10,7 +10,7 @@ sudo systemctl status blueroute.service
 sudo journalctl -b -u blueroute.service
 ```
 
-To report a problem, `blueroute diagnostics export` writes a support bundle: these reports in one file with IDs, names, Bluetooth addresses and keys replaced by placeholders. Read it before sharing it, and add the journal lines yourself.
+To report a problem, `blueroute diagnostics export` (or **Diagnose → Save to Downloads** in the desktop app) writes a support bundle: these reports in one file with IDs, names, Bluetooth addresses and keys replaced by placeholders. Read it before sharing it, and add the journal lines yourself.
 
 For adapter, driver, firmware, and backend details, run the read-only [system capability probe](P4-010-CAPABILITIES.md#live-probe). Do not infer support from a computer model name; runtime controller capabilities vary.
 

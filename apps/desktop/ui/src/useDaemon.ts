@@ -21,6 +21,7 @@ export interface DaemonApi {
   leaveNetwork: () => Promise<void>;
   retryClientReconnect: () => Promise<void>;
   setDeviceName: (name: string) => Promise<void>;
+  exportSupportBundle: () => Promise<string>;
 }
 
 export interface Snapshot {
@@ -46,6 +47,7 @@ const ERRORS: ReadonlySet<string> = new Set([
   "invalid_name",
   "address_conflict",
   "peer_authentication",
+  "export_failed",
 ]);
 
 export function normalizeError(error: unknown): DesktopError | "unknown" {

@@ -83,6 +83,7 @@ function fakeApi(overrides: Partial<DaemonApi> = {}): DaemonApi {
     createNetwork: () => Promise.resolve(),
     leaveNetwork: () => Promise.resolve(),
     retryClientReconnect: () => Promise.resolve(),
+    exportSupportBundle: () => Promise.resolve("/home/me/Downloads/blueroute-support-x.json"),
     setDeviceName: () => Promise.resolve(),
     ...overrides,
   };
@@ -190,6 +191,26 @@ test("keeps technical identifiers inside the collapsed technical details", async
   const details = screen.getByText("Technical details").closest("details");
   expect(details?.open).toBe(false);
   expect(details?.textContent).toContain("node-2");
+});
+
+test("Diagnose saves a support bundle and shows where; a failure is explained", async () => {
+  const exportSupportBundle = vi
+    .fn<DaemonApi["exportSupportBundle"]>()
+    .mockRejectedValueOnce("export_failed")
+    .mockResolvedValueOnce("/home/me/Downloads/blueroute-support-2026-12-11-134205-UTC.json");
+  render(<App api={fakeApi({ exportSupportBundle })} subscribe={fakeSubscribe().subscribe} />);
+  await screen.findByRole("heading", { name: "Lab" });
+  goTo("Diagnose");
+  fireEvent.click(await findButton("Save to Downloads"));
+  expect(await screen.findByText("The support bundle could not be saved.")).toBeTruthy();
+  fireEvent.click(await findButton("Save to Downloads"));
+  expect(
+    await screen.findByText("/home/me/Downloads/blueroute-support-2026-12-11-134205-UTC.json"),
+  ).toBeTruthy();
+  expect(screen.queryByText("The support bundle could not be saved.")).toBeNull();
+  expect(exportSupportBundle).toHaveBeenCalledTimes(2);
+  // The explanation sits behind the "?" button, not on the card.
+  expect(screen.queryByText(/Read it before you share it/)).toBeNull();
 });
 
 const twoDevices: DaemonApi["devices"] = () =>

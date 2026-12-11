@@ -2818,14 +2818,16 @@ The test also checks the bridge only ever sends its fixed commands. The UI and b
 
 ## P13-009 — Add support bundle export
 
-- [x] optional post-v1 if needed. (2026-12-11: `blueroute diagnostics export [PATH]`; the
-  desktop app has no export button yet.)
+- [x] optional post-v1 if needed. (2026-12-11: `blueroute diagnostics export [PATH]`, and in the
+  desktop app Diagnose → Support bundle → Save to Downloads. Both use
+  `blueroute_client::support_bundle`, so they write the same redacted file.)
 - [x] redact secrets. (The daemon API returns no private keys or secret-store contents; IDs and
   their 8-digit prefixes, key fingerprints, Bluetooth/MAC addresses in any form and display names
   become stable placeholders, including inside free text. Checked on a live host and a joined
   client: no real identifier left.)
-- [x] user review/warning. (The CLI says what the file holds and to read it before sharing; the
-  file is owner-only and never overwrites an existing one.)
+- [x] user review/warning. (The CLI, and the desktop app's "?" next to Support bundle, say what
+  the file holds and to read it before sharing; the file is owner-only and never overwrites an
+  existing one.)
 
 **Acceptance**
 

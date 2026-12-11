@@ -1,7 +1,7 @@
 //! Declares the application's complete Tauri command surface. Every command must be
 //! listed here and individually granted in `capabilities/`; nothing is allowed by default.
 //! `create_network`, `leave_network`, `retry_client_reconnect` and `set_device_name` are the only
-//! mutating commands.
+//! mutating commands; `export_support_bundle` only reads and writes one new local file.
 const COMMANDS: &[&str] = &[
     "platform_check",
     "overview",
@@ -12,6 +12,7 @@ const COMMANDS: &[&str] = &[
     "leave_network",
     "retry_client_reconnect",
     "set_device_name",
+    "export_support_bundle",
 ];
 
 fn main() {

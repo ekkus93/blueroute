@@ -36,6 +36,7 @@ import radar from "@material-symbols/svg-400/rounded/radar.svg?raw";
 import lightMode from "@material-symbols/svg-400/rounded/light_mode.svg?raw";
 import darkMode from "@material-symbols/svg-400/rounded/dark_mode.svg?raw";
 import contentCopy from "@material-symbols/svg-400/rounded/content_copy.svg?raw";
+import download from "@material-symbols/svg-400/rounded/download.svg?raw";
 
 const SOURCES = {
   bluetooth: bluetooth,
@@ -73,6 +74,7 @@ const SOURCES = {
   light_mode: lightMode,
   dark_mode: darkMode,
   content_copy: contentCopy,
+  download,
 } as const;
 
 export type IconName = keyof typeof SOURCES;
