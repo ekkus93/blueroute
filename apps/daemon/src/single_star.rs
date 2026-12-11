@@ -6,6 +6,9 @@ use std::net::{SocketAddrV4, TcpListener};
 use std::pin::Pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use async_io::Timer;
 
 use blueroute_core::{
     CoreError, DaemonConfig, DisplayName, ErrorKind, Ipv4StarAddressPlan, MembershipRegistry,
@@ -204,10 +207,16 @@ pub(crate) fn host_repairs_after_restart(
     })
 }
 
+/// How long a host operation waits for another one to finish before failing (RIG-01).
+const HOST_TRANSITION_WAIT: Duration = Duration::from_secs(10);
+const HOST_TRANSITION_POLL: Duration = Duration::from_millis(20);
+
 #[derive(Default)]
 pub struct LinuxStarHostRuntime {
     active: Mutex<Option<ActiveLinuxStarHost>>,
     transition: AtomicBool,
+    /// How long an operation waits for the transition guard. Zero (the default) fails at once.
+    transition_wait: Duration,
 }
 
 #[derive(Clone)]
@@ -225,6 +234,31 @@ struct ActiveLinuxStarHost {
 }
 
 impl LinuxStarHostRuntime {
+    /// The production runtime. Its operations serialize on one transition guard: the control
+    /// listener observes its endpoint every 250 ms while idle and the health check reasserts the
+    /// host every 15 s, so they meet often, and failing on contact made a healthy host report
+    /// Degraded and retire its listener (RIG-01). Each waits for the other instead; every
+    /// operation still observes the host only while no other one is changing it.
+    pub fn new() -> Self {
+        Self {
+            transition_wait: HOST_TRANSITION_WAIT,
+            ..Self::default()
+        }
+    }
+
+    async fn claim_transition(&self) -> Result<TransitionGuard<'_>, CoreError> {
+        let deadline = Instant::now() + self.transition_wait;
+        loop {
+            match TransitionGuard::claim(&self.transition) {
+                Ok(guard) => return Ok(guard),
+                Err(error) if Instant::now() >= deadline => return Err(error),
+                Err(_) => {
+                    Timer::after(HOST_TRANSITION_POLL).await;
+                }
+            }
+        }
+    }
+
     /// Caller must hold the NAP transition guard across the backend query.
     /// Both observation and binding use exactly the same ownership checks.
     async fn observed_owned_host_addresses(
@@ -275,7 +309,7 @@ impl StarHostRuntime for LinuxStarHostRuntime {
             // The network identity, fresh backend observation, TCP bind and
             // listener construction all occur before startup/teardown can
             // acquire the same host transition guard.
-            let _transition = TransitionGuard::claim(&self.transition)?;
+            let _transition = self.claim_transition().await?;
             let Some((network, addresses)) = self.observed_owned_host_addresses(&config).await?
             else {
                 return Ok(None);
@@ -292,7 +326,7 @@ impl StarHostRuntime for LinuxStarHostRuntime {
         config: DaemonConfig,
     ) -> NetworkOperationFuture<'_, Option<SocketAddrV4>> {
         Box::pin(async move {
-            let _transition = TransitionGuard::claim(&self.transition)?;
+            let _transition = self.claim_transition().await?;
             let Some((network, addresses)) = self.observed_owned_host_addresses(&config).await?
             else {
                 return Ok(None);
@@ -309,7 +343,7 @@ impl StarHostRuntime for LinuxStarHostRuntime {
         Box::pin(async move {
             // Serialize both the backend observation and TCP bind with NAP
             // startup/teardown; an unlocked snapshot could become stale.
-            let _transition = TransitionGuard::claim(&self.transition)?;
+            let _transition = self.claim_transition().await?;
             let Some((network, addresses)) = self.observed_owned_host_addresses(&config).await?
             else {
                 return Ok(None);
@@ -325,7 +359,7 @@ impl StarHostRuntime for LinuxStarHostRuntime {
         Box::pin(async move {
             // Do not observe a partially started or torn-down NAP host.
             // The fresh backend address query belongs to this transition.
-            let _transition = TransitionGuard::claim(&self.transition)?;
+            let _transition = self.claim_transition().await?;
             let active = self.active.lock().map_err(lock_error)?.clone();
             // An idle daemon cannot report host runtime observations; it
             // must not treat an unknown inventory as an observed empty list.
@@ -347,7 +381,7 @@ impl StarHostRuntime for LinuxStarHostRuntime {
         address: InterfaceAddress,
     ) -> NetworkOperationFuture<'_, ()> {
         Box::pin(async move {
-            let _transition = TransitionGuard::claim(&self.transition)?;
+            let _transition = self.claim_transition().await?;
             {
                 let active = self.active.lock().map_err(lock_error)?;
                 if let Some(active) = active.as_ref() {
@@ -503,7 +537,7 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                     "a different BlueRoute host configuration is active",
                 ));
             }
-            let _transition = TransitionGuard::claim(&self.transition)?;
+            let _transition = self.claim_transition().await?;
             let current_bluez = active.bluez.service_owner().await?;
             let current_network_manager = active.network_backend.service_owner().await?;
             let mut repair = host_repairs_after_restart(
@@ -579,7 +613,7 @@ impl StarHostRuntime for LinuxStarHostRuntime {
         address: InterfaceAddress,
     ) -> NetworkOperationFuture<'_, ()> {
         Box::pin(async move {
-            let _transition = TransitionGuard::claim(&self.transition)?;
+            let _transition = self.claim_transition().await?;
             let active = {
                 let slot = self.active.lock().map_err(lock_error)?;
                 match slot.as_ref() {
@@ -654,7 +688,7 @@ impl SingleStarNetworkOperations<LinuxStarHostRuntime, SystemNetworkIdGenerator>
             store,
             config,
             capabilities,
-            LinuxStarHostRuntime::default(),
+            LinuxStarHostRuntime::new(),
             SystemNetworkIdGenerator,
         )
     }
@@ -1135,15 +1169,33 @@ fn active_prefix_conflicts_after_restart(
             && owned.interface == address.interface
             && owned.prefix == address.prefix
     });
+    // NetworkManager reports both the bridge's address (10.201.x.1/24) and the subnet route it
+    // implies (10.201.x.0/24) on the bridge. Both are this network's own segment; treating the
+    // route as foreign made every restart with the bridge still up fail (RIG-03).
     active_prefixes
         .iter()
         .filter(|active| {
             !(exact_owned_address_exists
                 && active.interface.as_ref() == Some(bridge)
-                && active.prefix == address.prefix)
+                && same_ipv4_segment(active.prefix, address.prefix))
         })
         .map(|active| active.prefix)
         .collect()
+}
+
+/// Whether two IPv4 prefixes have the same length and the same network.
+fn same_ipv4_segment(left: blueroute_core::IpPrefix, right: blueroute_core::IpPrefix) -> bool {
+    match (left.address, right.address) {
+        (std::net::IpAddr::V4(left_address), std::net::IpAddr::V4(right_address))
+            if left.prefix_len == right.prefix_len && left.prefix_len <= 32 =>
+        {
+            let mask = u32::MAX
+                .checked_shl(32 - u32::from(left.prefix_len))
+                .unwrap_or(0);
+            u32::from(left_address) & mask == u32::from(right_address) & mask
+        }
+        _ => false,
+    }
 }
 
 fn discovered_network_summary(network: NetworkId) -> Result<NetworkSummary, CoreError> {
@@ -1776,35 +1828,75 @@ mod tests {
     }
 
     #[test]
-    fn restart_collision_check_ignores_only_exact_owned_interface_address() {
+    fn restart_collision_check_ignores_only_the_owned_bridge_segment() {
         let network = NetworkId::from_bytes([0x61; 16]);
         let bridge = NetworkInterfaceHandle::new("brb-61616161").unwrap();
         let foreign = NetworkInterfaceHandle::new("eth0").unwrap();
+        let prefix = |text: &str, length| {
+            blueroute_core::IpPrefix::new(text.parse().unwrap(), length).unwrap()
+        };
         let address = InterfaceAddress {
             interface: bridge.clone(),
-            prefix: blueroute_core::IpPrefix::new("10.201.44.0".parse().unwrap(), 24).unwrap(),
+            prefix: prefix("10.201.44.1", 24),
             owner: network,
         };
         let owned = vec![address.clone()];
+        let on = |interface: &NetworkInterfaceHandle, text: &str, length| ActiveIpv4Prefix {
+            interface: Some(interface.clone()),
+            prefix: prefix(text, length),
+        };
+        // What NetworkManager reports for a running host (RIG-03): the bridge's address and its
+        // subnet route, plus a foreign interface on the same segment and other routes.
         let active = vec![
-            ActiveIpv4Prefix {
-                interface: Some(bridge.clone()),
-                prefix: address.prefix,
-            },
-            ActiveIpv4Prefix {
-                interface: Some(foreign),
-                prefix: blueroute_core::IpPrefix::new("10.201.44.0".parse().unwrap(), 24).unwrap(),
-            },
+            on(&bridge, "10.201.44.1", 24),
+            on(&bridge, "10.201.44.0", 24),
+            on(&bridge, "10.201.45.0", 24),
+            on(&bridge, "10.201.44.0", 23),
+            on(&foreign, "10.201.44.0", 24),
         ];
 
         assert_eq!(
             active_prefix_conflicts_after_restart(network, &bridge, &address, &owned, &active),
-            vec![address.prefix]
+            vec![
+                prefix("10.201.45.0", 24),
+                prefix("10.201.44.0", 23),
+                prefix("10.201.44.0", 24)
+            ]
         );
+        // Without the exact owned address nothing on the bridge is exempt.
         assert_eq!(
-            active_prefix_conflicts_after_restart(network, &bridge, &address, &[], &active),
-            vec![address.prefix, address.prefix]
+            active_prefix_conflicts_after_restart(network, &bridge, &address, &[], &active).len(),
+            5
         );
+        // The segment it would start still conflicts only with the foreign interface.
+        let conflicts =
+            active_prefix_conflicts_after_restart(network, &bridge, &address, &owned, &active);
+        assert!(ensure_ipv4_segment_available(address.prefix, conflicts[2..].to_vec()).is_err());
+        assert!(ensure_ipv4_segment_available(address.prefix, conflicts[..1].to_vec()).is_ok());
+    }
+
+    #[test]
+    fn a_waiting_host_operation_runs_once_the_other_finishes() {
+        let runtime = LinuxStarHostRuntime {
+            transition_wait: Duration::from_secs(5),
+            ..LinuxStarHostRuntime::default()
+        };
+        std::thread::scope(|scope| {
+            let held = TransitionGuard::claim(&runtime.transition).unwrap();
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(held);
+            });
+            // Not an error while the other operation finishes (RIG-01).
+            futures_lite::future::block_on(runtime.diagnostic_interfaces()).unwrap();
+        });
+        let impatient = LinuxStarHostRuntime {
+            transition_wait: Duration::from_millis(50),
+            ..LinuxStarHostRuntime::default()
+        };
+        let _held = TransitionGuard::claim(&impatient.transition).unwrap();
+        let error = futures_lite::future::block_on(impatient.diagnostic_interfaces()).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidState);
     }
 
     #[test]
