@@ -379,6 +379,22 @@ half. CR-QUALIFY-06 stays open for B1's joined-client half; 07 and 08 stay open.
   listener) without `AddressConflict` from its own bridge address. The owned bridge's own subnet
   route is exempt like its address; restart with and without a client verified on the rig.
 
+**Part B, B1 joined client and B2 (2026-12-11).** Same record. The first real two-machine join
+found RIG-04..09, all fixed (`799afef`, `6df2d84`) and verified on the rig: the client joined in
+7 s, traffic flowed both ways, and client-side removal failed with Bluetooth stopped and succeeded
+with it running. B2 adapter recovery passed. Still open: a PANU link to a third device being left
+alone (needs a third machine) and the connected desktop/TUI check, so CR-QUALIFY-06..08 stay open.
+
+- [x] **RIG-04:** A join before the host is seen must not block later joins: the host lookup runs
+  in the read-only preflight.
+- [x] **RIG-05:** A joined client's PANU link is made by NetworkManager from an owned Bluetooth
+  profile that carries the lease address; leave and removal delete it last.
+- [x] **RIG-06:** Owned host bridges have STP off, so a new client forwards at once.
+- [x] **RIG-07:** The pre-dial lease check matches NetworkManager's normalized observation by
+  segment and names devices by their IP interface.
+- [x] **RIG-08:** The join commit waits briefly for the peer-pin lock.
+- [x] **RIG-09:** PANU activation is retried when NetworkManager loses the udev rename race.
+
 ## CR-CLOSEOUT — Review all findings and reconcile original gates
 
 - [x] **CR-CLOSEOUT-01:** Review each F1–F8 fix against the companion specification, original

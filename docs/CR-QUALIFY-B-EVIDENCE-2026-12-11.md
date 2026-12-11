@@ -1,11 +1,16 @@
-# CR-QUALIFY Part B evidence — 2026-12-11 (B1 host teardown)
+# CR-QUALIFY Part B evidence — 2026-12-11 (B1 and B2 adapter recovery)
 
 **Result:** B1's first half, host teardown with a live PANU client attached outside BlueRoute,
 **FAILED** on the first run (`fc93e98`): removal left the client connected (RIG-02). After the fix
-in `25f9f0f`, the rerun **PASSED** every check of that half. B1's second
-half (a BlueRoute-joined client, `experimental-join` on both machines) and B2 were **not run**, so
-CR-QUALIFY-06..08 stay open. Two further defects seen on the rig, RIG-01 and RIG-03, were fixed
-the same day and verified on the rig (see the end of this record).
+in `25f9f0f`, the rerun **PASSED** every check of that half. Two further defects seen on the rig,
+RIG-01 and RIG-03, were fixed the same day and verified on the rig.
+
+B1's second half needed the first real BlueRoute join between two machines. Getting there found
+six more defects (RIG-04..09, fixed in `799afef` and `6df2d84`). With them fixed, the client
+joined in 7 s, traffic flowed both ways, and client-side removal **PASSED** both the
+Bluetooth-stopped and Bluetooth-running checks. One check, a PANU link to a third device being
+left alone, could not be exercised with two machines. B2's adapter recovery **PASSED**; the
+connected desktop and TUI were **not run**. CR-QUALIFY-06..08 stay open for those two items.
 
 Procedure: [CR-QUALIFY-PROCEDURE.md](CR-QUALIFY-PROCEDURE.md), Part B. Host names and Bluetooth
 addresses are replaced with roles below; NetworkIds are kept.
@@ -103,11 +108,92 @@ attached again (one NAP session on the bridge's only port), `blueroute network l
 3 s; afterwards H listed no BNEP session, the bridge and session interface were gone, advertising
 instances were 0, C's `bnep0` was gone, and C's audio device stayed connected.
 
+## B1 with a BlueRoute-joined client
+
+Roles are swapped for this half: **C** (the AX200 machine) hosts the network and **H** (the
+`8087:0a2a` machine) joins it, so removal on the client runs on H. Both machines ran the package
+built from the fix tree (sha256 `998071e0…f2df`) with the daemon replaced by the `experimental-join`
+build (`cargo build --release --locked -p blueroute-daemon --features experimental-join`): C's from
+the tree before RIG-08/09 (`eb02a0b5…`; those fixes change only the joining side), H's from the
+tree committed as `6df2d84` (`6c7396d9…`). Keys were exchanged with `peer local-key`, `peer enroll`
+on C and `peer set-join-host` on H, read over the wired link by the operator (Claude), not
+confirmed by a person.
+
+### Defects found on the way to the first join
+
+- **RIG-04 (fixed `799afef`): a host not yet seen blocks every later join.** A join attempted
+  before H had seen C's advertisement failed inside the PANU step, after the transition was marked
+  as possibly holding live resources; every later join was refused as "already in progress" and
+  the confirmed host record was discarded. The host lookup now runs in the read-only preflight.
+  On the rig, a join with no advertising host visible failed cleanly, kept the record (157 bytes)
+  and did not block the next attempt.
+- **RIG-05 (fixed `6df2d84`): NetworkManager ignores a PAN interface it did not connect.** With
+  the link connected through BlueZ `Network1.Connect`, the join failed with "cannot configure an
+  address on an interface NetworkManager does not know"; a link held for 24 s never appeared in
+  NetworkManager 1.52.1's device list. A NetworkManager Bluetooth (PANU) profile activated in 4 s
+  with its address. The joiner now owns one such profile per network, carrying the ownership
+  metadata, the host's address and the lease address; leave and removal delete it last.
+- **RIG-06 (fixed `6df2d84`): host bridges hold new clients for about 30 s.** C's bridge used
+  NetworkManager's default STP, so the new port sat in `listening` and `learning` and the client's
+  TCP dial failed with "No route to host". Owned bridges now have STP off (`stp_state` 0 after the
+  update).
+- **RIG-07 (fixed `6df2d84`): the pre-dial lease check could never pass.** NetworkManager's active
+  observation reports `10.201.166.0/24` for an address `10.201.166.2/24` (normalized networks and
+  route destinations), but the check looked for the exact host address. It now compares by
+  segment, and still rejects the segment active on any other interface. The same observation named
+  the Bluetooth device by its host address instead of its IP interface; it now uses the IP
+  interface.
+- **RIG-08 (fixed `6df2d84`): the join commit failed on a briefly held lock.** "another BlueRoute
+  daemon is updating peer approval": the commit met the live control session's brief hold on the
+  peer-pin lock and failed at once. It now waits up to 5 s.
+- **RIG-09 (fixed `6df2d84`): NetworkManager loses a race with udev's rename.** One activation
+  failed with "Error connecting with bluez: cannot find device bnep0": udev had already renamed the
+  interface to `enx…`. Activation is retried up to 3 times; the next join succeeded.
+
+### Results
+
+`blueroute discover start` on H, then `network join` (7 s): health Healthy, link "connected to the
+host", the PAN interface on H carried 10.201.122.2/24 from the owned profile
+`blueroute-panu-8884d87a`, and C showed one NAP session bridged into `brb-8884d87a`. Ping H→C 5/5
+(avg 34.8 ms), C→H 3/3 (avg 21.3 ms).
+
+- [x] **`bluetooth.service` stopped on H:** `apt-get remove blueroute` failed with
+  `"unresolved_client_links":1` and `"remaining_owned_resources":1`; the package stayed installed
+  and the service was running again. The owned PANU profile stayed. The link, and with it the live
+  address, had already gone when `bluetoothd` stopped; the address stays configured in the profile.
+- [x] **`bluetooth.service` started, remove again:** succeeded (`"outcome":"succeeded"`,
+  `"unresolved_client_links":0`), in 10 s. The restarted daemon had reconnected the link once
+  Bluetooth was back, so cleanup disconnected a live link rather than finding it gone. Afterwards H
+  had no BlueRoute profile, no PAN interface and no bridge; C listed no NAP session.
+- [ ] **A PANU link to any other device is left alone:** not exercised. H had no PANU link to a
+  third device, and two machines cannot provide one.
+- [x] **Whether BlueZ dropped the link when the daemon stopped:** with RIG-05 the link is held by
+  NetworkManager, not the daemon, so stopping the daemon does not drop it; it dropped when
+  `bluetoothd` stopped. Not observed separately during the package's own service stop.
+- [x] **Foreign state:** H's addresses, routes, rules, links and `ip_forward` match the snapshot
+  taken before the join, and the pairing with C is kept. The other differences are expected
+  (`dpkg` state, service state, the state directory) or not BlueRoute's: BlueZ cached C's GATT
+  services after the connection, and NetworkManager's own in-memory "kawa Network" profile for the
+  paired device appeared after pairing and vanished when `bluetoothd` stopped. NetworkManager's
+  audit log shows no D-Bus add or delete of that profile; every BlueRoute add and delete is listed
+  there.
+
+Also seen: a joiner must run `blueroute discover start` first, or join fails with "no nearby
+device is advertising that BlueRoute network"; and the PAN interface gets an IPv6 link-local
+address although the profile sets `ipv6.method disabled`. Neither is BlueRoute-owned state.
+
+## B2. Adapter recovery without restart: PASSED
+
+On H with the plain package (sha256 `4573dbe7…92d6`): with the adapter powered off and the daemon
+restarted, `capability show` reported `adapter_usable` and `nap` false and `network create` was
+refused (`this Linux node does not expose BlueZ NAP capability`). After powering the adapter on,
+`nap` was reported true after 10 s and `network create` succeeded, with the service never
+restarted (`NRestarts=0`). The network was left afterwards.
+
 ## Not run
 
-- B1 with a BlueRoute-joined client (`experimental-join` on both machines), including removal on
-  the client with `bluetooth.service` stopped and started.
-- B2: adapter recovery without restart, and the connected desktop and TUI.
+- B1: a PANU link to a third device being left alone (needs a third machine).
+- B2: the connected desktop and TUI (needs an observer at both apps).
 - Other adapters, distributions or BlueZ versions. These results hold for this pair only.
 
 ## Other defects seen on the rig (fixed)
