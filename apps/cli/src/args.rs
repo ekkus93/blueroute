@@ -120,7 +120,9 @@ enum DiscoverCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Operation {
-    Help,
+    /// Print this help text: the top-level help, or a subcommand's own for `<command> --help`
+    /// and `help <command>`.
+    Help(String),
     Version,
     Status {
         json: bool,
@@ -219,13 +221,19 @@ fn parse_network_id(value: &str) -> Result<NetworkId, &'static str> {
     Ok(network)
 }
 
+pub(super) fn top_level_help() -> String {
+    use clap::CommandFactory;
+    Cli::command().render_help().to_string()
+}
+
 pub(super) fn parse(args: &[String]) -> Result<Operation, String> {
     let cli = match Cli::try_parse_from(
         std::iter::once("blueroute".to_owned()).chain(args.iter().cloned()),
     ) {
         Ok(cli) => cli,
+        // clap renders the help of the command that was asked about; keep it.
         Err(error) if error.kind() == clap::error::ErrorKind::DisplayHelp => {
-            return Ok(Operation::Help);
+            return Ok(Operation::Help(error.render().to_string()));
         }
         Err(error) if error.kind() == clap::error::ErrorKind::DisplayVersion => {
             return Ok(Operation::Version);
@@ -234,7 +242,7 @@ pub(super) fn parse(args: &[String]) -> Result<Operation, String> {
     };
     let json = cli.json;
     let operation = match cli.command {
-        None => return Ok(Operation::Help),
+        None => return Ok(Operation::Help(top_level_help())),
         Some(CliCommand::Status) => Operation::Status { json },
         Some(CliCommand::Capability {
             command: CapabilityCommand::Show,
@@ -376,7 +384,21 @@ mod tests {
     }
     #[test]
     fn parses_safe_read_only_commands_and_reports_bad_arguments() {
-        assert_eq!(parse(&[]), Ok(Operation::Help));
+        assert_eq!(parse(&[]), Ok(Operation::Help(top_level_help())));
+        // A subcommand's help is its own, not the top-level help.
+        for asked in [
+            &["network", "--help"][..],
+            &["help", "network"],
+            &["network", "reconnect", "--help"],
+        ] {
+            let Ok(Operation::Help(text)) = parse(&args(asked)) else {
+                panic!("{asked:?} is a help request");
+            };
+            assert!(
+                text.contains("Usage: blueroute network"),
+                "{asked:?}: {text}"
+            );
+        }
         assert_eq!(parse(&args(&["--version"])), Ok(Operation::Version));
         assert_eq!(
             parse(&args(&["status"])),

@@ -138,9 +138,11 @@ link, not a BlueRoute defect, but heavy two-way use can interrupt the control se
   Healthy.
 - **Discovery** can take tens of seconds before `network join` finds the host; a join attempted
   earlier fails and must be retried.
-- **`network reconnect` while connected** returns a generic failure ("already connected to the
-  host") instead of a no-op.
-- **Subcommand `--help`** prints the top-level help.
+- **`network reconnect` while connected** returned a generic failure ("already connected to the
+  host") instead of a no-op. Fixed: it succeeds and starts nothing, also while a reconnect is
+  already running.
+- **Subcommand `--help`** printed the top-level help. Fixed: `blueroute network --help`,
+  `blueroute help network` and `blueroute network reconnect --help` print that command's help.
 - **CPU (RIG-20, RIG-23, fixed):** measured before the fixes at 1.5–2% idle and about 9% with a
   live session; see the defect table for the numbers after them. The 10 ms frame read once a second
   is not a cost (1.4 ms of CPU per tick); the client's remaining cost is mostly parsing

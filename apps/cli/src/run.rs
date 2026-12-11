@@ -1,6 +1,6 @@
 //! Running one parsed command against the daemon and printing its result.
 
-use super::args::{Cli, Operation, parse};
+use super::args::{Operation, parse};
 use super::error_guidance;
 use super::failure::CliFailure;
 use super::format::{
@@ -10,7 +10,6 @@ use super::format::{
 use super::local_key::{format_local_key, require_stable_local_identity, verify_local_key};
 use blueroute_client::BlueRouteClient;
 use blueroute_protocol::{Command, Response};
-use clap::CommandFactory;
 
 pub(super) fn run(args: &[String]) -> i32 {
     // Keep the machine-readable stderr contract even for parse failures.
@@ -23,8 +22,8 @@ pub(super) fn run(args: &[String]) -> i32 {
         }
     };
     match &operation {
-        Operation::Help => {
-            println!("{}", Cli::command().render_help());
+        Operation::Help(text) => {
+            println!("{text}");
             return 0;
         }
         Operation::Version => {
@@ -263,7 +262,7 @@ pub(super) fn run(args: &[String]) -> i32 {
                     _ => Err("daemon returned an unexpected discovery response".into()),
                 })
         }
-        Operation::Help | Operation::Version => unreachable!(),
+        Operation::Help(_) | Operation::Version => unreachable!(),
     };
     match result {
         Ok(text) => {

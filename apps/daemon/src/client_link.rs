@@ -168,9 +168,22 @@ impl ClientReconnector {
         }
     }
 
-    /// The user asked to try again. Refused unless this is a joined client with no run active.
+    /// The user asked to try again. Refused unless this is a joined client. A client already
+    /// connected, or already reconnecting, has nothing more to do: that is a success, not a
+    /// failure, and no second run starts.
     pub fn retry(self: &Arc<Self>) -> Result<(), CoreError> {
+        if self.is_client()? && self.run_active()? {
+            return Ok(());
+        }
         self.begin(Phase::Reconnect)
+    }
+
+    fn run_active(&self) -> Result<bool, CoreError> {
+        let inner = self.inner.lock().map_err(|_| lock_error())?;
+        Ok(inner
+            .run
+            .as_ref()
+            .is_some_and(|run| !run.done.load(Ordering::SeqCst)))
     }
 
     /// A join for `network` just succeeded with its session supervised: report `Established`
@@ -875,7 +888,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_retry_while_one_is_running_is_refused() {
+    fn a_second_retry_while_one_is_running_succeeds_and_starts_nothing() {
         let fx = fixture(Some(MembershipRole::Client), true, vec![Ok(())], 3);
         // Hold the run "active" by never letting the first one finish before the second call.
         {
@@ -886,10 +899,12 @@ mod tests {
                 thread: None,
             });
         }
-        assert_eq!(
-            fx.reconnector.retry().unwrap_err().kind(),
-            ErrorKind::InvalidState
-        );
+        let generation = fx.reconnector.inner.lock().unwrap().generation;
+        fx.reconnector.retry().unwrap();
+        // The running attempt is left alone: no new generation, no second worker.
+        let inner = fx.reconnector.inner.lock().unwrap();
+        assert_eq!(inner.generation, generation);
+        assert!(inner.run.as_ref().is_some_and(|run| run.thread.is_none()));
     }
 
     #[test]
@@ -1117,10 +1132,10 @@ mod tests {
         fx.reconnector.joined(net()).unwrap();
         assert_eq!(fx.reconnector.state(), Some(ClientLinkState::Established));
         assert_eq!(fx.runtime.supervisor_starts.load(Ordering::SeqCst), 0);
-        // Retrying a working link is refused rather than starting a second session.
-        let refused = fx.reconnector.retry().unwrap_err();
-        assert_eq!(refused.kind(), ErrorKind::InvalidState);
-        assert!(refused.message().contains("already connected"));
+        // Retrying a working link succeeds and changes nothing: no second session.
+        fx.reconnector.retry().unwrap();
+        assert_eq!(fx.reconnector.state(), Some(ClientLinkState::Established));
+        assert_eq!(fx.runtime.supervisor_starts.load(Ordering::SeqCst), 0);
 
         fx.runtime.lose.store(true, Ordering::SeqCst);
         established_after(&fx, 1);
