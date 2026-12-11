@@ -131,7 +131,7 @@ blueroute diagnostics show
 blueroute --json status
 ```
 
-Node listings currently represent the **local node only**, not verified remote reachability. JSON output is for scripts; human output is for inspection. A visible network, adapter or local node is not evidence of authenticated remote membership.
+`blueroute node list` shows this computer plus the computers it has a live authenticated connection with: a host's joined computers, and a joined computer's host. Each of those also shows the BlueRoute version it reports, and `blueroute node show NODE_ID` adds the capabilities it reports. These are that computer's own claims, shown for information; BlueRoute never decides anything from them. JSON output is for scripts; human output is for inspection. A visible network, adapter or local node is not evidence of authenticated remote membership.
 
 ## Common problems and safe recovery
 

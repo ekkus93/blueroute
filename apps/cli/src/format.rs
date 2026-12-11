@@ -1,6 +1,6 @@
 //! Human and JSON rendering of daemon responses, escaping untrusted daemon-supplied text.
 
-use blueroute_core::NodeCapabilities;
+use blueroute_core::{NodeCapabilities, Sourced};
 use blueroute_protocol::{
     ClientLinkState, DaemonStatus, DiagnosticSnapshot, NetworkSummary, NodeSummary,
     SystemDiagnosticMetadata,
@@ -298,9 +298,29 @@ pub(super) fn format_nodes(nodes: &[NodeSummary], json: bool) -> Result<String, 
     } else {
         Ok(nodes
             .iter()
-            .map(|node| format!("{}  {}  ({:?})", node.id, node.name, node.reachability))
+            .map(|node| {
+                let reported = node.reported.as_ref().map_or_else(String::new, |facts| {
+                    format!(
+                        "  reports BlueRoute {}",
+                        safe_diagnostic_field(&facts.software_version)
+                    )
+                });
+                format!(
+                    "{}  {}  ({:?}){reported}",
+                    node.id, node.name, node.reachability
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n"))
+    }
+}
+
+/// "yes", "no" or "not reported", for a capability another computer reported about itself.
+fn reported_capability(capability: Option<&Sourced<bool>>) -> &'static str {
+    match capability.map(|capability| capability.value) {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "not reported",
     }
 }
 
@@ -308,10 +328,23 @@ pub(super) fn format_node(node: &NodeSummary, json: bool) -> Result<String, serd
     if json {
         serde_json::to_string_pretty(node)
     } else {
-        Ok(format!(
+        let mut text = format!(
             "Node: {}\nName: {}\nReachability: {:?}",
             node.id, node.name, node.reachability
-        ))
+        );
+        // That computer's own claims from its authenticated Hello, labelled as such.
+        if let Some(facts) = &node.reported {
+            let capabilities = &facts.capabilities;
+            text.push_str(&format!(
+                "\nReported by this node (its own claims):\n  BlueRoute version: {}\n  \
+                 Bluetooth adapter: {}\n  Can start a network: {}\n  Can join a network: {}",
+                safe_diagnostic_field(&facts.software_version),
+                reported_capability(capabilities.adapter_usable.as_ref()),
+                reported_capability(capabilities.nap.as_ref()),
+                reported_capability(capabilities.panu.as_ref()),
+            ));
+        }
+        Ok(text)
     }
 }
 
@@ -706,6 +739,47 @@ mod tests {
                 .contains("No BlueRoute nodes")
         );
         assert_eq!(format_nodes(&[], true).unwrap(), "[]");
+        // No report: nothing claimed is shown.
+        assert!(!human.contains("Reported"));
+    }
+
+    #[test]
+    fn another_nodes_reported_facts_are_shown_as_its_own_claims() {
+        use blueroute_core::{CapabilitySource, NodeCapabilities, Sourced};
+        let node = NodeSummary {
+            id: NodeId::from_bytes([9; 16]),
+            name: DisplayName::new("Device 09090909").unwrap(),
+            reachability: blueroute_core::Reachability::DirectLink,
+            reported: Some(blueroute_protocol::ReportedFacts {
+                software_version: "0.2.0".to_owned(),
+                capabilities: NodeCapabilities {
+                    adapter_usable: Some(Sourced {
+                        value: true,
+                        source: CapabilitySource::Discovered,
+                    }),
+                    nap: Some(Sourced {
+                        value: false,
+                        source: CapabilitySource::Discovered,
+                    }),
+                    ..NodeCapabilities::default()
+                },
+            }),
+        };
+        let list = format_nodes(std::slice::from_ref(&node), false).unwrap();
+        assert!(
+            list.ends_with("(DirectLink)  reports BlueRoute 0.2.0"),
+            "{list}"
+        );
+        let human = format_node(&node, false).unwrap();
+        for line in [
+            "Reported by this node (its own claims):",
+            "  BlueRoute version: 0.2.0",
+            "  Bluetooth adapter: yes",
+            "  Can start a network: no",
+            "  Can join a network: not reported",
+        ] {
+            assert!(human.contains(line), "missing {line:?} in:\n{human}");
+        }
     }
     #[test]
     fn network_listing_is_stable_in_human_and_json_modes() {

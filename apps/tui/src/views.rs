@@ -125,6 +125,13 @@ fn device_line(node: &NodeSummary) -> Line<'static> {
                 color
             }),
         ),
+        // That computer's own claim from its authenticated Hello, shown as such.
+        muted(node.reported.as_ref().map_or_else(String::new, |facts| {
+            format!(
+                "  · reports BlueRoute {}",
+                safe_field(&facts.software_version)
+            )
+        })),
     ])
 }
 
@@ -542,6 +549,19 @@ mod tests {
         assert!(text.contains("blueroute peer enroll NODE_ID FINGERPRINT"));
         assert!(text.contains("blueroute peer forget NODE_ID"));
         assert!(plain(&devices(&[])).contains("None yet"));
+        assert!(!text.contains("reports BlueRoute"));
+
+        // Another computer's own claimed version is shown, labelled as its report.
+        let mut host = node(3, "Device 03030303", Reachability::DirectLink);
+        host.reported = Some(blueroute_protocol::ReportedFacts {
+            software_version: "0.2.0".to_owned(),
+            capabilities: NodeCapabilities::default(),
+        });
+        let text = plain(&devices(&[node(1, "kawa", Reachability::Local), host]));
+        assert!(
+            text.contains("Connected directly  · reports BlueRoute 0.2.0"),
+            "{text}"
+        );
     }
 
     #[test]
