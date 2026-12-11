@@ -58,6 +58,7 @@ C ran the client fixes (RIG-10, 11, 13, 16, then 18); H ran the RIG-13 host fix.
 | RIG-24 | A client whose address was removed from the live link by hand stopped at `needs_attention`, and `network reconnect` did not help: the check took the profile's address as live, and the device lookup compared the PAN interface with NetworkManager's Bluetooth device name (the host's address), so it could not see the live address either. | Count only live addresses (matching the device's `IpInterface` too), and activate the owned profile again when it runs without its address. Verified: restored after a daemon restart in 4 s; removed while connected, back and re-established within 8 s. |
 | RIG-25 | After C's adapter was unplugged and replugged, `network leave` failed ("failed to read Bluetooth PAN Connected state"): BlueZ no longer had the host's device object, and zbus reports that `UnknownObject` in its `FDO` variant, which the "already gone" checks did not match. | Name D-Bus errors in both forms; a missing object or interface now counts as absent everywhere it is checked. |
 | RIG-26 | A host whose adapter was unplugged and replugged stopped advertising and serving NAP, yet reported Healthy: BlueZ kept running, so the repair (which only looked for a `bluetoothd` restart) saw nothing to do. | The host check also notices that the adapter no longer lists the NAP service, clears the stale registration and registers the NAP and advertisement again. Verified: both back 11 s after the replug. |
+| RIG-27 | A joined client still used 1.2–1.5% CPU (C, `bd95940` code). Per-step CPU of each 1 s tick, from a throwaway instrumented build: about 7 ms, of which 3.1 ms was the 5 s NetworkManager reread averaged out (10 ms to read every profile, 5 ms for every device and IPv4 configuration), 1.2 ms the BlueZ link check, about 2 ms the four approval checks (each reads the trust files) and 0.1 ms the heartbeat. Each D-Bus call cost about 0.4 ms of CPU on C. | Reread NetworkManager when it reports a change (profile added, changed or removed; device, IPv4 configuration or active connection changed), and every 30 s in case a notice is lost. The notices come over their own bus connection, filtered by the bus to signals from NetworkManager's current owner; a full queue there cannot hold up NetworkManager replies. The IPv4 observation also reuses the backend's bus connection instead of opening one per call. Verified on C: 0.85–0.98% CPU over three 60 s samples (was 1.2–1.5%), Healthy; an address deleted by hand from the client's link was noticed on the next tick (1.7 s), and the client reconnected and had its address back at 5.1 s. The approval checks are unchanged: they are what makes a revoked key take effect within a second. |
 
 ## Results with the fixed builds
 
@@ -174,8 +175,8 @@ link, not a BlueRoute defect, but heavy two-way use can interrupt the control se
   `blueroute help network` and `blueroute network reconnect --help` print that command's help.
 - **CPU (RIG-20, RIG-23, fixed):** measured before the fixes at 1.5–2% idle and about 9% with a
   live session; see the defect table for the numbers after them. The 10 ms frame read once a second
-  is not a cost (1.4 ms of CPU per tick); the client's remaining cost is mostly parsing
-  NetworkManager's replies.
+  is not a cost (1.4 ms of CPU per tick). After RIG-27 the client's remaining cost is the
+  once-a-second approval checks and BlueZ link check.
 
 ## Not run
 

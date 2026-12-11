@@ -116,6 +116,11 @@ impl NetworkManagerBackend {
     }
 
     /// Whether this BlueRoute address is on its interface right now (not only in its profile).
+    /// The bus connection this backend observes, for read-only observations in sibling modules.
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
     pub async fn address_is_live(&self, address: &InterfaceAddress) -> Result<bool, CoreError> {
         addresses::address_is_live(&self.connection, address).await
     }

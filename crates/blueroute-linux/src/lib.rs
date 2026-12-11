@@ -11,6 +11,7 @@ mod kernel_address;
 mod membership_store;
 mod network_discovery;
 mod networkmanager;
+mod nm_changes;
 mod pan;
 mod route_executor;
 mod route_projection;
@@ -95,6 +96,7 @@ pub use kernel_address::{KernelAddressBackend, KernelAddressLease};
 pub use membership_store::NetworkMembershipStore;
 pub use network_discovery::NetworkAdvertisement;
 pub use networkmanager::NetworkManagerBackend;
+pub use nm_changes::NetworkManagerChanges;
 pub use pan::peer_bd_address;
 pub use route_executor::{
     LinuxOwnedRouteOperator, LinuxRouteChange, LinuxRouteExecutionReport,

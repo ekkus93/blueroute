@@ -22,7 +22,7 @@ const IP4_CONFIG_INTERFACE: &str = "org.freedesktop.NetworkManager.IP4Config";
 impl IpNetworkObservationBackend for NetworkManagerBackend {
     fn active_ipv4_prefixes(&self) -> BackendFuture<'_, Vec<IpPrefix>> {
         Box::pin(async {
-            let mut prefixes = active_ipv4_prefixes_with_interfaces()
+            let mut prefixes = active_ipv4_prefixes_with_interfaces(self.connection())
                 .await?
                 .into_iter()
                 .map(|observed| observed.prefix)
@@ -34,20 +34,17 @@ impl IpNetworkObservationBackend for NetworkManagerBackend {
     }
 
     fn active_ipv4_prefixes_with_interfaces(&self) -> BackendFuture<'_, Vec<ActiveIpv4Prefix>> {
-        Box::pin(async { active_ipv4_prefixes_with_interfaces().await })
+        Box::pin(async { active_ipv4_prefixes_with_interfaces(self.connection()).await })
     }
 }
 
-async fn active_ipv4_prefixes_with_interfaces() -> Result<Vec<ActiveIpv4Prefix>, CoreError> {
-    let connection = Connection::system().await.map_err(|error| {
-        network_error(
-            ErrorKind::NetworkBackendUnavailable,
-            "failed to connect to the system D-Bus for IPv4 conflict observation",
-            error,
-        )
-    })?;
-    ensure_networkmanager_available(&connection).await?;
-    let manager = crate::uncached_proxy(&connection, NM_SERVICE, NM_PATH, NM_INTERFACE)
+/// Reuses the backend's bus connection: opening (and authenticating) a fresh system-bus
+/// connection for every observation was most of a joined computer's idle CPU (RIG-27).
+async fn active_ipv4_prefixes_with_interfaces(
+    connection: &Connection,
+) -> Result<Vec<ActiveIpv4Prefix>, CoreError> {
+    ensure_networkmanager_available(connection).await?;
+    let manager = crate::uncached_proxy(connection, NM_SERVICE, NM_PATH, NM_INTERFACE)
         .await
         .map_err(|error| {
             network_error(
@@ -66,16 +63,15 @@ async fn active_ipv4_prefixes_with_interfaces() -> Result<Vec<ActiveIpv4Prefix>,
 
     let mut prefixes = Vec::new();
     for path in paths {
-        let device =
-            crate::uncached_proxy(&connection, NM_SERVICE, path.as_str(), DEVICE_INTERFACE)
-                .await
-                .map_err(|error| {
-                    network_error(
-                        ErrorKind::NetworkBackendUnavailable,
-                        "failed to access a NetworkManager device for IPv4 conflict detection",
-                        error,
-                    )
-                })?;
+        let device = crate::uncached_proxy(connection, NM_SERVICE, path.as_str(), DEVICE_INTERFACE)
+            .await
+            .map_err(|error| {
+                network_error(
+                    ErrorKind::NetworkBackendUnavailable,
+                    "failed to access a NetworkManager device for IPv4 conflict detection",
+                    error,
+                )
+            })?;
         // The interface that carries the addresses. For most devices it is the device itself,
         // but a Bluetooth device is named by its remote address and its addresses live on the
         // PAN interface (RIG-05).
@@ -110,7 +106,7 @@ async fn active_ipv4_prefixes_with_interfaces() -> Result<Vec<ActiveIpv4Prefix>,
             continue;
         }
         let config = crate::uncached_proxy(
-            &connection,
+            connection,
             NM_SERVICE,
             config_path.as_str(),
             IP4_CONFIG_INTERFACE,

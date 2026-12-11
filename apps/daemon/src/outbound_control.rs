@@ -17,7 +17,8 @@ use blueroute_core::{
 };
 use blueroute_linux::{
     ActiveIpv4Prefix, BluezBackend, InterfaceAddress, IpNetworkBackend,
-    IpNetworkObservationBackend, NetworkManagerBackend, connect_tcp_from_ipv4_on_device,
+    IpNetworkObservationBackend, NetworkManagerBackend, NetworkManagerChanges,
+    connect_tcp_from_ipv4_on_device,
 };
 use blueroute_protocol::control::ControlMessage;
 use blueroute_protocol::session::ControlSessionRegistry;
@@ -317,33 +318,40 @@ fn retain_after_post_auth_checks<T>(
  * generation. This is a reusable supervision seam; the daemon's outbound
  * PANU worker and reconnect orchestration are not yet wired to call it.
  */
-/// How often a supervised PANU session rereads NetworkManager to prove its address lease is still
-/// live. Reading every profile's settings cost about 19 ms of CPU on the rig's client, 80% of a
-/// supervision tick; once a second that was most of a joined client's 3–4% idle CPU (RIG-23).
-/// The approval, BlueZ link, frame and heartbeat checks still run every second.
-const LEASE_OBSERVATION_INTERVAL: Duration = Duration::from_secs(5);
+/// A supervised PANU session rereads NetworkManager to prove its address lease is still live as
+/// soon as NetworkManager reports a change, and at least this often in case a notice is lost.
+/// Reading every profile's settings and every device cost about 15 ms of CPU on the rig's client;
+/// on a timer it was the largest part of a joined client's idle CPU (RIG-23, RIG-27). The
+/// approval, BlueZ link, frame and heartbeat checks still run every second.
+const LEASE_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 /// The system-bus connections a supervised PANU session observes NetworkManager and BlueZ
 /// through, opened once per session instead of every tick. Any failed tick drops them, so the
 /// next session starts on fresh connections and rereads NetworkManager at once.
 pub struct PanuObservationBackends {
     network_manager: NetworkManagerBackend,
+    network_manager_changes: NetworkManagerChanges,
     bluez: BluezBackend,
     lease_observed_at: Option<Instant>,
 }
 
 impl PanuObservationBackends {
     fn connect() -> Result<Self, CoreError> {
+        // Subscribe before the first read (due at once), so no change in between is missed.
+        let network_manager_changes = future::block_on(NetworkManagerChanges::connect_system())?;
         Ok(Self {
             network_manager: future::block_on(NetworkManagerBackend::connect_system())?,
+            network_manager_changes,
             bluez: future::block_on(BluezBackend::connect_system())?,
             lease_observed_at: None,
         })
     }
 }
 
-fn lease_observation_due(observed_at: Option<Instant>, now: Instant) -> bool {
-    observed_at.is_none_or(|last| now.saturating_duration_since(last) >= LEASE_OBSERVATION_INTERVAL)
+fn lease_observation_due(observed_at: Option<Instant>, now: Instant, changed: bool) -> bool {
+    changed
+        || observed_at
+            .is_none_or(|last| now.saturating_duration_since(last) >= LEASE_RECHECK_INTERVAL)
 }
 
 pub fn supervise_registered_panu_control_session(
@@ -396,7 +404,9 @@ fn supervise_with_backends(
                 ));
             };
             let now = Instant::now();
-            if lease_observation_due(observed.lease_observed_at, now) {
+            // Drain the notices before reading: a change during the read is seen next tick.
+            let changed = observed.network_manager_changes.take_changed()?;
+            if lease_observation_due(observed.lease_observed_at, now, changed) {
                 let owned = future::block_on(observed.network_manager.addresses())?;
                 let active = future::block_on(
                     observed
@@ -679,18 +689,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_lease_is_reread_at_first_and_then_every_interval() {
+    fn the_lease_is_reread_at_first_on_change_and_then_every_interval() {
         let due = lease_observation_due;
         let start = Instant::now();
-        assert!(due(None, start));
-        assert!(!due(Some(start), start + Duration::from_secs(1)));
+        assert!(due(None, start, false));
+        assert!(!due(Some(start), start + Duration::from_secs(1), false));
         assert!(!due(
             Some(start),
-            start + LEASE_OBSERVATION_INTERVAL - Duration::from_millis(1)
+            start + LEASE_RECHECK_INTERVAL - Duration::from_millis(1),
+            false
         ));
-        assert!(due(Some(start), start + LEASE_OBSERVATION_INTERVAL));
+        assert!(due(Some(start), start + LEASE_RECHECK_INTERVAL, false));
+        // A NetworkManager change notice forces a reread at once.
+        assert!(due(Some(start), start + Duration::from_secs(1), true));
         // A clock that appears to go backwards never forces or skips work unexpectedly.
-        assert!(!due(Some(start + Duration::from_secs(1)), start));
+        assert!(!due(Some(start + Duration::from_secs(1)), start, false));
     }
     use blueroute_linux::{
         InterfaceAddress, NetworkInterfaceHandle, NetworkMembershipStore, PanAttachment, PanRole,

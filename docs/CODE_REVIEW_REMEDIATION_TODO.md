@@ -419,6 +419,8 @@ link loss found eight more defects, all fixed and verified on the rig; see
   join.
 - [x] **RIG-23:** A joined client rereads NetworkManager every 5 s, not every second, on reused
   bus connections (2.5% → 1.3–2.3% CPU on the rig).
+- [x] **RIG-27:** A joined client rereads NetworkManager when NetworkManager reports a change, and
+  every 30 s otherwise (1.2–1.5% → 0.85–0.98% CPU on the rig).
 - [x] **RIG-24:** A client restores an owned address removed from its live link, instead of
   stopping at `needs_attention`.
 - [x] **RIG-25:** Leave and cleanup treat a Bluetooth object BlueZ no longer has as absent, in

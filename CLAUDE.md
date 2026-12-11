@@ -29,6 +29,7 @@ dbus-run-session -- cargo test -p <pkg> --test <file> --locked -- --ignored --ex
 - `-p blueroute-desktop --test watch_integration` and `--test watch_handover` (all their tests: `-- --ignored`; each re-runs its own test binary with `DBUS_SYSTEM_BUS_ADDRESS` set to the private bus) and `-p blueroute-tui` with `-- --ignored tui_watcher`
 - `-p blueroute-linux --test networkmanager_backend` (all its tests: `-- --ignored`; re-runs its own binary with `DBUS_SYSTEM_BUS_ADDRESS` set to the private bus and drives the real `NetworkManagerBackend` against a fake NetworkManager)
 - `-p blueroute-linux --test sleep_watch` (all its tests: `-- --ignored`; a stand-in logind on the private session bus)
+- `-p blueroute-linux --test nm_changes` (all its tests: `-- --ignored`; a stand-in NetworkManager on the private session bus)
 
 Desktop frontend checks (run in `apps/desktop`, also in CI): `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
 
