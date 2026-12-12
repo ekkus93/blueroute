@@ -1162,8 +1162,13 @@ The same check serves `panu_device_present` and the host's client disconnect. Te
 `a_device_without_the_network_interface_has_no_link` (both zbus error forms, and two other
 `InvalidArgs` replies that must stay errors). The join guard's release after a proven-clean failed
 attempt was already covered (RIG-22); the two together have no end-to-end test (it needs a
-stand-in BlueZ that answers like the real one), so the rig acceptance below stands in for it and
-is still to run.
+stand-in BlueZ that answers like the real one), so the rig acceptance below stands in for it.
+
+**Rig acceptance met (2026-12-12, C on 93e48cd, H on 37f435a)**
+([evidence](BR-RIG-EVIDENCE-2026-12-12.md#p6-011-rig-check-of-the-fix)): with C's record of H
+lacking the network service, three joins in a row were each refused with the RIG-21 message (never
+the guard error); after pairing again with H's network running, C joined in 4 s, all without a
+daemon restart. The open box above (an automated end-to-end test) is the only item left.
 
 **Acceptance**
 

@@ -138,3 +138,37 @@ working as intended). After pairing again with the network running, C's next joi
 "another BlueRoute join operation is already in progress or requires runtime reconciliation". C had
 no BlueRoute-owned NetworkManager profile and no PAN interface, so nothing needed cleaning up. A
 restart of C's daemon cleared the guard and the join then succeeded. Recorded as P6-011.
+
+## P6-011: rig check of the fix
+
+C on 93e48cd (the fix), H still on 37f435a (the fix only matters on the joining side). C's daemon
+was started at 05:01:20 and not restarted again during this check.
+
+1. The machines were paired while H was not hosting, so C's BlueZ record of H had no network
+   service (NAP). H then created network `46ec1c818c68c40533d53568b7c2a84c` and enrolled C's key.
+2. C recorded H as join host and joined: refused with "this computer's record of the host does not
+   include its network service; pair the two computers again while the host has its network
+   running". Two more attempts (each after recording the join host again, which a failed join
+   clears) were refused the same way. None failed with "another BlueRoute join operation is already
+   in progress", the error the bug produced.
+3. The machines were paired again with H's network running; C's record now listed NAP. C joined in
+   4 s ("Link: connected to the host"), still without a daemon restart.
+
+Result: PASSED. One pairing run (05:20) did not happen on C at all (its log and BlueZ files were
+unchanged); the next run worked. Not a BlueRoute issue.
+
+## Throughput, for comparison with 2026-12-11
+
+Same pair, a network of H's with C joined (C on 93e48cd, H on 37f435a), over the PAN addresses.
+
+| Test | Result | 2026-12-11 |
+| --- | --- | --- |
+| ping C→H, 20 packets | 0% loss, RTT 20–46 ms (avg 33) | not measured |
+| iperf3 30 s, C→H | 1.65 Mbit/s received, 0 retransmits | 1.62 Mbit/s |
+| iperf3 30 s, H→C | 1.71 Mbit/s received, 0 retransmits | 1.64 Mbit/s |
+| iperf3 30 s, both at once | C→H 1.27 Mbit/s (bursty), H→C 0.31 Mbit/s (about 20 s with nothing) | one direction 0 bytes for about 2 min, control session expired |
+
+In the both-ways run one direction still starved, the other way round from last time. C's link
+stayed "connected to the host" in all 55 one-second samples from the start of the run until 25 s
+after it; ping was normal right after. The stall was shorter than the 30 s control-session limit,
+so this does not show that a longer stall would be survived.
