@@ -183,6 +183,75 @@ mod tests {
         );
     }
 
+    /// The desktop app's diagnosis source, which this module copies word for word.
+    const DESKTOP: &str = include_str!("../../desktop/ui/src/diagnose.ts");
+
+    #[test]
+    fn findings_and_tips_use_the_desktop_apps_exact_words() {
+        use crate::snapshot::fixtures::{observed, ready};
+        use blueroute_core::NetworkBackend;
+
+        let mut broken = hosting();
+        broken.status.capabilities.adapter_usable = observed(false);
+        broken.status.health = HealthLevel::Error;
+        broken.devices = Some(vec![node(2, "droog3", Reachability::Unreachable)]);
+        broken.link = Some(ClientLinkState::NeedsAttention {
+            reason: "REASON".to_owned(),
+        });
+        let mut unsupported = ready();
+        unsupported.status.capabilities.nap = observed(false);
+        unsupported.status.capabilities.network_backend = observed(NetworkBackend::SystemdNetworkd);
+        unsupported.status.health = HealthLevel::Reconnecting;
+        unsupported.link = Some(ClientLinkState::GaveUp { attempts: 25 });
+        let mut unchecked = ready();
+        unchecked.status.capabilities = Default::default();
+
+        let mut titles = Vec::new();
+        for (snapshot, lost_contact) in [(broken, true), (unsupported, false), (unchecked, false)] {
+            for found in diagnose(&View::Ready(Box::new(snapshot)), lost_contact) {
+                // Text built from reported values is checked by its fixed part.
+                let title = found.title.replace("droog3", "");
+                let help = found.help.replace("REASON", "");
+                assert!(
+                    DESKTOP.contains(&title),
+                    "title not in diagnose.ts: {title:?}"
+                );
+                assert!(DESKTOP.contains(&help), "help not in diagnose.ts: {help:?}");
+                titles.push(found.title);
+            }
+        }
+        assert_eq!(
+            titles.len(),
+            10,
+            "every finding is exercised once: {titles:?}"
+        );
+        for (title, help) in GENERAL_TIPS {
+            assert!(
+                DESKTOP.contains(title) && DESKTOP.contains(help),
+                "{title:?}"
+            );
+        }
+
+        // The other way round: every fixed finding title in the desktop app exists here too
+        // (read-failure titles live with the snapshot's failures).
+        let here = [include_str!("diagnose.rs"), include_str!("snapshot.rs")].concat();
+        for line in DESKTOP.lines() {
+            let Some(title) = line.trim().strip_prefix("title: \"") else {
+                continue;
+            };
+            let title = title.trim_end_matches(['"', ',']);
+            // Deliberate: the TUI names both API versions when the service is a different
+            // version, instead of the desktop's general "do not match" for an unexpected answer.
+            if title == "The app and the background service do not match" {
+                continue;
+            }
+            assert!(
+                here.contains(title),
+                "desktop finding missing from the TUI: {title:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_read_failure_is_the_only_finding() {
         let failure = Failure {

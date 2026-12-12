@@ -24,6 +24,9 @@ impl From<ClientError> for CliFailure {
         let detail = match error.kind() {
             ClientErrorKind::AddressConflict => Some(error_guidance::Detail::AddressConflict),
             ClientErrorKind::PeerAuthentication => Some(error_guidance::Detail::PeerAuthentication),
+            ClientErrorKind::Authorization => error
+                .authorization_refusal()
+                .map(error_guidance::Detail::Refused),
             _ => None,
         };
         Self {

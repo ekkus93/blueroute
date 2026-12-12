@@ -3,12 +3,17 @@
 const GUIDE: &str = "https://github.com/ekkus93/blueroute/blob/master/docs/TROUBLESHOOTING.md";
 const ADMIN_GUIDE: &str = "https://github.com/ekkus93/blueroute/blob/master/docs/ADMINISTRATOR.md";
 
+use blueroute_protocol::AuthorizationRefusal;
+
 /// A specific failure the daemon names with its own D-Bus error (never inferred from text).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Detail {
     AddressConflict,
     /// The host of a join could not be authenticated (RIG-12); keeps exit category 4.
     PeerAuthentication,
+    /// PolicyKit refused, and the daemon said why (API 1.10); keeps exit category 4 and kind
+    /// `authorization`, and adds `reason` to the JSON error.
+    Refused(AuthorizationRefusal),
 }
 
 pub(crate) fn format_failure(code: i32, message: &str, json: bool) -> String {
@@ -23,7 +28,30 @@ pub(crate) fn format_failure_with(
     message: &str,
     json: bool,
 ) -> String {
+    let reason = match detail {
+        Some(Detail::Refused(refusal)) => Some(refusal.as_str()),
+        _ => None,
+    };
     let (kind, next_step, help) = match (detail, code) {
+        (Some(Detail::Refused(refusal)), _) => (
+            "authorization",
+            match refusal {
+                AuthorizationRefusal::Dismissed => {
+                    "The password prompt was closed, so nothing was changed. Run the command \
+                     again and enter your password."
+                }
+                AuthorizationRefusal::NoPrompt => {
+                    "This change needs an administrator password, but no password prompt could \
+                     be shown here. Run the same command with sudo."
+                }
+                AuthorizationRefusal::NotAllowed => {
+                    "This session may not make BlueRoute changes (remote desktop and SSH \
+                     sessions may not). Run the same command with sudo, or at the computer \
+                     itself."
+                }
+            },
+            format!("{GUIDE}#permission-denied"),
+        ),
         (Some(Detail::AddressConflict), _) => (
             "address_conflict",
             "This network's private address range is already used on this computer, for example \
@@ -53,7 +81,9 @@ pub(crate) fn format_failure_with(
             ),
             4 => (
                 "authorization",
-                "The operation needs PolicyKit authorization; do not bypass it with sudo.",
+                "The operation needs PolicyKit authorization: enter your password when asked. In \
+                 a remote desktop or SSH session, an administrator can run the same command with \
+                 sudo.",
                 format!("{GUIDE}#permission-denied"),
             ),
             5 => (
@@ -70,11 +100,13 @@ pub(crate) fn format_failure_with(
     };
     if json {
         // Errors use stderr; successful --json responses still use stdout.
-        serde_json::json!({
-            "ok": false,
-            "error": { "kind": kind, "code": code, "message": message, "help": help }
-        })
-        .to_string()
+        let mut error = serde_json::json!({
+            "kind": kind, "code": code, "message": message, "help": help
+        });
+        if let Some(reason) = reason {
+            error["reason"] = reason.into();
+        }
+        serde_json::json!({ "ok": false, "error": error }).to_string()
     } else {
         format!("blueroute: {message}\n{next_step}\nGuide: {help}")
     }
@@ -104,6 +136,33 @@ mod tests {
                 "{rendered}"
             );
         }
+    }
+
+    #[test]
+    fn a_named_refusal_keeps_its_category_and_says_what_to_do() {
+        for (refusal, advice) in [
+            (AuthorizationRefusal::Dismissed, "enter your password"),
+            (AuthorizationRefusal::NoPrompt, "with sudo"),
+            (AuthorizationRefusal::NotAllowed, "remote desktop and SSH"),
+        ] {
+            let json = format_failure_with(4, Some(Detail::Refused(refusal)), "denied", true);
+            let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(value["error"]["code"], 4);
+            assert_eq!(value["error"]["kind"], "authorization");
+            assert_eq!(value["error"]["reason"], refusal.as_str());
+            assert!(
+                value["error"]["help"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("#permission-denied")
+            );
+            let human = format_failure_with(4, Some(Detail::Refused(refusal)), "denied", false);
+            assert!(human.contains(advice), "{human}");
+        }
+        // Without a code the JSON error keeps exactly its four fields.
+        let plain: serde_json::Value =
+            serde_json::from_str(&format_failure(4, "denied", true)).unwrap();
+        assert!(plain["error"].get("reason").is_none());
     }
 
     #[test]
