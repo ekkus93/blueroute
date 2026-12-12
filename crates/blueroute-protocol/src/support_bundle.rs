@@ -16,6 +16,9 @@
 //!   shorter than three characters are replaced only in their own field: replacing them in all
 //!   text would destroy it.
 //!
+//! Typed identifiers (IDs, keys, addresses) are matched whole before display names, so a name
+//! that equals the start of one cannot leave the rest visible (BR-04).
+//!
 //! The same value always gets the same placeholder within one bundle, so the structure stays
 //! readable. Versions, health, capabilities and the IP addresses on BlueRoute's own interfaces
 //! are kept: diagnosing a problem needs them.
@@ -204,15 +207,8 @@ fn redact_text(text: &str, names: &mut Pseudonyms) -> String {
     let mut out = String::with_capacity(text.len());
     let mut index = 0;
     while index < bytes.len() {
-        if let Some((name, placeholder)) = names
-            .free_text_names
-            .iter()
-            .find(|(name, _)| text[index..].starts_with(name.as_str()))
-        {
-            out.push_str(placeholder);
-            index += name.len();
-            continue;
-        }
+        // Typed identifiers are matched whole before any display name, so a name that equals the
+        // start of an ID, key or address cannot consume part of it and leave the rest visible.
         if let Some(length) = separated_mac_at(bytes, index) {
             let canonical: String = text[index..index + length]
                 .chars()
@@ -223,12 +219,16 @@ fn redact_text(text: &str, names: &mut Pseudonyms) -> String {
             index += length;
             continue;
         }
-        if bytes[index].is_ascii_hexdigit() {
-            let end = bytes[index..]
+        let run_end = if bytes[index].is_ascii_hexdigit() {
+            bytes[index..]
                 .iter()
                 .position(|byte| !byte.is_ascii_hexdigit())
-                .map_or(bytes.len(), |offset| index + offset);
-            let run = &text[index..end];
+                .map_or(bytes.len(), |offset| index + offset)
+        } else {
+            index
+        };
+        if run_end > index {
+            let run = &text[index..run_end];
             let lower = run.to_ascii_lowercase();
             let replacement = match run.len() {
                 64 => Some(names.get(Kind::Key, lower)),
@@ -239,8 +239,24 @@ fn redact_text(text: &str, names: &mut Pseudonyms) -> String {
                 8 => names.id_with_prefix(&lower),
                 _ => None,
             };
-            out.push_str(replacement.as_deref().unwrap_or(run));
-            index = end;
+            if let Some(placeholder) = replacement {
+                out.push_str(&placeholder);
+                index = run_end;
+                continue;
+            }
+        }
+        if let Some((name, placeholder)) = names
+            .free_text_names
+            .iter()
+            .find(|(name, _)| text[index..].starts_with(name.as_str()))
+        {
+            out.push_str(placeholder);
+            index += name.len();
+            continue;
+        }
+        if run_end > index {
+            out.push_str(&text[index..run_end]);
+            index = run_end;
             continue;
         }
         // Copy one whole character.
@@ -408,6 +424,87 @@ mod tests {
         assert_eq!(
             bundle["unavailable"]["node_list"],
             format!("could not reach {node} on network '{network}'")
+        );
+    }
+
+    #[test]
+    fn a_name_that_is_an_identifier_prefix_cannot_leave_a_suffix_visible() {
+        // BR-04: a valid display name equal to the start of a NodeId used to consume that
+        // prefix before the whole ID was matched, leaving the rest of the ID in the clear.
+        let mut bundle = json!({
+            "nodes": [{"id": NODE, "name": &NODE[..12]}],
+            "status": {"local_node": NODE},
+            "unavailable": {"x": format!("node {NODE} ({}) is gone", &NODE[..12])}
+        });
+        redact(&mut bundle);
+        let text = bundle.to_string();
+        for leak in [&NODE[..8], &NODE[8..], &NODE[12..], &NODE[20..]] {
+            assert!(!text.contains(leak), "{leak} survived: {text}");
+        }
+        assert_eq!(bundle["status"]["local_node"], bundle["nodes"][0]["id"]);
+        let id = bundle["status"]["local_node"].as_str().unwrap();
+        assert!(
+            bundle["unavailable"]["x"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("node {id} ("))
+        );
+    }
+
+    #[test]
+    fn names_that_match_key_or_mac_prefixes_cannot_leave_a_suffix_visible() {
+        let mac = "98:5F:41:11:AB:74";
+        let mut bundle = json!({
+            "nodes": [
+                {"id": NODE, "name": "886aeb3b3f4d"},
+                {"id": PEER, "name": "98:5F:41:11"},
+                {"id": NETWORK, "name": "93ec2e76"}
+            ],
+            "unavailable": {
+                "key": format!("key {KEY}"),
+                "mac": format!("adapter {mac} and dev_98_5F_41_11_AB_74 and {}", "98:5F:41:11"),
+                "eui": "eui 98:5F:41:11:AB:74:66:77 end",
+                "network": format!("net {NETWORK} / brb-{}", &NETWORK[..8]),
+                "version": "bluez 5.82 kernel 6.12.118+deb13-amd64 v1.2.3-g0123456789ab"
+            }
+        });
+        redact(&mut bundle);
+        let text = bundle.to_string();
+        for leak in [
+            &KEY[12..],
+            &KEY[..20],
+            "AB:74",
+            "AB_74",
+            "66:77",
+            &NETWORK[8..],
+            &NETWORK[..8],
+        ] {
+            assert!(!text.contains(leak), "{leak} survived: {text}");
+        }
+        // Ordinary diagnostic detail is kept.
+        assert_eq!(
+            bundle["unavailable"]["version"],
+            "bluez 5.82 kernel 6.12.118+deb13-amd64 v1.2.3-g0123456789ab"
+        );
+        assert!(
+            bundle["unavailable"]["key"]
+                .as_str()
+                .unwrap()
+                .starts_with("key key-")
+        );
+    }
+
+    #[test]
+    fn a_name_inside_ordinary_text_is_still_replaced_beside_identifiers() {
+        let mut bundle = json!({
+            "nodes": [{"id": NODE, "name": "kawa"}],
+            "unavailable": {"x": format!("kawa saw {NODE} and kawa-2")}
+        });
+        redact(&mut bundle);
+        let id = bundle["nodes"][0]["id"].as_str().unwrap();
+        assert_eq!(
+            bundle["unavailable"]["x"],
+            format!("name-1 saw {id} and name-1-2")
         );
     }
 
