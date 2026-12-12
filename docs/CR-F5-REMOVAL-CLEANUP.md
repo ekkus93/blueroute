@@ -24,6 +24,13 @@ drops every profile of that client device, because BlueZ has no per-session disc
 clients; ending the kernel session alone leaves the client attached, because BlueZ also keeps its
 own handle on the session's channel.
 
+**Maintainer decision (2026-12-12, BR-02):** this whole-device disconnect is accepted behavior.
+When a host leaves (or its package is removed), each computer connected to its network loses its
+entire Bluetooth connection to the host, including any other profile between those two devices.
+Nothing else is affected: only peers whose NAP session the kernel shows on a port of the owned
+bridge are disconnected, after the bridge is re-observed as this network's own (BR-02), and other
+devices and the peers' links to other devices are untouched.
+
 ## Entry point (CLEAN-1, CLEAN-7)
 
 `/usr/libexec/blueroute/blueroute-daemon --remove-owned-networking`: a fixed maintenance mode of

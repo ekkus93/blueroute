@@ -115,6 +115,8 @@ blueroute status
 
 Leave also works after a daemon restart in which the network could not be restarted: it removes only what carries this network's BlueRoute ownership. If cleanup fails, you stay in the network and can run leave again. A refused leave is not a successful teardown.
 
+Leaving disconnects every computer connected to the network from this one completely: if one of them also used another Bluetooth connection with this computer (for example audio), that connection drops too. Their connections to other devices are not affected.
+
 ## Name this computer
 
 ```sh
