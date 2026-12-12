@@ -172,3 +172,21 @@ In the both-ways run one direction still starved, the other way round from last 
 stayed "connected to the host" in all 55 one-second samples from the start of the run until 25 s
 after it; ping was normal right after. The stall was shorter than the 30 s control-session limit,
 so this does not show that a longer stall would be survived.
+
+## C-01 and C-02 build on the rig
+
+Later the same day, H and C were both updated to `8512c66` (C-01 advertisement recovery and C-02
+transactional host leave) while H hosted network `46ec1c818c68c40533d53568b7c2a84c` with C joined.
+
+- Restarting H's daemon for the update dropped C's control session; C reconnected by itself and
+  read "connected to the host" again before the next step.
+- H ran `blueroute network leave`: "Left BlueRoute network", then H was in no network and Healthy
+  (a pending closure would show Degraded). This is the C-02 path: checks, durable closing intent,
+  announcement, teardown, `NotMember` save, intent cleared.
+- C logged `BlueRoute's host closed the network; not reconnecting` at 07:03:02.0 and its link
+  state switched in the same one-second sample; all 18 samples until C's leave read the same.
+- C's leave completed in 0.3 s; C was then in no network and Healthy with no PAN interface.
+
+Result: the successful closure path still meets P7-006 on the new code. Not covered here: the
+failure cases C-02 fixes (teardown refusal, failed save, restart mid-leave) and C-01's physical
+rediscovery after an adapter repair.
