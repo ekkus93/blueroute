@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use blueroute_client::support_bundle::{collect_redacted, save_new_in};
 use blueroute_client::{BlueRouteClient, ClientError, ClientErrorKind};
 use blueroute_core::DisplayName;
-use blueroute_protocol::{Command, Response};
+use blueroute_protocol::{AuthorizationRefusal, Command, Response};
 
 use crate::diagnostics::{safe_field, safe_text};
 
@@ -129,27 +129,47 @@ impl Action {
         }
     }
 
-    fn failure(&self, kind: ClientErrorKind, reason: Option<String>) -> Finished {
+    fn failure(&self, error: &ClientError) -> Finished {
+        self.failure_from(error.kind(), error.authorization_refusal(), reason(error))
+    }
+
+    fn failure_from(
+        &self,
+        kind: ClientErrorKind,
+        refusal: Option<AuthorizationRefusal>,
+        reason: Option<String>,
+    ) -> Finished {
         let heading = self.heading();
+        let as_admin = format!(
+            "To make this change, quit and run `sudo blueroute-tui`, or run `{}`.",
+            self.shell()
+        );
         match kind {
-            ClientErrorKind::Authorization => {
-                // The daemon's words say whether the prompt was closed, could not be shown, or
-                // this session may not make changes; they are shown, never interpreted.
-                let help = match reason {
-                    Some(reason) => format!(
-                        "{}\n\nTo make this change, quit and run `sudo blueroute-tui`, or run \
-                         `{}`.",
-                        sentence(&reason),
+            ClientErrorKind::Authorization => match refusal {
+                Some(AuthorizationRefusal::Dismissed) => Finished::failed(
+                    heading,
+                    "The password window was closed",
+                    "Nothing was changed. Try again and enter your password.",
+                ),
+                Some(AuthorizationRefusal::NoPrompt) => {
+                    Finished::failed(heading, "No password window could open here", &as_admin)
+                }
+                Some(AuthorizationRefusal::NotAllowed) => Finished::failed(
+                    heading,
+                    "This session can't make BlueRoute changes",
+                    &format!("Remote desktop and SSH sessions can't make changes. {as_admin}"),
+                ),
+                // A daemon older than API 1.10 does not say why.
+                None => Finished::failed(
+                    heading,
+                    "Not allowed",
+                    &format!(
+                        "If you closed the password window, try again. In a remote desktop or \
+                         SSH session, quit and run `sudo blueroute-tui`, or run `{}`.",
                         self.shell()
                     ),
-                    None => format!(
-                        "If you closed the password window, try again. In a remote desktop or SSH \
-                         session, quit and run `sudo blueroute-tui`, or run `{}`.",
-                        self.shell()
-                    ),
-                };
-                Finished::failed(heading, "Not allowed", &help)
-            }
+                ),
+            },
             ClientErrorKind::Unavailable => Finished::failed(
                 heading,
                 "BlueRoute's background service did not answer",
@@ -194,9 +214,9 @@ fn reason(error: &ClientError) -> Option<String> {
     readable(error.remote_message()?)
 }
 
-/// The daemon's message as a sentence: its own words after the
-/// "… denied for BlueRoute operation x:" prefix, capitalised, made safe for the terminal.
-/// Display only; nothing is decided from the text.
+/// The daemon's message as a sentence: its own words after any "… BlueRoute operation x:"
+/// prefix, capitalised, made safe for the terminal. Display only; nothing is decided from the
+/// text.
 fn readable(message: &str) -> Option<String> {
     let words = match message.split_once(": ") {
         Some((prefix, rest)) if prefix.contains("BlueRoute operation") => rest,
@@ -261,7 +281,7 @@ async fn perform(action: &Action) -> Finished {
             "The app and the background service may be different versions. Update both to the \
              same version.",
         ),
-        Err(error) => action.failure(error.kind(), reason(&error)),
+        Err(error) => action.failure(&error),
     }
 }
 
@@ -319,35 +339,44 @@ mod tests {
             Action::Rename(named("kawa")).done(),
             "This computer is now “kawa”."
         );
-        let refused = problem(Action::Leave("Rig".to_owned()).failure(
-            ClientErrorKind::Authorization,
-            readable(
-                "authorization denied for BlueRoute operation leave_network: this session may \
-                     not make BlueRoute changes",
-            ),
-        ));
-        assert_eq!(refused.heading, "Could not leave the network");
-        assert_eq!(refused.title, "Not allowed");
+        let leave = Action::Leave("Rig".to_owned());
+        let refused = |refusal| {
+            problem(leave.failure_from(ClientErrorKind::Authorization, Some(refusal), None))
+        };
+        let not_allowed = refused(AuthorizationRefusal::NotAllowed);
+        assert_eq!(not_allowed.heading, "Could not leave the network");
+        assert_eq!(
+            not_allowed.title,
+            "This session can't make BlueRoute changes"
+        );
         assert!(
-            refused
-                .help
-                .starts_with("This session may not make BlueRoute changes.\n\nTo make"),
-            "{refused:?}"
+            not_allowed.help.starts_with("Remote desktop and SSH"),
+            "{not_allowed:?}"
         );
-        assert!(!refused.help.contains("closed the password window"));
-        assert!(refused.help.contains("sudo blueroute-tui"));
-        assert!(refused.help.contains("sudo blueroute network leave"));
-        let refused = problem(
-            Action::Rename(named("Bob's PC")).failure(ClientErrorKind::Authorization, None),
-        );
+        assert!(not_allowed.help.contains("sudo blueroute-tui"));
+        assert!(not_allowed.help.contains("sudo blueroute network leave"));
+        let no_prompt = refused(AuthorizationRefusal::NoPrompt);
+        assert_eq!(no_prompt.title, "No password window could open here");
+        assert!(no_prompt.help.contains("sudo blueroute network leave"));
+        let dismissed = refused(AuthorizationRefusal::Dismissed);
+        assert_eq!(dismissed.title, "The password window was closed");
+        assert!(!dismissed.help.contains("sudo"), "{dismissed:?}");
+        // An older daemon gives no refusal code: the general advice, still with the commands.
+        let refused = problem(Action::Rename(named("Bob's PC")).failure_from(
+            ClientErrorKind::Authorization,
+            None,
+            None,
+        ));
+        assert_eq!(refused.title, "Not allowed");
         assert!(refused.help.starts_with("If you closed"), "{refused:?}");
         assert!(
             refused
                 .help
                 .contains("sudo blueroute node set-name 'Bobs PC'")
         );
-        let failed = problem(Action::Retry.failure(
+        let failed = problem(Action::Retry.failure_from(
             ClientErrorKind::Operational,
+            None,
             readable("not a joined client"),
         ));
         assert_eq!(failed.help, "Not a joined client.");

@@ -72,7 +72,7 @@ Malformed protocol payloads fail with `InvalidArgs` before authorization. This a
 
 The shipped policy is `allow_any=no`, `allow_inactive=auth_admin`, `allow_active=auth_admin_keep`. A remote desktop or SSH session, or a terminal started outside the desktop session, is neither active nor inactive at a local seat, so PolicyKit refuses its changes at once with no password window. That is intended and is not loosened. In those sessions the documented route is for an administrator to run the front end as root by hand (`sudo blueroute …` or `sudo blueroute-tui`): PolicyKit allows root, and the daemon still applies every other check. No front end does this itself.
 
-A refusal's `AccessDenied` message says which case happened, for display only (clients still classify by the error name): the password prompt was closed (`polkit.dismissed`), a password was needed but no prompt could be shown (a challenge with no agent), or this session may not make changes (any other refusal).
+A refusal says which case happened: the password prompt was closed (`polkit.dismissed`), a password was needed but no prompt could be shown (a challenge with no agent), or this session may not make changes (any other refusal). Since API 1.10 the reply keeps the standard `AccessDenied` name and carries the case as a second string after the message (`dismissed`, `no_prompt` or `not_allowed`, `blueroute_protocol::AuthorizationRefusal`). The TUI and the desktop app word the refusal from that code, never from the message, which stays for logs and older clients. The code changes only the wording: every refusal still fails closed, and no front end raises its own privileges.
 
 ## Fail-closed behavior
 

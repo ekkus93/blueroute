@@ -53,8 +53,8 @@ use blueroute_core::{
 };
 use blueroute_protocol::peer_pin::SpkiSha256;
 use blueroute_protocol::{
-    ADDRESS_CONFLICT_ERROR, ApiVersion, Command, DBUS_INTERFACE_NAME, DBUS_OBJECT_PATH,
-    DaemonStatus, DiagnosticFailure, DiagnosticSnapshot, Event, NodeSummary,
+    ADDRESS_CONFLICT_ERROR, ApiVersion, AuthorizationRefusal, Command, DBUS_INTERFACE_NAME,
+    DBUS_OBJECT_PATH, DaemonStatus, DiagnosticFailure, DiagnosticSnapshot, Event, NodeSummary,
     PEER_AUTHENTICATION_ERROR, ProtocolCodecError, Response, SystemDiagnosticMetadata,
     decode_command, encode_event, encode_response,
 };
@@ -951,6 +951,12 @@ pub enum RequestError {
     AddressConflict(String),
     /// A join was refused because the host could not be authenticated (API 1.8, RIG-12).
     PeerAuthenticationFailed(String),
+    /// PolicyKit refused a change. Sent as the standard `AccessDenied`, with the refusal code as
+    /// a second string after the message (API 1.10).
+    Refused {
+        message: String,
+        refusal: AuthorizationRefusal,
+    },
 }
 
 impl From<fdo::Error> for RequestError {
@@ -975,15 +981,18 @@ impl zbus::DBusError for RequestError {
             Self::PeerAuthenticationFailed(_) => {
                 zbus::names::ErrorName::from_static_str_unchecked(PEER_AUTHENTICATION_ERROR)
             }
+            Self::Refused { .. } => zbus::names::ErrorName::from_static_str_unchecked(
+                "org.freedesktop.DBus.Error.AccessDenied",
+            ),
         }
     }
 
     fn description(&self) -> Option<&str> {
         match self {
             Self::Standard(error) => error.description(),
-            Self::AddressConflict(message) | Self::PeerAuthenticationFailed(message) => {
-                Some(message)
-            }
+            Self::AddressConflict(message)
+            | Self::PeerAuthenticationFailed(message)
+            | Self::Refused { message, .. } => Some(message),
         }
     }
 
@@ -993,6 +1002,8 @@ impl zbus::DBusError for RequestError {
             Self::AddressConflict(message) | Self::PeerAuthenticationFailed(message) => {
                 zbus::Message::error(call, self.name())?.build(&(message.as_str(),))
             }
+            Self::Refused { message, refusal } => zbus::Message::error(call, self.name())?
+                .build(&(message.as_str(), refusal.as_str())),
         }
     }
 }
@@ -1017,6 +1028,7 @@ impl RequestError {
         match self {
             Self::AddressConflict(_) => "address_conflict",
             Self::PeerAuthenticationFailed(_) => "peer_authentication_failed",
+            Self::Refused { .. } => "authorization_denied",
             Self::Standard(error) => fdo_error_class(error),
         }
     }
@@ -1025,7 +1037,9 @@ impl RequestError {
     fn fdo(&self) -> Option<&fdo::Error> {
         match self {
             Self::Standard(error) => Some(error),
-            Self::AddressConflict(_) | Self::PeerAuthenticationFailed(_) => None,
+            Self::AddressConflict(_) | Self::PeerAuthenticationFailed(_) | Self::Refused { .. } => {
+                None
+            }
         }
     }
 }

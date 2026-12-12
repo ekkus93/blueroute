@@ -26,7 +26,10 @@ export type DesktopError =
   | "invalid_name"
   | "address_conflict"
   | "peer_authentication"
-  | "export_failed";
+  | "export_failed"
+  | "authorization_dismissed"
+  | "no_password_prompt"
+  | "session_not_allowed";
 
 export interface PlatformCheck {
   summary: string;

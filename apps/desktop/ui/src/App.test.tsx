@@ -506,6 +506,29 @@ test("a refused leave shows the reason and keeps the network", async () => {
   expect(screen.getByRole("heading", { name: "Lab" })).toBeTruthy();
 });
 
+test("a refusal from a remote session says why and what to do instead", async () => {
+  const leaveNetwork = vi.fn<DaemonApi["leaveNetwork"]>(() =>
+    Promise.reject("session_not_allowed"),
+  );
+  render(<App api={fakeApi({ leaveNetwork })} subscribe={fakeSubscribe().subscribe} />);
+  fireEvent.click(await findButton("Leave this network"));
+  fireEvent.click(button("Yes, leave"));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("This session can't make BlueRoute changes");
+  expect(alert.textContent).toContain("sudo blueroute");
+  expect(screen.getByRole("heading", { name: "Lab" })).toBeTruthy();
+});
+
+test("a closed password window says nothing was changed", async () => {
+  const leaveNetwork = vi.fn<DaemonApi["leaveNetwork"]>(() =>
+    Promise.reject("authorization_dismissed"),
+  );
+  render(<App api={fakeApi({ leaveNetwork })} subscribe={fakeSubscribe().subscribe} />);
+  fireEvent.click(await findButton("Leave this network"));
+  fireEvent.click(button("Yes, leave"));
+  expect((await screen.findByRole("alert")).textContent).toContain("Nothing was changed");
+});
+
 test("there is no leave button when not in a network", async () => {
   render(
     <App

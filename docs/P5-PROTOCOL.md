@@ -9,7 +9,7 @@ The v1 local service uses:
 - service: `org.blueroute.Service1`
 - object: `/org/blueroute/Service1`
 - interface: `org.blueroute.Service1`
-- current semantic API version: `1.8`
+- current semantic API version: `1.10`
 
 Major versions are incompatible. Minor versions are additive. A client may use a server with the same major version when the client's minor version is less than or equal to the server's minor version. P5-005 is responsible for enforcing this negotiation before normal commands are sent.
 
@@ -44,6 +44,22 @@ from a PolicyKit denial. Only `JoinNetwork` uses it; every other `Authentication
 exit status `4` but reports `"kind": "peer_authentication"` with advice about the host's key, and
 the desktop shows `peer_authentication`. A 1.7 client classifies the name as an operational
 failure. A 1.7 server rejects a 1.8 client at version negotiation.
+
+API 1.9 adds `reported` to each peer in `ListNodes` / `GetNode`: the software version and
+capabilities from the peer's authenticated Hello, shown as that computer's report and never used
+for a decision (see SPEC). A 1.8 server rejects a 1.9 client at version negotiation.
+
+API 1.10 says why PolicyKit refused a change. The reply keeps the standard
+`org.freedesktop.DBus.Error.AccessDenied` name and its message, and adds the reason as a second
+string: `dismissed` (the password prompt was closed), `no_prompt` (a password was needed but no
+prompt could be shown) or `not_allowed` (this session may not make changes, as for remote
+desktop and SSH under the shipped policy); see `blueroute_protocol::AuthorizationRefusal` and
+P5-007. Because the name and the first string are unchanged, an older client classifies and shows
+the refusal exactly as before. `blueroute-client` reads the code with
+`ClientError::authorization_refusal()`, which returns `None` for any other error, an older
+daemon, or an unknown code. The TUI and the desktop app (`authorization_dismissed`,
+`no_password_prompt`, `session_not_allowed`) word the refusal from the code. A 1.9 server rejects
+a 1.10 client at version negotiation.
 
 ## Payload encoding
 

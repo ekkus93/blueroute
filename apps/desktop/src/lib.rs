@@ -11,10 +11,11 @@ pub use blueroute_protocol::platform_check::{ActionAvailability, PlatformCheck, 
 pub use watch::{DaemonSignal, reconnect_delay, watch_daemon};
 
 use blueroute_client::support_bundle::{collect_redacted, save_new_in};
-use blueroute_client::{BlueRouteClient, ClientErrorKind};
+use blueroute_client::{BlueRouteClient, ClientError, ClientErrorKind};
 use blueroute_core::{DisplayName, HealthLevel, NetworkId, NodeId, Sourced};
 use blueroute_protocol::{
-    ClientLinkState, Command, DaemonStatus, NetworkSummary, NodeSummary, Response,
+    AuthorizationRefusal, ClientLinkState, Command, DaemonStatus, NetworkSummary, NodeSummary,
+    Response,
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -36,6 +37,13 @@ pub enum DesktopError {
     PeerAuthentication,
     /// The support bundle could not be written to a new file.
     ExportFailed,
+    /// PolicyKit refused because the password window was closed (API 1.10).
+    AuthorizationDismissed,
+    /// PolicyKit needed a password but could not show a password window (API 1.10).
+    NoPasswordPrompt,
+    /// PolicyKit refused because this session may not make changes, as for remote desktop and
+    /// SSH (API 1.10).
+    SessionNotAllowed,
 }
 
 impl From<ClientErrorKind> for DesktopError {
@@ -47,6 +55,18 @@ impl From<ClientErrorKind> for DesktopError {
             ClientErrorKind::Operational => Self::Operational,
             ClientErrorKind::AddressConflict => Self::AddressConflict,
             ClientErrorKind::PeerAuthentication => Self::PeerAuthentication,
+        }
+    }
+}
+
+impl From<&ClientError> for DesktopError {
+    /// A PolicyKit refusal says why when the daemon reports it; anything else maps by kind.
+    fn from(error: &ClientError) -> Self {
+        match error.authorization_refusal() {
+            Some(AuthorizationRefusal::Dismissed) => Self::AuthorizationDismissed,
+            Some(AuthorizationRefusal::NoPrompt) => Self::NoPasswordPrompt,
+            Some(AuthorizationRefusal::NotAllowed) => Self::SessionNotAllowed,
+            None => error.kind().into(),
         }
     }
 }
@@ -105,7 +125,7 @@ impl DesktopBridge {
     pub async fn connect() -> Result<Self, DesktopError> {
         let client = BlueRouteClient::connect()
             .await
-            .map_err(|error| DesktopError::from(error.kind()))?;
+            .map_err(|error| DesktopError::from(&error))?;
         Ok(Self { client })
     }
 
@@ -122,7 +142,7 @@ impl DesktopBridge {
             .status()
             .await
             .map(|status| PlatformCheck::from_status(&status))
-            .map_err(|error| DesktopError::from(error.kind()))
+            .map_err(|error| DesktopError::from(&error))
     }
 
     /// Create a network hosted by this computer. The daemon enforces PolicyKit authorization,
@@ -133,7 +153,7 @@ impl DesktopBridge {
             .client
             .request(&Command::CreateNetwork { name })
             .await
-            .map_err(|error| DesktopError::from(error.kind()))?
+            .map_err(|error| DesktopError::from(&error))?
         {
             Response::Ack => Ok(()),
             _ => Err(DesktopError::UnexpectedResponse),
@@ -147,7 +167,7 @@ impl DesktopBridge {
             .client
             .request(&Command::LeaveNetwork)
             .await
-            .map_err(|error| DesktopError::from(error.kind()))?
+            .map_err(|error| DesktopError::from(&error))?
         {
             Response::Ack => Ok(()),
             _ => Err(DesktopError::UnexpectedResponse),
@@ -162,7 +182,7 @@ impl DesktopBridge {
             .client
             .request(&Command::RetryClientReconnect)
             .await
-            .map_err(|error| DesktopError::from(error.kind()))?
+            .map_err(|error| DesktopError::from(&error))?
         {
             Response::Ack => Ok(()),
             _ => Err(DesktopError::UnexpectedResponse),
@@ -178,7 +198,7 @@ impl DesktopBridge {
             .client
             .request(&Command::SetDeviceName { name })
             .await
-            .map_err(|error| DesktopError::from(error.kind()))?
+            .map_err(|error| DesktopError::from(&error))?
         {
             Response::Ack => Ok(()),
             _ => Err(DesktopError::UnexpectedResponse),
@@ -201,7 +221,7 @@ impl DesktopBridge {
             .client
             .request(&Command::GetClientLink)
             .await
-            .map_err(|error| DesktopError::from(error.kind()))?
+            .map_err(|error| DesktopError::from(&error))?
         {
             Response::ClientLink(link) => Ok(link),
             _ => Err(DesktopError::UnexpectedResponse),
@@ -214,7 +234,7 @@ impl DesktopBridge {
             .status()
             .await
             .map(DesktopOverview::from)
-            .map_err(|error| DesktopError::from(error.kind()))?;
+            .map_err(|error| DesktopError::from(&error))?;
         // Optional: a failed diagnostics read only leaves the fingerprint unshown.
         if let Ok(Response::Diagnostics(snapshot)) =
             self.client.request(&Command::GetDiagnostics).await
@@ -229,7 +249,7 @@ impl DesktopBridge {
             .client
             .request(&Command::ListNetworks)
             .await
-            .map_err(|error| DesktopError::from(error.kind()))?;
+            .map_err(|error| DesktopError::from(&error))?;
         match result {
             Response::Networks(networks) => Ok(networks),
             _ => Err(DesktopError::UnexpectedResponse),
@@ -241,7 +261,7 @@ impl DesktopBridge {
             .client
             .request(&Command::ListNodes)
             .await
-            .map_err(|error| DesktopError::from(error.kind()))?;
+            .map_err(|error| DesktopError::from(&error))?;
         match result {
             Response::Nodes(nodes) => Ok(nodes),
             _ => Err(DesktopError::UnexpectedResponse),
@@ -309,6 +329,16 @@ mod tests {
             serde_json::to_value(DesktopError::PeerAuthentication).unwrap(),
             "peer_authentication"
         );
+        for (error, code) in [
+            (
+                DesktopError::AuthorizationDismissed,
+                "authorization_dismissed",
+            ),
+            (DesktopError::NoPasswordPrompt, "no_password_prompt"),
+            (DesktopError::SessionNotAllowed, "session_not_allowed"),
+        ] {
+            assert_eq!(serde_json::to_value(error).unwrap(), code);
+        }
     }
 
     #[test]

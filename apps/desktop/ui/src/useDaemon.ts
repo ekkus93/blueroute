@@ -48,6 +48,9 @@ const ERRORS: ReadonlySet<string> = new Set([
   "address_conflict",
   "peer_authentication",
   "export_failed",
+  "authorization_dismissed",
+  "no_password_prompt",
+  "session_not_allowed",
 ]);
 
 export function normalizeError(error: unknown): DesktopError | "unknown" {

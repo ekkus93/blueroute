@@ -57,6 +57,18 @@ export const ERROR_TEXT: Record<DesktopError | "unknown", { title: string; help:
     title: "The other computer could not be verified",
     help: "Its security key did not match the one recorded for it, or it has not accepted this computer. Check the key on both computers, then try again.",
   },
+  authorization_dismissed: {
+    title: "The password window was closed",
+    help: "Nothing was changed. Try again and enter your password.",
+  },
+  no_password_prompt: {
+    title: "No password window could open",
+    help: "This change needs an administrator password, but no password window could be shown. Make the change in a terminal with sudo, for example `sudo blueroute network leave`.",
+  },
+  session_not_allowed: {
+    title: "This session can't make BlueRoute changes",
+    help: "Remote desktop and SSH sessions can't make changes. Make the change at this computer itself, or in a terminal with sudo, for example `sudo blueroute network leave`.",
+  },
   export_failed: {
     title: "The support bundle could not be saved",
     help: "Check that your Downloads folder exists and has free space, then try again.",

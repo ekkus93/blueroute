@@ -33,7 +33,10 @@ pub struct ApiVersion {
 }
 
 impl ApiVersion {
-    pub const CURRENT: Self = Self { major: 1, minor: 9 };
+    pub const CURRENT: Self = Self {
+        major: 1,
+        minor: 10,
+    };
 
     pub const fn new(major: u16, minor: u16) -> Self {
         Self { major, minor }
@@ -82,6 +85,37 @@ pub const ADDRESS_CONFLICT_ERROR: &str = "org.blueroute.Error.AddressConflict";
 /// its control key did not match the one recorded for it, or it did not accept this node (API
 /// 1.8, RIG-12). It is not a local permission problem, so clients must not suggest PolicyKit.
 pub const PEER_AUTHENTICATION_ERROR: &str = "org.blueroute.Error.PeerAuthenticationFailed";
+/// Why PolicyKit refused a change (API 1.10). The daemon sends it as a second string after the
+/// message in its standard `org.freedesktop.DBus.Error.AccessDenied` reply, so older clients still
+/// classify the refusal by name and read the message; newer ones pick their own wording from it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuthorizationRefusal {
+    /// The password prompt was closed.
+    Dismissed,
+    /// A password was needed, but no prompt could be shown to this caller.
+    NoPrompt,
+    /// This session may not make changes at all (remote desktop and SSH under the shipped
+    /// policy).
+    NotAllowed,
+}
+
+impl AuthorizationRefusal {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Dismissed => "dismissed",
+            Self::NoPrompt => "no_prompt",
+            Self::NotAllowed => "not_allowed",
+        }
+    }
+
+    /// `None` for an unknown code, so a newer daemon's reason never breaks an older client.
+    pub fn parse(code: &str) -> Option<Self> {
+        [Self::Dismissed, Self::NoPrompt, Self::NotAllowed]
+            .into_iter()
+            .find(|refusal| refusal.as_str() == code)
+    }
+}
+
 /// Well-known root object path for the v1 daemon API.
 pub const DBUS_OBJECT_PATH: &str = "/org/blueroute/Service1";
 /// Well-known D-Bus interface for the v1 daemon API.

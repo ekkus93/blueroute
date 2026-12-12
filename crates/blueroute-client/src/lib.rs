@@ -962,6 +962,19 @@ impl ClientError {
 impl ClientError {
     /// The daemon's own explanation of a refused method call, if it gave one. It is untrusted
     /// text for display only (escape it before printing); classify with [`Self::kind`].
+    /// Why PolicyKit refused the request, when the daemon said (API 1.10): the second string of
+    /// its `AccessDenied` reply. `None` for any other failure, an older daemon, or an unknown code.
+    pub fn authorization_refusal(&self) -> Option<blueroute_protocol::AuthorizationRefusal> {
+        let Self::Bus(zbus::Error::MethodError(name, _, reply)) = self else {
+            return None;
+        };
+        if name.as_str() != "org.freedesktop.DBus.Error.AccessDenied" {
+            return None;
+        }
+        let (_, code): (String, String) = reply.body().deserialize().ok()?;
+        blueroute_protocol::AuthorizationRefusal::parse(&code)
+    }
+
     pub fn remote_message(&self) -> Option<&str> {
         match self {
             Self::Bus(zbus::Error::MethodError(_, Some(message), _)) => Some(message.as_str()),
@@ -1078,6 +1091,61 @@ mod error_class_tests {
         ] {
             assert!(!shows_no_owner(&transient), "{transient:?}");
         }
+    }
+
+    /// An error reply as the daemon would send it, decoded the way zbus hands it to a client:
+    /// the message alone, or the message and a refusal code.
+    fn reply_error(name: &str, message: &str, code: Option<&str>) -> ClientError {
+        let call = zbus::Message::method_call("/org/blueroute/Service1", "Request")
+            .unwrap()
+            .serial(std::num::NonZeroU32::new(7).unwrap())
+            .sender(":1.1")
+            .unwrap()
+            .build(&())
+            .unwrap();
+        let reply = zbus::Message::error(&call.header(), name).unwrap();
+        let reply = match code {
+            Some(code) => reply.build(&(message, code)),
+            None => reply.build(&(message,)),
+        }
+        .unwrap();
+        ClientError::Bus(zbus::Error::from(reply))
+    }
+
+    #[test]
+    fn a_refusal_code_is_read_only_from_access_denied_and_old_clients_still_see_the_message() {
+        use blueroute_protocol::AuthorizationRefusal;
+
+        let denied = "org.freedesktop.DBus.Error.AccessDenied";
+        for refusal in [
+            AuthorizationRefusal::Dismissed,
+            AuthorizationRefusal::NoPrompt,
+            AuthorizationRefusal::NotAllowed,
+        ] {
+            let error = reply_error(denied, "not allowed", Some(refusal.as_str()));
+            assert_eq!(error.authorization_refusal(), Some(refusal));
+            // What a client older than API 1.10 relies on is unchanged.
+            assert_eq!(error.kind(), ClientErrorKind::Authorization);
+            assert_eq!(error.remote_message(), Some("not allowed"));
+        }
+        // An older daemon, an unknown code, or another error name carries no refusal.
+        assert_eq!(
+            reply_error(denied, "old", None).authorization_refusal(),
+            None
+        );
+        assert_eq!(
+            reply_error(denied, "new", Some("from_the_future")).authorization_refusal(),
+            None
+        );
+        assert_eq!(
+            reply_error(
+                "org.freedesktop.DBus.Error.Failed",
+                "x",
+                Some("not_allowed")
+            )
+            .authorization_refusal(),
+            None
+        );
     }
 
     #[test]
