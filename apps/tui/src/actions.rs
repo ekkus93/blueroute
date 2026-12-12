@@ -14,7 +14,7 @@ use blueroute_client::{BlueRouteClient, ClientError, ClientErrorKind};
 use blueroute_core::DisplayName;
 use blueroute_protocol::{Command, Response};
 
-use crate::diagnostics::safe_field;
+use crate::diagnostics::{safe_field, safe_text};
 
 /// Longest daemon message shown in the status line.
 const MAX_REASON: usize = 300;
@@ -135,20 +135,20 @@ impl Action {
             ClientErrorKind::Authorization => {
                 // The daemon's words say whether the prompt was closed, could not be shown, or
                 // this session may not make changes; they are shown, never interpreted.
-                let said = reason.map_or_else(String::new, |reason| {
-                    format!("BlueRoute said: {reason}.\n\n")
-                });
-                Finished::failed(
-                    heading,
-                    "Not allowed",
-                    &format!(
-                        "{said}If you closed the password window, try again. In a remote desktop \
-                         or SSH session no password window can open: quit and run the app as an \
-                         administrator with `sudo blueroute-tui`, or make just this change with \
+                let help = match reason {
+                    Some(reason) => format!(
+                        "{}\n\nTo make this change, quit and run `sudo blueroute-tui`, or run \
                          `{}`.",
+                        sentence(&reason),
                         self.shell()
                     ),
-                )
+                    None => format!(
+                        "If you closed the password window, try again. In a remote desktop or SSH \
+                         session, quit and run `sudo blueroute-tui`, or run `{}`.",
+                        self.shell()
+                    ),
+                };
+                Finished::failed(heading, "Not allowed", &help)
             }
             ClientErrorKind::Unavailable => Finished::failed(
                 heading,
@@ -182,7 +182,7 @@ impl Action {
                          service logs."
                             .to_owned()
                     },
-                    |reason| format!("BlueRoute said: {reason}."),
+                    |reason| sentence(&reason),
                 ),
             ),
         }
@@ -191,12 +191,33 @@ impl Action {
 
 /// The daemon's own message for an operational refusal, made safe for the terminal.
 fn reason(error: &ClientError) -> Option<String> {
-    let message = error.remote_message()?;
-    let mut text: String = safe_field(message).chars().take(MAX_REASON).collect();
-    if message.chars().count() > MAX_REASON {
-        text.push('…');
+    readable(error.remote_message()?)
+}
+
+/// The daemon's message as a sentence: its own words after the
+/// "… denied for BlueRoute operation x:" prefix, capitalised, made safe for the terminal.
+/// Display only; nothing is decided from the text.
+fn readable(message: &str) -> Option<String> {
+    let words = match message.split_once(": ") {
+        Some((prefix, rest)) if prefix.contains("BlueRoute operation") => rest,
+        _ => message,
     }
-    Some(text)
+    .trim();
+    let mut chars = words.chars();
+    let first = chars.next()?;
+    Some(safe_text(
+        &format!("{}{}", first.to_uppercase(), chars.as_str()),
+        MAX_REASON,
+    ))
+}
+
+/// End a sentence with one full stop.
+fn sentence(text: &str) -> String {
+    if text.ends_with(['.', '…', '!', '?']) {
+        text.to_owned()
+    } else {
+        format!("{text}.")
+    }
 }
 
 async fn perform(action: &Action) -> Finished {
@@ -298,24 +319,22 @@ mod tests {
             Action::Rename(named("kawa")).done(),
             "This computer is now “kawa”."
         );
-        let refused = problem(
-            Action::Leave("Rig".to_owned()).failure(
-                ClientErrorKind::Authorization,
-                Some(
-                    "authorization denied for BlueRoute operation leave_network: this session may \
-                  not make BlueRoute changes"
-                        .to_owned(),
-                ),
+        let refused = problem(Action::Leave("Rig".to_owned()).failure(
+            ClientErrorKind::Authorization,
+            readable(
+                "authorization denied for BlueRoute operation leave_network: this session may \
+                     not make BlueRoute changes",
             ),
-        );
+        ));
         assert_eq!(refused.heading, "Could not leave the network");
         assert_eq!(refused.title, "Not allowed");
         assert!(
             refused
                 .help
-                .contains("BlueRoute said: authorization denied"),
+                .starts_with("This session may not make BlueRoute changes.\n\nTo make"),
             "{refused:?}"
         );
+        assert!(!refused.help.contains("closed the password window"));
         assert!(refused.help.contains("sudo blueroute-tui"));
         assert!(refused.help.contains("sudo blueroute network leave"));
         let refused = problem(
@@ -329,9 +348,15 @@ mod tests {
         );
         let failed = problem(Action::Retry.failure(
             ClientErrorKind::Operational,
-            Some("not a joined client".to_owned()),
+            readable("not a joined client"),
         ));
-        assert_eq!(failed.help, "BlueRoute said: not a joined client.");
+        assert_eq!(failed.help, "Not a joined client.");
+        // The whole reason fits: no 120-character cut.
+        let long = format!(
+            "authorization denied for BlueRoute operation x: {}",
+            "a".repeat(200)
+        );
+        assert_eq!(readable(&long).unwrap(), format!("A{}", "a".repeat(199)));
         assert!(Action::Retry.progress().contains("password window"));
         assert!(
             !Action::SaveBundle(PathBuf::new())

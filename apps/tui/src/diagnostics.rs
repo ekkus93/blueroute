@@ -7,9 +7,14 @@ const MAX_ROWS: usize = 8;
 const MAX_FIELD_CHARS: usize = 120;
 
 pub(crate) fn safe_field(value: &str) -> String {
+    safe_text(value, MAX_FIELD_CHARS)
+}
+
+/// Like `safe_field`, with its own length cap.
+pub(crate) fn safe_text(value: &str, max_chars: usize) -> String {
     let mut result = String::new();
     for (index, ch) in value.chars().enumerate() {
-        if index >= MAX_FIELD_CHARS {
+        if index >= max_chars {
             result.push_str("...[truncated]");
             break;
         }
