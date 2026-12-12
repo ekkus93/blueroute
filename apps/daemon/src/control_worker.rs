@@ -300,7 +300,10 @@ pub fn spawn_daemon_control_worker_with_peers(
     })
 }
 
-fn control_setup(network: NetworkId, capabilities: NodeCapabilities) -> ApprovedControlSetup {
+pub(crate) fn control_setup(
+    network: NetworkId,
+    capabilities: NodeCapabilities,
+) -> ApprovedControlSetup {
     // This Active clock is advanced by the verified inbound frame reader.
     // Its 30-second idle expiry is never refreshed by an empty socket poll.
     let mut active_deadline = ConnectionDeadline::new(0);

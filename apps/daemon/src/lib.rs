@@ -12,6 +12,8 @@ mod client_reconcile;
 mod client_reconnect;
 mod client_record;
 mod client_runtime;
+#[cfg(test)]
+mod closure_tests;
 mod control_listener;
 mod control_supervisor;
 mod control_tls;
