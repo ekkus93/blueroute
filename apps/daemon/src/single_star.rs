@@ -16,8 +16,8 @@ use blueroute_core::{
     ensure_ipv4_segment_available,
 };
 use blueroute_linux::{
-    ActiveIpv4Prefix, BluetoothBackend, BluezBackend, InterfaceAddress, IpNetworkBackend,
-    IpNetworkObservationBackend, NetworkAdvertisement, NetworkInterfaceHandle,
+    ActiveIpv4Prefix, AdapterHandle, BluetoothBackend, BluezBackend, InterfaceAddress,
+    IpNetworkBackend, IpNetworkObservationBackend, NetworkAdvertisement, NetworkInterfaceHandle,
     NetworkManagerBackend, NetworkMembershipStore, NetworkStateBackend, PanBackend,
 };
 use blueroute_protocol::{DiagnosticInterface, NetworkSummary};
@@ -207,6 +207,153 @@ pub(crate) fn host_repairs_after_restart(
     })
 }
 
+/// The BlueZ operations the running host repair needs, so its sequencing is tested without BlueZ.
+trait HostBluetooth: Sync {
+    type Advertisement: Clone + Send;
+
+    fn nap_service_listed<'a>(
+        &'a self,
+        adapter: &'a AdapterHandle,
+    ) -> NetworkOperationFuture<'a, bool>;
+    fn stop_advertisement(
+        &self,
+        advertisement: Self::Advertisement,
+    ) -> NetworkOperationFuture<'_, ()>;
+    fn release_nap(&self, adapter: AdapterHandle) -> NetworkOperationFuture<'_, ()>;
+    fn select_adapter(&self) -> NetworkOperationFuture<'_, AdapterHandle>;
+    fn register_nap(
+        &self,
+        adapter: AdapterHandle,
+        bridge: NetworkInterfaceHandle,
+    ) -> NetworkOperationFuture<'_, ()>;
+    fn start_advertisement(
+        &self,
+        adapter: AdapterHandle,
+        network: NetworkId,
+    ) -> NetworkOperationFuture<'_, Self::Advertisement>;
+}
+
+impl HostBluetooth for BluezBackend {
+    type Advertisement = NetworkAdvertisement;
+
+    fn nap_service_listed<'a>(
+        &'a self,
+        adapter: &'a AdapterHandle,
+    ) -> NetworkOperationFuture<'a, bool> {
+        Box::pin(BluezBackend::nap_service_listed(self, adapter))
+    }
+
+    fn stop_advertisement(
+        &self,
+        advertisement: NetworkAdvertisement,
+    ) -> NetworkOperationFuture<'_, ()> {
+        Box::pin(self.stop_network_advertisement(advertisement))
+    }
+
+    fn release_nap(&self, adapter: AdapterHandle) -> NetworkOperationFuture<'_, ()> {
+        Box::pin(async move { PanBackend::stop_nap(self, adapter).await })
+    }
+
+    fn select_adapter(&self) -> NetworkOperationFuture<'_, AdapterHandle> {
+        Box::pin(select_powered_adapter(self))
+    }
+
+    fn register_nap(
+        &self,
+        adapter: AdapterHandle,
+        bridge: NetworkInterfaceHandle,
+    ) -> NetworkOperationFuture<'_, ()> {
+        Box::pin(async move {
+            PanBackend::start_nap(self, adapter, bridge)
+                .await
+                .map(|_| ())
+        })
+    }
+
+    fn start_advertisement(
+        &self,
+        adapter: AdapterHandle,
+        network: NetworkId,
+    ) -> NetworkOperationFuture<'_, NetworkAdvertisement> {
+        Box::pin(self.start_network_advertisement(adapter, network))
+    }
+}
+
+/// What the running host has registered with BlueZ.
+#[derive(Clone)]
+struct BluetoothHosting<A> {
+    adapter: AdapterHandle,
+    advertisement: A,
+    /// Whether `advertisement` is registered now (BR-03).
+    advertised: bool,
+    bluez_owner: Option<String>,
+}
+
+/// Bring the NAP registration and the discovery advertisement back after a BlueZ restart
+/// (`owner_changed`), after the adapter lost them while BlueZ kept running (RIG-26), or because an
+/// earlier repair registered the NAP but could not activate the advertisement (BR-03). Returns the
+/// state reached, even when a step failed, and whether anything was redone. The caller keeps that
+/// state, so the next pass resumes at the step that failed: a NAP now listed on the adapter must
+/// not be taken for a complete host while the advertisement is missing.
+async fn reassert_bluetooth<B: HostBluetooth>(
+    bluez: &B,
+    network: NetworkId,
+    bridge: &NetworkInterfaceHandle,
+    hosting: &BluetoothHosting<B::Advertisement>,
+    owner_changed: bool,
+    current_owner: Option<String>,
+) -> (BluetoothHosting<B::Advertisement>, Result<bool, CoreError>) {
+    let mut state = hosting.clone();
+    let adapter_replaced = if owner_changed {
+        false
+    } else {
+        match bluez.nap_service_listed(&state.adapter).await {
+            Ok(listed) => !listed,
+            Err(error) => return (state, Err(error)),
+        }
+    };
+    if !owner_changed && !adapter_replaced && state.advertised {
+        return (state, Ok(false));
+    }
+    // The old advertisement object may still be exported on our connection; BlueZ no longer knows
+    // it (DoesNotExist is tolerated), so remove it before adding again.
+    if let Err(error) = bluez.stop_advertisement(state.advertisement.clone()).await {
+        return (state, Err(error));
+    }
+    if owner_changed || adapter_replaced {
+        state.advertised = false;
+        if adapter_replaced {
+            // Same BlueZ, so the NAP is still recorded as ours and `start_nap` would skip it.
+            // Unregistering what BlueZ no longer has only clears that record.
+            if let Err(error) = bluez.release_nap(state.adapter.clone()).await {
+                return (state, Err(error));
+            }
+        }
+        let adapter = match bluez.select_adapter().await {
+            Ok(adapter) => adapter,
+            Err(error) => return (state, Err(error)),
+        };
+        // `start_nap` registers again because the BlueZ owner changed.
+        if let Err(error) = bluez.register_nap(adapter.clone(), bridge.clone()).await {
+            return (state, Err(error));
+        }
+        // The NAP is registered on this owner and adapter whatever the advertisement does next.
+        state.adapter = adapter;
+        state.bluez_owner = current_owner;
+    }
+    match bluez
+        .start_advertisement(state.adapter.clone(), network)
+        .await
+    {
+        Ok(advertisement) => {
+            state.advertisement = advertisement;
+            state.advertised = true;
+            (state, Ok(true))
+        }
+        Err(error) => (state, Err(error)),
+    }
+}
+
 /// How long a host operation waits for another one to finish before failing (RIG-01).
 const HOST_TRANSITION_WAIT: Duration = Duration::from_secs(10);
 const HOST_TRANSITION_POLL: Duration = Duration::from_millis(20);
@@ -226,6 +373,10 @@ struct ActiveLinuxStarHost {
     address: InterfaceAddress,
     adapter: blueroute_linux::AdapterHandle,
     advertisement: NetworkAdvertisement,
+    /// Whether `advertisement` is registered with BlueZ now. A repair that re-registered the NAP
+    /// but could not activate the advertisement leaves this `false`, so the next pass retries the
+    /// advertisement alone instead of finding the NAP listed and reporting a healthy host (BR-03).
+    advertised: bool,
     bluez: BluezBackend,
     network_backend: NetworkManagerBackend,
     /// Service instances the registrations were made with (see `host_repairs_after_restart`).
@@ -483,6 +634,7 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                 address,
                 adapter,
                 advertisement,
+                advertised: true,
                 bluez,
                 network_backend,
                 bluez_owner,
@@ -562,17 +714,6 @@ impl StarHostRuntime for LinuxStarHostRuntime {
             {
                 repair.network = true;
             }
-            // RIG-26: an adapter that went away and came back (unplugged, driver reloaded) lost
-            // the NAP registration and the advertisement while BlueZ kept running, so the owner
-            // check above cannot see it; the adapter no longer lists the NAP service.
-            let adapter_replaced =
-                !repair.bluetooth && !active.bluez.nap_service_listed(&active.adapter).await?;
-            if adapter_replaced {
-                repair.bluetooth = true;
-            }
-            if repair == HostRepair::default() {
-                return Ok(false);
-            }
             let mut repaired = active.clone();
             if repair.network {
                 // Both are idempotent and touch only this network's owned bridge and address.
@@ -586,42 +727,42 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                     .await?;
                 repaired.network_manager_owner = current_network_manager;
             }
-            if repair.bluetooth {
-                // The old advertisement object is still exported on our connection; BlueZ no
-                // longer knows it (DoesNotExist is tolerated), so remove it before re-adding.
-                active
-                    .bluez
-                    .stop_network_advertisement(active.advertisement.clone())
-                    .await?;
-                if adapter_replaced {
-                    // Same BlueZ, so the NAP is still recorded as ours and `start_nap` would
-                    // skip it. Unregistering what BlueZ no longer has only clears that record.
-                    active.bluez.stop_nap(active.adapter.clone()).await?;
+            let hosting = BluetoothHosting {
+                adapter: active.adapter.clone(),
+                advertisement: active.advertisement.clone(),
+                advertised: active.advertised,
+                bluez_owner: active.bluez_owner.clone(),
+            };
+            let (hosting, bluetooth) = reassert_bluetooth(
+                &active.bluez,
+                network,
+                &active.bridge,
+                &hosting,
+                repair.bluetooth,
+                current_bluez,
+            )
+            .await;
+            let repaired_bluetooth = bluetooth.as_ref().is_ok_and(|changed| *changed);
+            repaired.adapter = hosting.adapter;
+            repaired.advertisement = hosting.advertisement;
+            repaired.advertised = hosting.advertised;
+            repaired.bluez_owner = hosting.bluez_owner;
+            // Keep what was repaired even when a later step failed, so the next pass resumes there.
+            let repaired_anything = repair.network || repaired_bluetooth;
+            if repaired_anything || bluetooth.is_err() {
+                let mut slot = self.active.lock().map_err(lock_error)?;
+                match slot.as_ref() {
+                    Some(current) if current.network == network => *slot = Some(repaired),
+                    _ => {
+                        return Err(CoreError::new(
+                            ErrorKind::InvalidState,
+                            "BlueRoute host runtime changed unexpectedly during repair",
+                        ));
+                    }
                 }
-                let adapter = select_powered_adapter(&active.bluez).await?;
-                // `start_nap` registers again because the BlueZ owner changed.
-                active
-                    .bluez
-                    .start_nap(adapter.clone(), active.bridge.clone())
-                    .await?;
-                repaired.advertisement = active
-                    .bluez
-                    .start_network_advertisement(adapter.clone(), network)
-                    .await?;
-                repaired.adapter = adapter;
-                repaired.bluez_owner = current_bluez;
             }
-            let mut slot = self.active.lock().map_err(lock_error)?;
-            match slot.as_ref() {
-                Some(current) if current.network == network => {
-                    *slot = Some(repaired);
-                    Ok(true)
-                }
-                _ => Err(CoreError::new(
-                    ErrorKind::InvalidState,
-                    "BlueRoute host runtime changed unexpectedly during repair",
-                )),
-            }
+            bluetooth?;
+            Ok(repaired_anything)
         })
     }
 
@@ -3028,5 +3169,168 @@ mod tests {
             assert_eq!(created, published == Some(true), "published {published:?}");
             assert_eq!(fx.runtime.starts(), usize::from(created));
         });
+    }
+
+    /// BR-03: a BlueZ stand-in whose NAP and advertisement steps can be made to fail.
+    mod host_bluetooth {
+        use super::*;
+
+        #[derive(Default)]
+        struct State {
+            /// What the adapter lists: the NAP service.
+            nap_listed: bool,
+            /// What BlueZ has registered: the discovery advertisement (a generation number).
+            advertised: Option<u32>,
+            fail_advertisement: bool,
+            registrations: u32,
+            log: Vec<&'static str>,
+        }
+
+        #[derive(Default)]
+        struct FakeBluez(Mutex<State>);
+
+        impl HostBluetooth for FakeBluez {
+            type Advertisement = u32;
+
+            fn nap_service_listed<'a>(
+                &'a self,
+                _adapter: &'a AdapterHandle,
+            ) -> NetworkOperationFuture<'a, bool> {
+                Box::pin(async move { Ok(self.0.lock().unwrap().nap_listed) })
+            }
+
+            fn stop_advertisement(&self, _advertisement: u32) -> NetworkOperationFuture<'_, ()> {
+                Box::pin(async move {
+                    let mut state = self.0.lock().unwrap();
+                    state.log.push("stop advertisement");
+                    state.advertised = None;
+                    Ok(())
+                })
+            }
+
+            fn release_nap(&self, _adapter: AdapterHandle) -> NetworkOperationFuture<'_, ()> {
+                Box::pin(async move {
+                    let mut state = self.0.lock().unwrap();
+                    state.log.push("stop nap");
+                    state.nap_listed = false;
+                    Ok(())
+                })
+            }
+
+            fn select_adapter(&self) -> NetworkOperationFuture<'_, AdapterHandle> {
+                Box::pin(async move { Ok(AdapterHandle::new("/org/bluez/hci0").unwrap()) })
+            }
+
+            fn register_nap(
+                &self,
+                _adapter: AdapterHandle,
+                _bridge: NetworkInterfaceHandle,
+            ) -> NetworkOperationFuture<'_, ()> {
+                Box::pin(async move {
+                    let mut state = self.0.lock().unwrap();
+                    state.log.push("start nap");
+                    state.nap_listed = true;
+                    Ok(())
+                })
+            }
+
+            fn start_advertisement(
+                &self,
+                _adapter: AdapterHandle,
+                _network: NetworkId,
+            ) -> NetworkOperationFuture<'_, u32> {
+                Box::pin(async move {
+                    let mut state = self.0.lock().unwrap();
+                    state.log.push("start advertisement");
+                    if state.fail_advertisement {
+                        return Err(CoreError::new(ErrorKind::BluezUnavailable, "injected"));
+                    }
+                    state.registrations += 1;
+                    state.advertised = Some(state.registrations);
+                    Ok(state.registrations)
+                })
+            }
+        }
+
+        fn healthy() -> BluetoothHosting<u32> {
+            BluetoothHosting {
+                adapter: AdapterHandle::new("/org/bluez/hci0").unwrap(),
+                advertisement: 0,
+                advertised: true,
+                bluez_owner: Some(":1.10".to_owned()),
+            }
+        }
+
+        fn pass(
+            bluez: &FakeBluez,
+            hosting: &BluetoothHosting<u32>,
+            owner_changed: bool,
+        ) -> (BluetoothHosting<u32>, Result<bool, CoreError>) {
+            let bridge = NetworkInterfaceHandle::new("brb-94bd7e05").unwrap();
+            futures_lite::future::block_on(reassert_bluetooth(
+                bluez,
+                NetworkId::from_bytes([0x61; 16]),
+                &bridge,
+                hosting,
+                owner_changed,
+                Some(":1.22".to_owned()),
+            ))
+        }
+
+        /// The adapter returned (same BlueZ owner and adapter path), the NAP registers again,
+        /// then the advertisement fails: it must be retried, not forgotten because the NAP is
+        /// listed again.
+        #[test]
+        fn a_failed_advertisement_after_nap_repair_is_retried_and_never_reads_as_healthy() {
+            let bluez = FakeBluez::default();
+            bluez.0.lock().unwrap().fail_advertisement = true;
+
+            let (hosting, first) = pass(&bluez, &healthy(), false);
+            first.unwrap_err();
+            assert!(bluez.0.lock().unwrap().nap_listed, "NAP registered");
+            assert!(!hosting.advertised, "the host is not complete");
+
+            // The next pass sees the NAP listed on an unchanged owner, still not a healthy host.
+            let (hosting, second) = pass(&bluez, &hosting, false);
+            second.unwrap_err();
+            assert!(!hosting.advertised);
+            assert_eq!(bluez.0.lock().unwrap().advertised, None);
+
+            // BlueZ accepts the advertisement again: discoverability returns, NAP untouched.
+            bluez.0.lock().unwrap().fail_advertisement = false;
+            bluez.0.lock().unwrap().log.clear();
+            let (hosting, third) = pass(&bluez, &hosting, false);
+            assert!(third.unwrap(), "repair reported");
+            assert!(hosting.advertised);
+            assert!(bluez.0.lock().unwrap().advertised.is_some());
+            assert!(!bluez.0.lock().unwrap().log.contains(&"start nap"));
+
+            // Fully repaired: nothing more to do.
+            let (_, last) = pass(&bluez, &hosting, false);
+            assert!(!last.unwrap());
+        }
+
+        #[test]
+        fn a_bluez_restart_with_a_failed_advertisement_resumes_without_a_second_nap() {
+            let bluez = FakeBluez::default();
+            bluez.0.lock().unwrap().fail_advertisement = true;
+            let (hosting, first) = pass(&bluez, &healthy(), true);
+            first.unwrap_err();
+            // The owner is recorded once the NAP is registered on it.
+            assert_eq!(hosting.bluez_owner.as_deref(), Some(":1.22"));
+            bluez.0.lock().unwrap().fail_advertisement = false;
+            let (hosting, second) = pass(&bluez, &hosting, false);
+            assert!(second.unwrap());
+            assert!(hosting.advertised);
+            let nap_starts = bluez
+                .0
+                .lock()
+                .unwrap()
+                .log
+                .iter()
+                .filter(|step| **step == "start nap")
+                .count();
+            assert_eq!(nap_starts, 1);
+        }
     }
 }
