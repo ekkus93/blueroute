@@ -8,5 +8,6 @@ Depends: dbus, bluez, network-manager, polkitd, systemd
 Description: Bluetooth PAN network management for Linux
  BlueRoute creates managed IPv4 networks over compatible Bluetooth PAN
  adapters. The daemon owns privileged networking operations; its command
- line client and read-only terminal app (blueroute-tui) run as the invoking
- user. The desktop app is in the separate blueroute-desktop package.
+ line client and terminal app (blueroute-tui) run as the invoking user and
+ ask the daemon for every change, which PolicyKit authorizes. The desktop
+ app is in the separate blueroute-desktop package.

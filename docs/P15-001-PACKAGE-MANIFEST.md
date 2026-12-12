@@ -8,7 +8,7 @@ This manifest defines the `blueroute` and `blueroute-desktop` binary package lay
 | --- | --- | --- | --- |
 | `target/release/blueroute-daemon` | `/usr/libexec/blueroute/blueroute-daemon` | `root:root`, `0755` | Privileged system D-Bus daemon. |
 | `target/release/blueroute` | `/usr/bin/blueroute` | `root:root`, `0755` | Unprivileged CLI client. |
-| `target/release/blueroute-tui` | `/usr/bin/blueroute-tui` | `root:root`, `0755` | Read-only full-screen terminal client (shipped since 2026-11-12). |
+| `target/release/blueroute-tui` | `/usr/bin/blueroute-tui` | `root:root`, `0755` | Full-screen terminal client (shipped since 2026-11-12; since 2026-12-11 it makes the desktop app's four changes, each authorized by PolicyKit). |
 | `packaging/systemd/blueroute.service` | `/usr/lib/systemd/system/blueroute.service` | `root:root`, `0644` | Root service, journald output, systemd-managed state/runtime directories. |
 | `packaging/dbus/org.blueroute.Service1.conf` | `/usr/share/dbus-1/system.d/org.blueroute.Service1.conf` | `root:root`, `0644` | Root-only service-name ownership and local client method-call policy. |
 | `packaging/polkit/org.blueroute.policy` | `/usr/share/polkit-1/actions/org.blueroute.policy` | `root:root`, `0644` | Explicit administrator authorization for mutations. |
