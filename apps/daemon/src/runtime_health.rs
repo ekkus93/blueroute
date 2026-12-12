@@ -3,6 +3,10 @@
 //! The capability probe is read-only. When given the network operations, each tick also
 //! re-asserts a persisted hosted network from observed service state (P13-001/002/003); it
 //! never infers authenticated peer state. Joined clients are the reconnector's job (P6-010).
+//!
+//! The check is one long-running desired-vs-observed loop (P13-001): it runs as soon as BlueZ or
+//! NetworkManager restarts or reports a change that could affect the host (see
+//! `watch_host_changes`), and every `HEALTH_RECHECK_INTERVAL` in case a notice is lost.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
@@ -16,6 +20,38 @@ use futures_lite::future;
 use crate::{DaemonService, NetworkOperations};
 
 const HEALTH_RECHECK_INTERVAL: Duration = Duration::from_secs(15);
+
+/// How long a burst of change notices is gathered before one check is asked for: a service
+/// restart or a profile edit sends many signals, and they need one check, not one each.
+pub const HOST_CHANGE_SETTLE: Duration = Duration::from_secs(1);
+
+/// Where change notices come from: `blueroute_linux::HostChanges` in the daemon, a fake in tests.
+pub trait HostChangeSource {
+    /// Wait for the next change that counts.
+    fn next_change(&mut self) -> Result<(), CoreError>;
+    /// Drop the notices already delivered.
+    fn drain(&mut self) -> Result<(), CoreError>;
+}
+
+/// Ask for one host check per burst of change notices, until the subscription fails. A notice
+/// only wakes the check early; what the check does still comes from observing the services, so
+/// a lost, late or forged-looking notice cannot change the outcome, only its timing.
+pub fn watch_host_changes(
+    source: &mut dyn HostChangeSource,
+    wake: &dyn Fn(),
+    settle: Duration,
+) -> CoreError {
+    loop {
+        if let Err(error) = source.next_change() {
+            return error;
+        }
+        thread::sleep(settle);
+        if let Err(error) = source.drain() {
+            return error;
+        }
+        wake();
+    }
+}
 
 /// Convert only locally probed Linux metadata into the shared diagnostic
 /// representation. No remote peer claim or previously cached adapter is used.
@@ -183,6 +219,48 @@ fn health_for_support(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Notices in bursts: each inner list arrives together, then the source waits for the next.
+    struct Bursts {
+        bursts: std::collections::VecDeque<usize>,
+        pending: usize,
+        drained: usize,
+    }
+
+    impl HostChangeSource for Bursts {
+        fn next_change(&mut self) -> Result<(), CoreError> {
+            match self.bursts.pop_front() {
+                Some(count) => {
+                    self.pending = count - 1;
+                    Ok(())
+                }
+                None => Err(CoreError::new(
+                    blueroute_core::ErrorKind::Internal,
+                    "a change notice subscription ended",
+                )),
+            }
+        }
+
+        fn drain(&mut self) -> Result<(), CoreError> {
+            self.drained += self.pending;
+            self.pending = 0;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn each_burst_of_change_notices_asks_for_one_host_check_until_the_subscription_ends() {
+        let mut source = Bursts {
+            bursts: [5, 1, 3].into(),
+            pending: 0,
+            drained: 0,
+        };
+        let wakes = std::cell::Cell::new(0);
+        let error = watch_host_changes(&mut source, &|| wakes.set(wakes.get() + 1), Duration::ZERO);
+        assert_eq!(wakes.get(), 3, "one check per burst");
+        assert_eq!(source.drained, 4 + 2, "the rest of each burst is dropped");
+        assert_eq!(error.message(), "a change notice subscription ended");
+    }
     use blueroute_core::{CapabilitySource, NodeId, Sourced};
     use blueroute_protocol::DiagnosticAdapter;
 

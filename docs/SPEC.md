@@ -702,6 +702,8 @@ BlueRoute must expect:
 
 Recovery should reconcile desired state against observed BlueZ, network-manager, interface, address, and route state rather than assume prior commands succeeded.
 
+While the daemon runs this is one long-running loop (P13-001). The host check (re-assert a persisted hosted network from observation) runs as soon as BlueZ or NetworkManager restarts (its bus name changes owner) or reports a change that could affect the host: a NetworkManager profile, device, address or active connection, or a Bluetooth adapter changing, appearing or going away. A burst of notices is gathered for one second and asks for one check. It also runs every 15 seconds, and after waking from sleep, so nothing depends on a notice arriving: a notice only changes when the check runs, never what it decides. Signals about remote Bluetooth devices (headphones, scan results) and from senders that do not own the service's name are ignored. A joined computer's supervisor follows its own link the same way (RIG-27, RIG-28). A single star applies no routes; a routed topology (P8) must add its route state to this loop.
+
 Retries must be bounded with backoff and retryability classification.
 
 ## 22. Future Internet gateway extension

@@ -31,6 +31,7 @@ dbus-run-session -- cargo test -p <pkg> --test <file> --locked -- --ignored --ex
 - `-p blueroute-linux --test sleep_watch` (all its tests: `-- --ignored`; a stand-in logind on the private session bus)
 - `-p blueroute-linux --test nm_changes` (all its tests: `-- --ignored`; a stand-in NetworkManager on the private session bus)
 - `-p blueroute-linux --test bluez_link_changes` (all its tests: `-- --ignored`; a stand-in BlueZ on the private session bus)
+- `-p blueroute-linux --test host_changes` (all its tests: `-- --ignored`; stand-in BlueZ and NetworkManager on the private session bus)
 
 Desktop frontend checks (run in `apps/desktop`, also in CI): `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
 

@@ -2,20 +2,21 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use blueroute_core::CoreError;
 use blueroute_core::{DaemonConfig, HealthLevel, MembershipRole};
 use blueroute_daemon::{
     AuthenticatedControlPeers, CLEANUP_BOUND, ClientReconnector, ClientRecordStore,
     ControlTlsIdentityStore, DaemonService, DeviceNameStore, DurablePeerTrustOperations,
-    EXPERIMENTAL_JOIN, JoinControlConfig, NetworkOperations, PeerPinStore,
-    PendingHostCommitAuthorization, PendingJoinOperations, PendingJoinStore, ReconnectPolicy,
-    RemovalPaths, SingleStarNetworkOperations, SystemClientLeave,
+    EXPERIMENTAL_JOIN, HOST_CHANGE_SETTLE, HostChangeSource, JoinControlConfig, NetworkOperations,
+    PeerPinStore, PendingHostCommitAuthorization, PendingJoinOperations, PendingJoinStore,
+    ReconnectPolicy, RemovalPaths, SingleStarNetworkOperations, SystemClientLeave,
     TransactionalJoinNetworkOperations, acquire_instance_lock, cleanup_failure_text,
     cleanup_outcome, current_network, removal_pending, run_removal_cleanup,
     spawn_daemon_control_worker_with_peers, spawn_daemon_runtime_worker, spawn_state_publisher,
-    system_diagnostics_from_report,
+    system_diagnostics_from_report, watch_host_changes,
 };
 use blueroute_linux::{
-    NetworkMembershipStore, NodeIdentityStore, SleepWatch, SystemCapabilityProbe,
+    HostChanges, NetworkMembershipStore, NodeIdentityStore, SleepWatch, SystemCapabilityProbe,
     SystemSupportLevel,
 };
 use blueroute_protocol::session::ControlSessionRegistry;
@@ -309,9 +310,62 @@ async fn run() -> Result<(), Box<dyn Error>> {
         startup_reconciled,
         Some(host_check),
     )?;
+    spawn_host_change_watch(health_worker.waker())?;
     spawn_resume_watch(health_worker.waker(), client_reconnector)?;
 
     future::pending::<()>().await;
+    Ok(())
+}
+
+struct SystemHostChanges(HostChanges);
+
+impl HostChangeSource for SystemHostChanges {
+    fn next_change(&mut self) -> Result<(), CoreError> {
+        future::block_on(self.0.next_change())
+    }
+
+    fn drain(&mut self) -> Result<(), CoreError> {
+        self.0.drain()
+    }
+}
+
+/// The longest wait before subscribing again after the change notices stopped.
+const HOST_CHANGES_MAX_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Run the host check as soon as BlueZ or NetworkManager restarts or reports a change, instead
+/// of at the next 15-second tick (P13-001). If the subscription fails it is made again with a
+/// growing wait; the timer alone still recovers meanwhile, so nothing depends on a notice.
+fn spawn_host_change_watch(health_check: Option<std::thread::Thread>) -> std::io::Result<()> {
+    let Some(check) = health_check else {
+        return Ok(());
+    };
+    std::thread::Builder::new()
+        .name("blueroute-host-changes".to_owned())
+        .spawn(move || {
+            let mut retry = std::time::Duration::from_secs(1);
+            let mut reported = false;
+            loop {
+                match future::block_on(HostChanges::connect_system()) {
+                    Ok(changes) => {
+                        retry = std::time::Duration::from_secs(1);
+                        reported = false;
+                        let error = watch_host_changes(
+                            &mut SystemHostChanges(changes),
+                            &|| check.unpark(),
+                            HOST_CHANGE_SETTLE,
+                        );
+                        eprintln!("BlueRoute stopped receiving change notices: {error}");
+                    }
+                    Err(error) if !reported => {
+                        reported = true;
+                        eprintln!("BlueRoute is not receiving change notices: {error}");
+                    }
+                    Err(_) => {}
+                }
+                std::thread::sleep(retry);
+                retry = (retry * 2).min(HOST_CHANGES_MAX_RETRY);
+            }
+        })?;
     Ok(())
 }
 

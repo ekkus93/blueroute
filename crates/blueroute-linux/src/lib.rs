@@ -87,7 +87,7 @@ pub use bnep::{
     BNEP_ROLE_NAP, BnepControl, BnepSession, BridgedClient, KernelBnep, bridged_clients,
     disconnect_bridged_clients, end_client_sessions,
 };
-pub use bus_changes::{BluezLinkChanges, NetworkManagerChanges};
+pub use bus_changes::{BluezLinkChanges, HostChanges, NetworkManagerChanges};
 pub use capability_report::{
     BluetoothControllerReport, CapabilityDiagnostic, CapabilityDiagnosticLevel,
     RuntimePrerequisite, SystemCapabilityProbe, SystemCapabilityReport, SystemSupportLevel,
