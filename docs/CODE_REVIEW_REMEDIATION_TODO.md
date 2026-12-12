@@ -431,6 +431,27 @@ link loss found eight more defects, all fixed and verified on the rig; see
 - [x] **RIG-26:** A host re-registers its NAP and advertisement after its adapter is unplugged and
   replugged.
 
+Code review of the 2026-12-11 commits (`29d94c9~1..447ae4f`), findings checked against the code:
+
+- [x] **RV-01:** A host leave whose client disconnect fails keeps the address and the bridge, so a
+  retry can still prove the stuck client is ours (it used to remove the bridge anyway, leaving the
+  client attached for good).
+- [x] **RV-02:** Host teardown disconnects every client through BlueZ before ending any kernel
+  session, tries every client even when one fails, and keeps the kernel session of a client BlueZ
+  could not drop, so a retry finds it. Rechecked on the rig: a plain client of droog3 dropped on
+  both ends 2.75 s after `network leave`, with nothing left behind.
+- [x] **RV-03:** A client that leaves by itself during host teardown no longer aborts it; its
+  vanished session counts as gone and the other clients are still disconnected.
+- [x] **RV-04:** The support bundle replaces a display name wherever it appears, including error
+  text, not only in its own field (names under three characters stay field-only).
+- [ ] **RV-05:** One stalled incoming control connection must not freeze the host's control
+  worker for the 15 s handshake budget (RIG-13): run the TLS and Hello exchange off the worker
+  thread.
+- [x] **RV-06:** The support bundle takes a separated hardware address of six or more pairs whole
+  (an EUI-64 kept its last two bytes) and keeps a `git describe` hash in a version.
+- [x] **RV-07:** SPEC and the API docs say a revoked peer's live host session ends within about a
+  second (the RIG-20 supervision interval), not on every tick.
+
 ## CR-CLOSEOUT — Review all findings and reconcile original gates
 
 - [x] **CR-CLOSEOUT-01:** Review each F1–F8 fix against the companion specification, original

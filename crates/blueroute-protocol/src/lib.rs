@@ -154,7 +154,9 @@ pub struct DiagnosticSnapshot {
     pub topology: Option<DiagnosticTopology>,
     /// Hosting only (API 1.4): peers with a live control session on this host, each one
     /// authenticated by its pinned TLS key, the exporter-bound Hello and current durable approval
-    /// (rechecked every supervision tick). `None` when this daemon runs no host control worker.
+    /// (rechecked about once a second, so a `ForgetPeer` or a leave ends a live session and drops
+    /// it from this list within about a second). `None` when this daemon runs no host control
+    /// worker.
     /// This counts control sessions, not observed PANU links, and is not a radio capacity.
     #[serde(default)]
     pub authenticated_control_peers: Option<Vec<NodeId>>,

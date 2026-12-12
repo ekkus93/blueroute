@@ -84,7 +84,8 @@ where
 
 pub use bluez::BluezBackend;
 pub use bnep::{
-    BNEP_ROLE_NAP, BnepControl, BnepSession, BridgedClient, KernelBnep, disconnect_bridged_clients,
+    BNEP_ROLE_NAP, BnepControl, BnepSession, BridgedClient, KernelBnep, bridged_clients,
+    disconnect_bridged_clients, end_client_sessions,
 };
 pub use bus_changes::{BluezLinkChanges, NetworkManagerChanges};
 pub use capability_report::{

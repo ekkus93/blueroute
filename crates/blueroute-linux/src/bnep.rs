@@ -11,9 +11,14 @@
 //! BlueRoute did not accept (a PANU link of this computer, another NAP's client) is never
 //! touched. `BNEPCONNDEL` ends each of those sessions, which detaches it from the bridge at once.
 //! That alone does not always drop the client: BlueZ also leaks its own handle on the session's
-//! L2CAP channel, so while `bluetoothd` runs the caller must also disconnect each returned peer
-//! device through BlueZ (`BluezBackend::disconnect_device`). When `bluetoothd` is not running its
-//! handle is gone with it, and ending the kernel session closes the channel. This module holds the workspace's only `unsafe` code: the two `ioctl` calls, whose
+//! L2CAP channel. So while `bluetoothd` runs, the caller first lists the clients
+//! ([`bridged_clients`]), disconnects each device through BlueZ
+//! (`BluezBackend::disconnect_device`), and only then ends the kernel sessions of the clients
+//! BlueZ dropped ([`end_client_sessions`]). A client BlueZ failed to drop keeps its session, so it
+//! is still a port of the bridge and a retry finds it again. When `bluetoothd` is not running its
+//! handle is gone with it, and ending the kernel session closes the channel.
+//!
+//! This module holds the workspace's only `unsafe` code: the two `ioctl` calls, whose
 //! argument layouts are the kernel's fixed `struct bnep_connlist_req`, `struct bnep_conninfo`
 //! and `struct bnep_conndel_req`.
 
@@ -246,13 +251,13 @@ impl BnepControl for KernelBnep {
     }
 }
 
-/// End every NAP session bridged into `bridge` and wait until the kernel no longer lists them.
-/// Returns the clients whose sessions were ended, for the caller to disconnect through BlueZ.
-/// Sessions on any other interface are never touched.
+/// The clients whose NAP sessions are bridged into `bridge`: their adapters and addresses. Nothing
+/// is changed. A session that ends on its own while it is being read is left out; any other
+/// failure to read one is an error, so no client is silently skipped.
 ///
 /// Call it after the NAP is unregistered, so no new client is bridged in meanwhile, and before
 /// the bridge is removed, while its ports still prove which sessions are this network's.
-pub async fn disconnect_bridged_clients(
+pub fn bridged_clients(
     control: &dyn BnepControl,
     bridge: &NetworkInterfaceHandle,
 ) -> Result<Vec<BridgedClient>, CoreError> {
@@ -263,36 +268,86 @@ pub async fn disconnect_bridged_clients(
     let ours =
         |session: &BnepSession| session.role == BNEP_ROLE_NAP && ports.contains(&session.interface);
     let targets: Vec<BnepSession> = control.sessions()?.into_iter().filter(ours).collect();
-    // Read every adapter before ending anything: the interface goes away with its session.
     let mut clients = Vec::with_capacity(targets.len());
     for session in &targets {
-        clients.push(BridgedClient {
-            adapter: control.port_adapter(&session.interface)?,
-            peer: session.peer,
-        });
+        match control.port_adapter(&session.interface) {
+            Ok(adapter) => clients.push(BridgedClient {
+                adapter,
+                peer: session.peer,
+            }),
+            // Its interface went away with its session: the client left by itself.
+            Err(_) if !nap_session_listed(control, session.peer)? => {}
+            Err(error) => return Err(error),
+        }
     }
-    for session in &targets {
-        control.disconnect(session.peer)?;
+    Ok(clients)
+}
+
+/// End the kernel NAP sessions of `clients` and wait until the kernel no longer lists them. Every
+/// client is tried even when one fails; a session that is already gone counts as ended. Sessions
+/// of any other peer, or with any other role, are never touched.
+pub async fn end_client_sessions(
+    control: &dyn BnepControl,
+    clients: &[BridgedClient],
+) -> Result<(), CoreError> {
+    if clients.is_empty() {
+        return Ok(());
+    }
+    let mut failures = Vec::new();
+    for client in clients {
+        if let Err(error) = control.disconnect(client.peer) {
+            match nap_session_listed(control, client.peer) {
+                // Gone between listing and ending it.
+                Ok(false) => {}
+                Ok(true) => failures.push(error.to_string()),
+                Err(list_error) => failures.push(format!("{error}; {list_error}")),
+            }
+        }
     }
     let deadline = Instant::now() + DISCONNECT_SETTLE;
     loop {
         let remaining = control
             .sessions()?
             .into_iter()
-            .filter(|session| targets.contains(session))
+            .filter(|session| {
+                session.role == BNEP_ROLE_NAP
+                    && clients.iter().any(|client| client.peer == session.peer)
+            })
             .count();
-        if remaining == 0 {
-            return Ok(clients);
+        if remaining == 0 && failures.is_empty() {
+            return Ok(());
         }
-        if Instant::now() >= deadline {
+        if remaining == 0 || Instant::now() >= deadline {
+            if remaining > 0 {
+                failures.push(format!("{remaining} session(s) still listed"));
+            }
             return Err(CoreError::with_diagnostic(
                 ErrorKind::PanFailure,
                 "a BlueRoute network client is still connected after disconnecting it",
-                format!("{remaining} session(s) still listed"),
+                failures.join("; "),
             ));
         }
         Timer::after(POLL_INTERVAL).await;
     }
+}
+
+/// End every NAP session bridged into `bridge` ([`bridged_clients`], then
+/// [`end_client_sessions`]). Returns the clients found. Used where `bluetoothd` is not running;
+/// with it running, disconnect each client through BlueZ first (see the module docs).
+pub async fn disconnect_bridged_clients(
+    control: &dyn BnepControl,
+    bridge: &NetworkInterfaceHandle,
+) -> Result<Vec<BridgedClient>, CoreError> {
+    let clients = bridged_clients(control, bridge)?;
+    end_client_sessions(control, &clients).await?;
+    Ok(clients)
+}
+
+fn nap_session_listed(control: &dyn BnepControl, peer: [u8; 6]) -> Result<bool, CoreError> {
+    Ok(control
+        .sessions()?
+        .iter()
+        .any(|session| session.role == BNEP_ROLE_NAP && session.peer == peer))
 }
 
 fn bnep_socket() -> Result<rustix::fd::OwnedFd, CoreError> {
@@ -344,13 +399,17 @@ mod tests {
         }
     }
 
-    /// The kernel as data. A disconnect removes the peer's session unless it is `stuck`.
+    /// The kernel as data. A disconnect removes the peer's session unless it is `stuck`. A peer
+    /// in `leaves_while_read` ends its own session when its adapter is read; a peer in `refused`
+    /// fails `BNEPCONNDEL` and keeps its session.
     #[derive(Default)]
     struct Fake {
         ports: Vec<String>,
         sessions: Mutex<Vec<BnepSession>>,
         disconnected: Mutex<Vec<[u8; 6]>>,
         stuck: bool,
+        leaves_while_read: Vec<String>,
+        refused: Vec<[u8; 6]>,
     }
 
     impl BnepControl for Fake {
@@ -358,7 +417,14 @@ mod tests {
             Ok(self.ports.clone())
         }
 
-        fn port_adapter(&self, _port: &str) -> Result<String, CoreError> {
+        fn port_adapter(&self, port: &str) -> Result<String, CoreError> {
+            if self.leaves_while_read.iter().any(|leaving| leaving == port) {
+                self.sessions
+                    .lock()
+                    .unwrap()
+                    .retain(|session| session.interface != port);
+                return Err(CoreError::new(ErrorKind::PanFailure, "no such device"));
+            }
             Ok("hci0".to_owned())
         }
 
@@ -368,6 +434,12 @@ mod tests {
 
         fn disconnect(&self, peer: [u8; 6]) -> Result<(), CoreError> {
             self.disconnected.lock().unwrap().push(peer);
+            if self.refused.contains(&peer) {
+                return Err(CoreError::new(ErrorKind::PanFailure, "refused"));
+            }
+            if !self.sessions.lock().unwrap().iter().any(|s| s.peer == peer) {
+                return Err(CoreError::new(ErrorKind::PanFailure, "no such session"));
+            }
             if !self.stuck {
                 self.sessions
                     .lock()
@@ -443,6 +515,67 @@ mod tests {
         };
         let error = run(&fake).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::PanFailure);
+    }
+
+    const THIRD: [u8; 6] = [0x10, 0x20, 0x30, 0x40, 0x50, 0x60];
+
+    #[test]
+    fn a_client_that_leaves_mid_teardown_does_not_stop_the_others() {
+        let fake = Fake {
+            ports: vec!["enx1".to_owned(), "enx2".to_owned()],
+            sessions: Mutex::new(vec![
+                session("enx1", CLIENT, BNEP_ROLE_NAP),
+                session("enx2", THIRD, BNEP_ROLE_NAP),
+            ]),
+            leaves_while_read: vec!["enx1".to_owned()],
+            ..Fake::default()
+        };
+        let ended = run(&fake).unwrap();
+        assert_eq!(
+            ended.iter().map(|c| c.peer).collect::<Vec<_>>(),
+            vec![THIRD]
+        );
+        assert!(fake.sessions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_already_ended_session_counts_as_ended() {
+        let fake = Fake {
+            sessions: Mutex::new(vec![session("enx2", THIRD, BNEP_ROLE_NAP)]),
+            ..Fake::default()
+        };
+        let gone = BridgedClient {
+            adapter: "hci0".to_owned(),
+            peer: CLIENT,
+        };
+        let present = BridgedClient {
+            adapter: "hci0".to_owned(),
+            peer: THIRD,
+        };
+        futures_lite::future::block_on(end_client_sessions(&fake, &[gone, present])).unwrap();
+        assert_eq!(*fake.disconnected.lock().unwrap(), vec![CLIENT, THIRD]);
+        assert!(fake.sessions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn one_refused_session_does_not_stop_the_others_and_fails() {
+        let fake = Fake {
+            ports: vec!["enx1".to_owned(), "enx2".to_owned()],
+            sessions: Mutex::new(vec![
+                session("enx1", CLIENT, BNEP_ROLE_NAP),
+                session("enx2", THIRD, BNEP_ROLE_NAP),
+            ]),
+            refused: vec![CLIENT],
+            ..Fake::default()
+        };
+        let error = run(&fake).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PanFailure);
+        assert_eq!(*fake.disconnected.lock().unwrap(), vec![CLIENT, THIRD]);
+        // The refused client is still a port's session, so a retry finds it.
+        assert_eq!(
+            fake.sessions().unwrap(),
+            vec![session("enx1", CLIENT, BNEP_ROLE_NAP)]
+        );
     }
 
     #[test]

@@ -1419,8 +1419,16 @@ async fn cleanup_active_host(active: &ActiveLinuxStarHost) -> Result<(), CoreErr
     }
     // BlueZ keeps the clients it accepted connected after the NAP is gone (RIG-02). Disconnect
     // them now, with no NAP to admit new ones and while the bridge still proves they are ours.
+    // If one stays connected, keep the address and the bridge: without the bridge's ports a
+    // retried leave could no longer prove that client is ours, and it would stay attached.
     if let Err(error) = crate::disconnect_host_clients(&active.bridge, Some(&active.bluez)).await {
         failures.push(format!("disconnect clients: {error}"));
+        failures.push("kept the address and bridge for a retry".to_owned());
+        return Err(CoreError::with_diagnostic(
+            ErrorKind::Internal,
+            "failed to fully clean up BlueRoute host runtime state",
+            failures.join("; "),
+        ));
     }
     if let Err(error) = active
         .network_backend

@@ -8,9 +8,13 @@
 //! - node and network IDs (32 hex digits) and every 8-digit prefix of one, which default device
 //!   names and interface names contain, become `id-N`;
 //! - key fingerprints (64 hex digits) become `key-N`;
-//! - Bluetooth/MAC addresses, with `:`, `_` or `-` separators (as in BlueZ object paths) or
-//!   without (as in `enx…` interface names), become `mac-N`;
-//! - display names (the `name` of any record that also has an `id`) become `name-N`.
+//! - Bluetooth/MAC addresses, with `:`, `_` or `-` separators (as in BlueZ object paths, six or
+//!   more pairs, so an EUI-64 goes whole) or without (as in `enx…` interface names), become
+//!   `mac-N`; a 12-digit run after `-g` is a `git describe` hash in a version and is kept;
+//! - display names (the `name` of any record that also has an `id`) become `name-N`, and so does
+//!   every later appearance of that name in any other text, such as an error message. Names
+//!   shorter than three characters are replaced only in their own field: replacing them in all
+//!   text would destroy it.
 //!
 //! The same value always gets the same placeholder within one bundle, so the structure stays
 //! readable. Versions, health, capabilities and the IP addresses on BlueRoute's own interfaces
@@ -46,6 +50,8 @@ struct Pseudonyms {
     /// Canonical (lowercase, separator-free) value → placeholder.
     known: BTreeMap<(Kind, String), String>,
     next: BTreeMap<Kind, usize>,
+    /// Display names to find in free text, longest first, with their placeholders.
+    free_text_names: Vec<(String, String)>,
 }
 
 impl Pseudonyms {
@@ -72,9 +78,44 @@ impl Pseudonyms {
 /// Replace every identifying value in `bundle`, in place.
 pub fn redact(bundle: &mut Value) {
     let mut names = Pseudonyms::default();
-    // First pass: learn every full ID, so their 8-digit prefixes in names can be matched.
+    // First pass: learn every full ID, so their 8-digit prefixes in names can be matched, and
+    // every display name, so it is found in any text, wherever it appears.
     collect_ids(bundle, &mut names);
+    let mut display = Vec::new();
+    collect_names(bundle, &mut display);
+    for name in display {
+        let placeholder = names.get(Kind::Name, name.clone());
+        if name.chars().count() >= MIN_FREE_TEXT_NAME
+            && !names
+                .free_text_names
+                .iter()
+                .any(|(known, _)| *known == name)
+        {
+            names.free_text_names.push((name, placeholder));
+        }
+    }
+    names
+        .free_text_names
+        .sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
     redact_value(bundle, &mut names);
+}
+
+/// Shorter display names are replaced only in their own field.
+const MIN_FREE_TEXT_NAME: usize = 3;
+
+fn collect_names(value: &Value, names: &mut Vec<String>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|item| collect_names(item, names)),
+        Value::Object(map) => {
+            if map.contains_key("id")
+                && let Some(Value::String(name)) = map.get("name")
+            {
+                names.push(name.clone());
+            }
+            map.values().for_each(|item| collect_names(item, names));
+        }
+        _ => {}
+    }
 }
 
 fn collect_ids(value: &Value, names: &mut Pseudonyms) {
@@ -132,25 +173,30 @@ fn hex_runs(text: &str) -> Vec<&str> {
     runs
 }
 
-/// A MAC address with separators starting at `index`: six hex pairs joined by one of `:_-`.
-/// Returns its byte length.
+/// A hardware address with separators starting at `index`: six or more hex pairs joined by one
+/// of `:_-` (a MAC, or an EUI-64 taken whole). Returns its byte length.
 fn separated_mac_at(bytes: &[u8], index: usize) -> Option<usize> {
-    const LENGTH: usize = 17;
-    let candidate = bytes.get(index..index + LENGTH)?;
-    let separator = candidate[2];
+    let pair_at = |at: usize| {
+        bytes
+            .get(at..at + 2)
+            .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
+    };
+    // Not the middle of a longer hex sequence.
+    if (index > 0 && bytes[index - 1].is_ascii_hexdigit()) || !pair_at(index) {
+        return None;
+    }
+    let separator = *bytes.get(index + 2)?;
     if !matches!(separator, b':' | b'_' | b'-') {
         return None;
     }
-    let pairs_ok = (0..6).all(|pair| {
-        candidate[pair * 3].is_ascii_hexdigit() && candidate[pair * 3 + 1].is_ascii_hexdigit()
-    });
-    let separators_ok = (0..5).all(|gap| candidate[gap * 3 + 2] == separator);
-    // Not the middle of a longer hex sequence.
-    let before_ok = index == 0 || !bytes[index - 1].is_ascii_hexdigit();
-    let after_ok = bytes
-        .get(index + LENGTH)
-        .is_none_or(|next| !next.is_ascii_hexdigit());
-    (pairs_ok && separators_ok && before_ok && after_ok).then_some(LENGTH)
+    let mut pairs = 1;
+    let mut end = index + 2;
+    while bytes.get(end) == Some(&separator) && pair_at(end + 1) {
+        pairs += 1;
+        end += 3;
+    }
+    let after_ok = bytes.get(end).is_none_or(|next| !next.is_ascii_hexdigit());
+    (pairs >= 6 && after_ok).then_some(end - index)
 }
 
 fn redact_text(text: &str, names: &mut Pseudonyms) -> String {
@@ -158,6 +204,15 @@ fn redact_text(text: &str, names: &mut Pseudonyms) -> String {
     let mut out = String::with_capacity(text.len());
     let mut index = 0;
     while index < bytes.len() {
+        if let Some((name, placeholder)) = names
+            .free_text_names
+            .iter()
+            .find(|(name, _)| text[index..].starts_with(name.as_str()))
+        {
+            out.push_str(placeholder);
+            index += name.len();
+            continue;
+        }
         if let Some(length) = separated_mac_at(bytes, index) {
             let canonical: String = text[index..index + length]
                 .chars()
@@ -178,6 +233,8 @@ fn redact_text(text: &str, names: &mut Pseudonyms) -> String {
             let replacement = match run.len() {
                 64 => Some(names.get(Kind::Key, lower)),
                 32 => Some(names.get(Kind::Id, lower)),
+                // `-g<12 hex>` is a `git describe` hash in a version, not an address.
+                12 if index >= 2 && &bytes[index - 2..index] == b"-g" => None,
                 12 => Some(names.get(Kind::Mac, lower)),
                 8 => names.id_with_prefix(&lower),
                 _ => None,
@@ -233,7 +290,8 @@ mod tests {
                 {"id": PEER, "name": "Device ae6aec54", "reachability": "direct_link"}
             ],
             "client_link": {"type": "needs_attention",
-                "data": {"reason": format!("host {PEER} key {KEY} not confirmed")}}
+                "data": {"reason": format!("host {PEER} key {KEY} not confirmed")}},
+            "unavailable": {"node_list": "could not reach kawa on network 'Phil's lab'"}
         })
     }
 
@@ -322,5 +380,45 @@ mod tests {
             "0198:5F:41:11:AB:74"
         );
         assert_eq!(redact_text("ünïcode ✓", &mut names), "ünïcode ✓");
+        // A version's `git describe` hash is not an address.
+        assert_eq!(
+            redact_text("6.13.0-rc1-g0123456789ab", &mut names),
+            "6.13.0-rc1-g0123456789ab"
+        );
+    }
+
+    #[test]
+    fn a_long_separated_address_goes_whole() {
+        let mut names = Pseudonyms::default();
+        assert_eq!(
+            redact_text("eui 00:11:22:33:44:55:66:77.", &mut names),
+            "eui mac-1."
+        );
+        assert_eq!(redact_text("98_5F_41_11_AB_74", &mut names), "mac-2");
+        // Five pairs are not an address.
+        assert_eq!(redact_text("00:11:22:33:44", &mut names), "00:11:22:33:44");
+    }
+
+    #[test]
+    fn a_display_name_is_replaced_in_free_text_too() {
+        let mut bundle = sample();
+        redact(&mut bundle);
+        let network = bundle["networks"][0]["name"].as_str().unwrap().to_owned();
+        let node = bundle["nodes"][0]["name"].as_str().unwrap().to_owned();
+        assert_eq!(
+            bundle["unavailable"]["node_list"],
+            format!("could not reach {node} on network '{network}'")
+        );
+    }
+
+    #[test]
+    fn a_very_short_name_is_replaced_only_in_its_own_field() {
+        let mut bundle = json!({
+            "nodes": [{"id": NODE, "name": "ab"}],
+            "unavailable": {"x": "table abc"}
+        });
+        redact(&mut bundle);
+        assert_eq!(bundle["nodes"][0]["name"], "name-1");
+        assert_eq!(bundle["unavailable"]["x"], "table abc");
     }
 }

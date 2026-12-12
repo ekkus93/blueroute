@@ -24,8 +24,9 @@ use blueroute_core::{CoreError, ErrorKind, NetworkId};
 use blueroute_linux::{
     BackendFuture, BluezBackend, InterfaceAddress, IpNetworkBackend, KernelBnep,
     NetworkInterfaceHandle, NetworkManagerBackend, NetworkStateBackend, PanAttachment, PanRole,
-    PeerHandle, disconnect_bridged_clients,
+    PeerHandle, bridged_clients, end_client_sessions,
 };
+use blueroute_linux::{BnepControl, BridgedClient};
 
 /// What the cleanup needs from the system. Fakeable so every case runs without hardware.
 pub trait ClientLeaveBackend: Send + Sync {
@@ -129,16 +130,18 @@ pub async fn remove_owned_network_state(
     leave_observed(backend, network, None, None).await
 }
 
-/// Disconnect the clients whose NAP sessions are bridged into `bridge` (RIG-02): end their kernel
-/// sessions, then, while `bluetoothd` runs, disconnect each of those devices through BlueZ, which
-/// otherwise keeps the client's channel open. Without `bluetoothd`, ending the session closes it.
-/// `bluez` is used when given; otherwise a connection is opened only if there are clients.
+/// Disconnect the clients whose NAP sessions are bridged into `bridge` (RIG-02). While
+/// `bluetoothd` runs, each client device is disconnected through BlueZ first, which otherwise
+/// keeps the client's channel open; only then are the kernel sessions of the clients BlueZ dropped
+/// ended. A client BlueZ failed to drop keeps its session, so it stays a port of the bridge and a
+/// retry finds it again; every client is tried even when one fails. Without `bluetoothd`, ending
+/// the kernel session closes the channel. `bluez` is used when given; otherwise a connection is
+/// opened only if there are clients.
 pub async fn disconnect_host_clients(
     bridge: &NetworkInterfaceHandle,
     bluez: Option<&BluezBackend>,
 ) -> Result<usize, CoreError> {
-    let clients = disconnect_bridged_clients(&KernelBnep, bridge).await?;
-    if clients.is_empty() {
+    if bridged_clients(&KernelBnep, bridge)?.is_empty() {
         return Ok(0);
     }
     let opened;
@@ -153,14 +156,73 @@ pub async fn disconnect_host_clients(
             Err(_) => None,
         },
     };
-    if let Some(bluez) = bluez
-        && bluez.service_available().await?
-    {
-        for client in &clients {
-            bluez.disconnect_device(&client.device()?).await?;
-        }
+    let bluez = match bluez {
+        Some(bluez) if bluez.service_available().await? => Some(bluez),
+        _ => None,
+    };
+    disconnect_clients(
+        &KernelBnep,
+        bridge,
+        bluez.map(|bluez| bluez as &dyn DeviceDisconnect),
+    )
+    .await
+}
+
+/// Disconnecting a whole client device: BlueZ, or a fake in tests.
+trait DeviceDisconnect: Sync {
+    fn disconnect_device<'a>(&'a self, device: &'a PeerHandle) -> BackendFuture<'a, ()>;
+}
+
+impl DeviceDisconnect for BluezBackend {
+    fn disconnect_device<'a>(&'a self, device: &'a PeerHandle) -> BackendFuture<'a, ()> {
+        Box::pin(BluezBackend::disconnect_device(self, device))
     }
-    Ok(clients.len())
+}
+
+/// [`disconnect_host_clients`] with its system calls passed in, so its order is tested.
+async fn disconnect_clients(
+    control: &dyn BnepControl,
+    bridge: &NetworkInterfaceHandle,
+    bluez: Option<&dyn DeviceDisconnect>,
+) -> Result<usize, CoreError> {
+    let clients = bridged_clients(control, bridge)?;
+    let mut failures = Vec::new();
+    let dropped: Vec<BridgedClient> = match bluez {
+        None => clients.clone(),
+        Some(bluez) => {
+            let mut dropped = Vec::with_capacity(clients.len());
+            for client in &clients {
+                let result = match client.device() {
+                    Ok(device) => bluez.disconnect_device(&device).await,
+                    Err(error) => Err(error),
+                };
+                match result {
+                    Ok(()) => dropped.push(client.clone()),
+                    Err(error) => failures.push(error),
+                }
+            }
+            dropped
+        }
+    };
+    if let Err(error) = end_client_sessions(control, &dropped).await {
+        failures.push(error);
+    }
+    match failures.len() {
+        0 => Ok(clients.len()),
+        1 => Err(failures.remove(0)),
+        count => Err(CoreError::with_diagnostic(
+            ErrorKind::PanFailure,
+            "BlueRoute network clients are still connected after disconnecting them",
+            format!(
+                "{count} failures: {}",
+                failures
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+        )),
+    }
 }
 
 /// The production backend: NetworkManager ownership metadata and, for client leave, BlueZ.
@@ -687,5 +749,138 @@ mod tests {
         // Idempotent: a second run (a retried leave) finds nothing of ours.
         futures_lite::future::block_on(remove_owned_network_state(&fake, net())).unwrap();
         assert_eq!(fake.calls().len(), 2);
+    }
+
+    /// RIG-02 teardown order: BlueZ first, every client tried, and a client BlueZ failed to drop
+    /// keeps its kernel session so a retry still finds it bridged in.
+    mod host_clients {
+        use blueroute_linux::{BNEP_ROLE_NAP, BnepSession};
+
+        use super::*;
+
+        const A: [u8; 6] = [0x98, 0x5f, 0x41, 0x11, 0xab, 0x74];
+        const B: [u8; 6] = [0x10, 0x20, 0x30, 0x40, 0x50, 0x60];
+
+        /// One shared log of kernel and BlueZ calls, in order.
+        #[derive(Default)]
+        struct World {
+            sessions: Mutex<Vec<BnepSession>>,
+            log: Mutex<Vec<String>>,
+            bluez_refuses: Mutex<Vec<&'static str>>,
+        }
+
+        impl BnepControl for World {
+            fn bridge_ports(
+                &self,
+                _bridge: &NetworkInterfaceHandle,
+            ) -> Result<Vec<String>, CoreError> {
+                Ok(self
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|session| session.interface.clone())
+                    .collect())
+            }
+
+            fn port_adapter(&self, _port: &str) -> Result<String, CoreError> {
+                Ok("hci0".to_owned())
+            }
+
+            fn sessions(&self) -> Result<Vec<BnepSession>, CoreError> {
+                Ok(self.sessions.lock().unwrap().clone())
+            }
+
+            fn disconnect(&self, peer: [u8; 6]) -> Result<(), CoreError> {
+                self.log
+                    .lock()
+                    .unwrap()
+                    .push(format!("kernel {:02X}", peer[0]));
+                self.sessions
+                    .lock()
+                    .unwrap()
+                    .retain(|session| session.peer != peer);
+                Ok(())
+            }
+        }
+
+        impl DeviceDisconnect for World {
+            fn disconnect_device<'a>(&'a self, device: &'a PeerHandle) -> BackendFuture<'a, ()> {
+                Box::pin(async move {
+                    let path = device.as_str();
+                    let short = &path[path.len() - 17..path.len() - 15];
+                    self.log.lock().unwrap().push(format!("bluez {short}"));
+                    if self
+                        .bluez_refuses
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|p| path.ends_with(p))
+                    {
+                        return Err(CoreError::new(ErrorKind::PanFailure, "injected timeout"));
+                    }
+                    Ok(())
+                })
+            }
+        }
+
+        fn world() -> World {
+            let session = |interface: &str, peer| BnepSession {
+                interface: interface.to_owned(),
+                peer,
+                role: BNEP_ROLE_NAP,
+            };
+            World {
+                sessions: Mutex::new(vec![session("enx1", A), session("enx2", B)]),
+                ..World::default()
+            }
+        }
+
+        fn run(world: &World, bluez: bool) -> Result<usize, CoreError> {
+            let bridge = NetworkInterfaceHandle::new("brb-94bd7e05").unwrap();
+            let bluez = bluez.then_some(world as &dyn DeviceDisconnect);
+            futures_lite::future::block_on(disconnect_clients(world, &bridge, bluez))
+        }
+
+        #[test]
+        fn bluez_drops_every_client_before_any_kernel_session_ends() {
+            let world = world();
+            assert_eq!(run(&world, true).unwrap(), 2);
+            assert_eq!(
+                *world.log.lock().unwrap(),
+                ["bluez 98", "bluez 10", "kernel 98", "kernel 10"]
+            );
+            assert!(world.sessions.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn a_client_bluez_fails_to_drop_keeps_its_session_and_a_retry_finds_it() {
+            let world = world();
+            world
+                .bluez_refuses
+                .lock()
+                .unwrap()
+                .push("98_5F_41_11_AB_74");
+            run(&world, true).unwrap_err();
+            // The second client was still dropped; only it lost its kernel session.
+            assert_eq!(
+                *world.log.lock().unwrap(),
+                ["bluez 98", "bluez 10", "kernel 10"]
+            );
+            assert_eq!(world.sessions.lock().unwrap().len(), 1);
+
+            world.bluez_refuses.lock().unwrap().clear();
+            world.log.lock().unwrap().clear();
+            assert_eq!(run(&world, true).unwrap(), 1);
+            assert_eq!(*world.log.lock().unwrap(), ["bluez 98", "kernel 98"]);
+            assert!(world.sessions.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn without_bluetoothd_only_the_kernel_sessions_end() {
+            let world = world();
+            assert_eq!(run(&world, false).unwrap(), 2);
+            assert_eq!(*world.log.lock().unwrap(), ["kernel 98", "kernel 10"]);
+        }
     }
 }
