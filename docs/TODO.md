@@ -1146,10 +1146,24 @@ left the join guard held. Every later join failed with "another BlueRoute join o
 in progress or requires runtime reconciliation" until the daemon restarted, though nothing had been
 set up: no BlueRoute-owned NetworkManager profile and no PAN interface.
 
-- [ ] find why `panu_attempt_retired` did not prove the refused attempt left nothing (or move the
+- [x] find why `panu_attempt_retired` did not prove the refused attempt left nothing (or move the
       RIG-21 network-service check, and any other check that changes nothing, before
       `mutation_started`).
 - [ ] tests: a join refused by the network-service check, then a second join that is admitted.
+
+**Software (2026-12-12):** the cause was in the BlueZ observation, not the join guard. A device
+cached without its network service has no `org.bluez.Network1` interface, and BlueZ answers a read
+of it with `org.freedesktop.DBus.Error.InvalidArgs` "No such interface 'org.bluez.Network1'"
+(confirmed on H's BlueZ). `network_interface_is_absent` in `crates/blueroute-linux/src/pan.rs`
+knew only `UnknownObject`, `UnknownInterface` and `DoesNotExist`, so `observe_panu` failed and
+`panu_attempt_retired` could not prove the attempt left nothing. That exact reply now counts as
+"no network interface", so such a device has no PAN link; any other `InvalidArgs` stays an error.
+The same check serves `panu_device_present` and the host's client disconnect. Test:
+`a_device_without_the_network_interface_has_no_link` (both zbus error forms, and two other
+`InvalidArgs` replies that must stay errors). The join guard's release after a proven-clean failed
+attempt was already covered (RIG-22); the two together have no end-to-end test (it needs a
+stand-in BlueZ that answers like the real one), so the rig acceptance below stands in for it and
+is still to run.
 
 **Acceptance**
 

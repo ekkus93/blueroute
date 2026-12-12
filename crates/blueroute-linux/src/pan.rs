@@ -1559,7 +1559,27 @@ fn network_interface_is_absent(error: &zbus::Error) -> bool {
                 | "org.freedesktop.DBus.Error.UnknownObject"
                 | "org.freedesktop.DBus.Error.UnknownInterface"
         )
-    )
+    ) || bluez_lacks_network_interface(error)
+}
+
+/// BlueZ's reply when a device object exists but has no `org.bluez.Network1` interface, as for a
+/// host cached without its network service (P6-011): `InvalidArgs` "No such interface
+/// 'org.bluez.Network1'". Such a device can have no PAN link. Any other `InvalidArgs` stays an
+/// error.
+fn bluez_lacks_network_interface(error: &zbus::Error) -> bool {
+    let description = match error {
+        zbus::Error::FDO(fdo) => match fdo.as_ref() {
+            zbus::fdo::Error::InvalidArgs(description) => Some(description.as_str()),
+            _ => None,
+        },
+        zbus::Error::MethodError(name, description, _)
+            if name.as_str() == "org.freedesktop.DBus.Error.InvalidArgs" =>
+        {
+            description.as_deref()
+        }
+        _ => None,
+    };
+    description == Some(format!("No such interface '{NETWORK_INTERFACE}'").as_str())
 }
 
 fn property_error(property: &'static str, error: zbus::Error) -> CoreError {
@@ -1649,6 +1669,42 @@ mod tests {
         assert!(!network_interface_is_absent(&zbus::Error::InputOutput(
             std::sync::Arc::new(std::io::Error::other("bus closed"))
         )));
+    }
+
+    // P6-011: a host cached without its network service has a device object but no Network1
+    // interface, and BlueZ answers `InvalidArgs` (seen on the rig, 2026-12-12). That device can
+    // have no PAN link; an `InvalidArgs` for anything else is still an error.
+    #[test]
+    fn a_device_without_the_network_interface_has_no_link() {
+        let lacking = "No such interface 'org.bluez.Network1'";
+        let method_error = |description: &str| {
+            zbus::Error::MethodError(
+                zbus::names::OwnedErrorName::try_from("org.freedesktop.DBus.Error.InvalidArgs")
+                    .unwrap(),
+                Some(description.to_owned()),
+                zbus::Message::method_call("/", "Get")
+                    .unwrap()
+                    .build(&())
+                    .unwrap(),
+            )
+        };
+        let fdo = |description: &str| {
+            zbus::Error::FDO(Box::new(zbus::fdo::Error::InvalidArgs(
+                description.to_owned(),
+            )))
+        };
+        assert!(network_interface_is_absent(&fdo(lacking)));
+        assert!(network_interface_is_absent(&method_error(lacking)));
+        for other in [
+            "No such property 'Connected'",
+            "No such interface 'org.bluez.Device1'",
+        ] {
+            assert!(!network_interface_is_absent(&fdo(other)), "{other}");
+            assert!(
+                !network_interface_is_absent(&method_error(other)),
+                "{other}"
+            );
+        }
     }
 
     fn peer() -> PeerHandle {
