@@ -120,13 +120,8 @@ impl BluezBackend {
         {
             let registration_error =
                 advertisement_method_error(REGISTER_ADVERTISEMENT_METHOD, error);
-            return match self
-                .connection
-                .object_server()
-                .remove::<BlueRouteAdvertisement, _>(BLUEROUTE_ADVERTISEMENT_PATH)
-                .await
-            {
-                Ok(_) => Err(registration_error),
+            return match self.remove_advertisement_object().await {
+                Ok(()) => Err(registration_error),
                 Err(cleanup_error) => Err(CoreError::with_diagnostic(
                     registration_error.kind(),
                     registration_error.message(),
@@ -165,18 +160,29 @@ impl BluezBackend {
             }
         }
 
-        self.connection
+        self.remove_advertisement_object().await.map_err(|error| {
+            CoreError::with_diagnostic(
+                ErrorKind::Internal,
+                "failed to remove the BlueRoute network advertisement object",
+                error.to_string(),
+            )
+        })
+    }
+
+    /// Removes the exported local advertisement object, treating an object that is already gone
+    /// as a completed cleanup (C-01). A rejected registration removes it, so the next repair's
+    /// stop finds nothing to remove and must still let registration be attempted again.
+    async fn remove_advertisement_object(&self) -> Result<(), zbus::Error> {
+        match self
+            .connection
             .object_server()
             .remove::<BlueRouteAdvertisement, _>(BLUEROUTE_ADVERTISEMENT_PATH)
             .await
-            .map(|_| ())
-            .map_err(|error| {
-                CoreError::with_diagnostic(
-                    ErrorKind::Internal,
-                    "failed to remove the BlueRoute network advertisement object",
-                    error.to_string(),
-                )
-            })
+        {
+            Ok(_) => Ok(()),
+            Err(error) if local_object_absent(&error) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     /// Returns valid BlueRoute network IDs currently visible under one BlueZ adapter.
@@ -393,6 +399,21 @@ async fn advertising_manager_proxy<'a>(
     })
 }
 
+/// Whether `error` says the local object or interface is not exported: zbus 5 answers
+/// `InterfaceNotFound` (it does not return `Ok(false)`) for an absent interface, and the
+/// `fdo` unknown-object and unknown-interface errors mean the same. Everything else, such as a
+/// failure to emit the removal signal, is a real error and stays one.
+fn local_object_absent(error: &zbus::Error) -> bool {
+    match error {
+        zbus::Error::InterfaceNotFound => true,
+        zbus::Error::FDO(inner) => matches!(
+            **inner,
+            zbus::fdo::Error::UnknownObject(_) | zbus::fdo::Error::UnknownInterface(_)
+        ),
+        _ => false,
+    }
+}
+
 fn advertisement_path() -> Result<OwnedObjectPath, CoreError> {
     OwnedObjectPath::try_from(BLUEROUTE_ADVERTISEMENT_PATH).map_err(|error| {
         CoreError::with_diagnostic(
@@ -571,5 +592,22 @@ mod tests {
         // networks and devices without an advertisement are excluded.
         assert_eq!(matching, vec!["/org/bluez/hci0/dev_AA_00_00_00_00_01"]);
         assert_eq!(found.len(), 2);
+    }
+
+    #[test]
+    fn only_an_absent_local_object_counts_as_already_removed() {
+        use zbus::fdo::Error as Fdo;
+        assert!(local_object_absent(&zbus::Error::InterfaceNotFound));
+        assert!(local_object_absent(&zbus::Error::from(Fdo::UnknownObject(
+            "gone".to_owned()
+        ))));
+        assert!(local_object_absent(&zbus::Error::from(
+            Fdo::UnknownInterface("gone".to_owned())
+        )));
+        assert!(!local_object_absent(&zbus::Error::from(Fdo::Failed(
+            "signal emission failed".to_owned()
+        ))));
+        assert!(!local_object_absent(&zbus::Error::Failure("x".to_owned())));
+        assert!(!local_object_absent(&zbus::Error::NameTaken));
     }
 }

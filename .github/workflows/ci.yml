@@ -134,6 +134,9 @@ jobs:
       - name: Host change notices against stand-in BlueZ and NetworkManager (P13-001)
         run: dbus-run-session -- cargo test -p blueroute-linux --test host_changes --locked -- --ignored
 
+      - name: Advertisement lifecycle against a stand-in BlueZ (C-01)
+        run: dbus-run-session -- cargo test -p blueroute-linux --test advertisement_lifecycle --locked -- --ignored
+
       - name: Validate CLI typed broker error exits
         run: dbus-run-session -- cargo test -p blueroute --test cli_exit_contract --locked cli_exit_statuses_propagate_typed_broker_failures -- --ignored --exact
 
