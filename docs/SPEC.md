@@ -414,7 +414,10 @@ Representative semantic operations:
 - `TrustPeer`
 - `ForgetPeer` (on a host, a live control session of that peer ends within about a second: the
   host rechecks durable approval about once a second, not on every 250 ms tick, which cost about
-  8% CPU on an idle host; RIG-20)
+  8% CPU on an idle host; RIG-20. With no session and no handshake in progress the listener's
+  NetworkManager-backed ownership recheck runs every 3 s, since every accept already observes it
+  afresh, while the saved membership is read every 250 ms so a leave still closes the listener
+  at once; RIG-29)
 - `RecordJoinHost` / `ClearJoinHost` (joiner-side host record; not membership, see P6-004 addendum)
 - `EnrollPeerKey` (API 1.5, P7-003: on a node in a network, trust a peer and pin the control key its operator read out with `peer local-key`; typed before first contact, then proven by mutual TLS on every connection. A different existing pin is refused; `ForgetPeer` removes both)
 - `GetClientLink` / `RetryClientReconnect` (restart and link-loss reconnection of a joined client; see P6-009 and P6-010). Once established, the reconnector watches the supervised control session; when it ends by itself (link, TLS or idle loss) a fresh bounded reconnect starts, while a session stopped by a leave is not a loss. The reconnector makes a bounded number of attempts with capped backoff (25 attempts, 2 s doubling to 60 s: about 30 minutes in all), then stops, keeps `Member`, reports `Degraded` and waits for the user. When it stopped because no powered adapter was available (or ran out of attempts while none was), it instead keeps reporting that reason and starts again by itself once a powered adapter is back. `RetryClientReconnect` on a client that is already connected or already reconnecting succeeds and starts nothing; on a node that is not a joined client it is refused. Health reports the worse of the capability observation and the reconnection state.

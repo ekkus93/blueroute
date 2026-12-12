@@ -28,6 +28,13 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// backend-observed NAP endpoint. Each recheck reads NetworkManager's profiles over D-Bus, so
 /// doing it every tick cost about 8% CPU on an idle host (rig, 2026-12-11).
 const SUPERVISE_INTERVAL: Duration = Duration::from_secs(1);
+/// The same recheck with no session and no handshake in progress. It then only decides whether
+/// to retire the listener, and every connection is still accepted only through fresh before and
+/// after ownership observations and a fresh check when its handshake finishes, so a slower recheck
+/// cannot admit anyone. Its NetworkManager query is what an idle host spends most of its CPU on.
+/// A durable leave or network change is still seen on the next tick by a cheap read of the saved
+/// membership, which starts the full recheck at once (RIG-29).
+const IDLE_SUPERVISE_INTERVAL: Duration = Duration::from_secs(3);
 const REBIND_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_OWNED_SESSIONS: usize = 32;
 const SESSION_READ_SLICE: Duration = Duration::from_millis(10);
@@ -416,8 +423,12 @@ fn run_worker(
                 }
             }
             let owner = listener.as_mut().expect("checked bound listener");
-            let supervise_due =
-                supervised_at.is_none_or(|last| last.elapsed() >= SUPERVISE_INTERVAL);
+            let interval = supervise_interval(sessions.len(), pending.len());
+            let supervise_due = supervised_at.is_none_or(|last| last.elapsed() >= interval)
+                || !matches!(
+                    membership.load().and_then(|saved| current_network(&saved)),
+                    Ok(Some(network)) if network == owner.network()
+                );
             if supervise_due {
                 supervised_at = Some(Instant::now());
             }
@@ -625,8 +636,28 @@ fn run_worker(
     });
 }
 
+/// Live sessions are rechecked every second, so a revoked key or a lost network ends them
+/// within about a second; an idle listener is rechecked less often.
+fn supervise_interval(sessions: usize, pending: usize) -> Duration {
+    if sessions == 0 && pending == 0 {
+        IDLE_SUPERVISE_INTERVAL
+    } else {
+        SUPERVISE_INTERVAL
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_an_idle_listener_is_rechecked_less_often() {
+        assert_eq!(
+            super::supervise_interval(0, 0),
+            super::IDLE_SUPERVISE_INTERVAL
+        );
+        assert_eq!(super::supervise_interval(1, 0), super::SUPERVISE_INTERVAL);
+        assert_eq!(super::supervise_interval(0, 1), super::SUPERVISE_INTERVAL);
+        assert_eq!(super::SUPERVISE_INTERVAL, std::time::Duration::from_secs(1));
+    }
 
     /// Test hosts carry an explicit policy ceiling; an unknown ceiling refuses every peer.
     fn worker_capabilities() -> NodeCapabilities {

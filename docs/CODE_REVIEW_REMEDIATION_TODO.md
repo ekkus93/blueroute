@@ -424,6 +424,17 @@ link loss found eight more defects, all fixed and verified on the rig; see
 - [x] **RIG-28:** A joined client rechecks its BlueZ link when BlueZ reports a change to that
   link, and every 10 s otherwise (0.85–0.98% → 0.67% CPU on the rig; link loss still noticed
   within 1.3 s).
+- [x] **RIG-29:** A hosting daemon with no session and no handshake in progress runs its
+  listener's NetworkManager-backed ownership recheck every 3 s instead of every 1 s, and reads
+  only the saved membership (a small local file) on each 250 ms tick, which starts the full
+  recheck at once after a leave or network change. Live sessions are still rechecked every
+  second, and every connection is still accepted only through fresh ownership observations.
+  Rig A/B, hosting idle, 60 s each, two rounds: control thread 67 → 36 and 63 → 35 ticks, daemon
+  2.40 → 1.50 % and 2.20 → 1.40 %; the listener closed 0.7 s after a leave (about 1 s before) and a
+  connection was still picked up in 67 ms. Readings vary about twofold between runs on droog3, so
+  the earlier "1.7 % against 1.0 %" was within that noise, not a regression. (A first version that
+  rechecked every 5 s with no membership read was faster still but left the listener up to 5 s
+  after a leave; the existing worker tests caught it.)
 - [x] **RIG-24:** A client restores an owned address removed from its live link, instead of
   stopping at `needs_attention`.
 - [x] **RIG-25:** Leave and cleanup treat a Bluetooth object BlueZ no longer has as absent, in
