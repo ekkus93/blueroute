@@ -47,6 +47,10 @@ const GOODBYE_WRITE_BUDGET: Duration = Duration::from_millis(100);
 /// Per client: the host is about to close its network and nothing waits on this but the leave.
 /// A loaded PAN round trip takes tens of milliseconds (rig, 2026-12-12).
 const NETWORK_CLOSED_WRITE_BUDGET: Duration = Duration::from_millis(500);
+/// Time for the worker to notice a close request, added to the per-session budget.
+const NETWORK_CLOSED_PICKUP: Duration = Duration::from_millis(250);
+/// A leave never waits longer than this for the announcement (C-02).
+const NETWORK_CLOSED_CAP: Duration = Duration::from_secs(5);
 const ACTIVE_CLOCK_BASE_MS: u64 = 3;
 
 /// The peers that currently hold an authenticated control session with this computer: a host's
@@ -64,10 +68,50 @@ struct PeerBoard {
     /// A joined client's host, while its supervised session is up.
     joined_host: Option<(NodeId, ReportedFacts, u64)>,
     next_generation: u64,
-    /// P7-006: the latest request to tell the hosted clients the network is closing, and the
-    /// latest one the worker has finished.
-    close_requested: u64,
-    close_done: u64,
+    /// The worker's current listener: its network and generation (C-02). A close request is
+    /// scoped to one of these, so one for an earlier listener can never end a later one's
+    /// sessions.
+    listener: Option<(NetworkId, u64)>,
+    worker: Option<thread::Thread>,
+    close_next: u64,
+    /// The request waiting for the worker, if it has not picked it up.
+    close_pending: Option<CloseRequest>,
+    /// The ticket a leave is still waiting on, and where the worker leaves the answer.
+    close_waiting: Option<u64>,
+    close_outcome: Option<CloseOutcome>,
+    /// A committed closure refuses new admissions for this network (C-02).
+    closing: Option<NetworkId>,
+}
+
+/// One request to tell a listener's sessions that the network is closing (P7-006, C-02).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct CloseRequest {
+    ticket: u64,
+    network: NetworkId,
+    generation: u64,
+}
+
+/// What a network-closed announcement achieved. Informational only: the closure is committed
+/// whatever it says (CLOSE-05).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CloseOutcome {
+    /// Sessions that were sent `NetworkClosed`.
+    pub notified: usize,
+    /// Sessions whose write failed or timed out.
+    pub failed: usize,
+    /// The worker applied the request to its listener. `false` when there was nothing to tell,
+    /// or the request no longer matched the listener.
+    pub applied: bool,
+    /// The leave stopped waiting before the worker answered.
+    pub timed_out: bool,
+}
+
+/// How long a leave waits for the worker: 500 ms per session (the worker's write budget) plus a
+/// little for the worker to notice, capped at five seconds.
+pub(crate) fn network_closed_budget(sessions: usize) -> Duration {
+    (NETWORK_CLOSED_WRITE_BUDGET * u32::try_from(sessions).unwrap_or(u32::MAX)
+        + NETWORK_CLOSED_PICKUP)
+        .min(NETWORK_CLOSED_CAP)
 }
 
 impl AuthenticatedControlPeers {
@@ -95,54 +139,131 @@ impl AuthenticatedControlPeers {
         })
     }
 
-    /// Ask the control worker to send `NetworkClosed` to every hosted client session and end
-    /// them (P7-006). Returns a ticket for [`Self::network_closed_sent`].
-    pub fn request_network_closed(&self) -> u64 {
-        self.0.lock().map_or(0, |mut board| {
-            board.close_requested += 1;
-            board.close_requested
-        })
+    /// Refuse new admissions for `network` from now on (C-02). Called when a closure commits.
+    pub fn begin_closing(&self, network: NetworkId) {
+        if let Ok(mut board) = self.0.lock() {
+            board.closing = Some(network);
+        }
     }
 
-    /// Whether the worker has finished the request with this ticket (or a later one).
-    pub fn network_closed_sent(&self, ticket: u64) -> bool {
+    /// The closure of `network` finished; later admissions are decided by membership alone.
+    pub fn finish_closing(&self, network: NetworkId) {
+        if let Ok(mut board) = self.0.lock()
+            && board.closing == Some(network)
+        {
+            board.closing = None;
+        }
+    }
+
+    fn admission_closed(&self, network: NetworkId) -> bool {
         self.0
             .lock()
-            .map(|board| board.close_done >= ticket)
+            .map(|board| board.closing == Some(network))
             .unwrap_or(true)
     }
 
-    /// Wait (bounded) until the worker has told every hosted client that the network is closing.
-    /// Returns at once when no client is connected. A request still pending at the deadline is
-    /// withdrawn, so it can never end a later network's sessions; the leave then goes ahead.
-    pub async fn announce_network_closed(&self, timeout: Duration) -> bool {
-        if self.hosted().is_empty() {
-            return true;
+    fn register_worker(&self, thread: thread::Thread) {
+        if let Ok(mut board) = self.0.lock() {
+            board.worker = Some(thread);
         }
-        let ticket = self.request_network_closed();
-        let deadline = Instant::now() + timeout;
-        while !self.network_closed_sent(ticket) {
+    }
+
+    pub(crate) fn publish_listener(&self, listener: Option<(NetworkId, u64)>) {
+        if let Ok(mut board) = self.0.lock() {
+            board.listener = listener;
+        }
+    }
+
+    /// Ask the worker to send `NetworkClosed` to the sessions of its current listener for
+    /// `network` and end them (P7-006). `None` when no listener serves that network. The request
+    /// names that listener's generation, so it applies to it alone.
+    fn request_network_closed(&self, network: NetworkId) -> Option<CloseRequest> {
+        let mut board = self.0.lock().ok()?;
+        let (listening, generation) = board.listener?;
+        if listening != network {
+            return None;
+        }
+        board.close_next += 1;
+        let request = CloseRequest {
+            ticket: board.close_next,
+            network,
+            generation,
+        };
+        board.close_pending = Some(request);
+        board.close_waiting = Some(request.ticket);
+        board.close_outcome = None;
+        if let Some(worker) = &board.worker {
+            worker.unpark();
+        }
+        Some(request)
+    }
+
+    /// The worker takes the waiting request exactly once.
+    fn take_close_request(&self) -> Option<CloseRequest> {
+        self.0.lock().ok()?.close_pending.take()
+    }
+
+    fn finish_close(&self, ticket: u64, outcome: CloseOutcome) {
+        if let Ok(mut board) = self.0.lock()
+            && board.close_waiting == Some(ticket)
+        {
+            board.close_outcome = Some(outcome);
+        }
+    }
+
+    fn withdraw_close(&self, ticket: u64) {
+        if let Ok(mut board) = self.0.lock() {
+            if board
+                .close_pending
+                .is_some_and(|pending| pending.ticket == ticket)
+            {
+                board.close_pending = None;
+            }
+            if board.close_waiting == Some(ticket) {
+                board.close_waiting = None;
+                board.close_outcome = None;
+            }
+        }
+    }
+
+    fn take_close_outcome(&self, ticket: u64) -> Option<CloseOutcome> {
+        let mut board = self.0.lock().ok()?;
+        if board.close_waiting != Some(ticket) {
+            return None;
+        }
+        let outcome = board.close_outcome.take()?;
+        board.close_waiting = None;
+        Some(outcome)
+    }
+
+    /// Tell the sessions of this host's listener for `network` that it is closing and wait,
+    /// bounded by [`network_closed_budget`], until the worker has sent it. Returns at once with
+    /// nothing applied when no client is connected. A request still waiting at the deadline, or
+    /// whose caller is dropped, is withdrawn: it can never end a later network's sessions.
+    pub async fn announce_network_closed(&self, network: NetworkId) -> CloseOutcome {
+        let sessions = self.hosted().len();
+        if sessions == 0 {
+            return CloseOutcome::default();
+        }
+        let Some(request) = self.request_network_closed(network) else {
+            return CloseOutcome::default();
+        };
+        let _withdraw = WithdrawOnDrop {
+            peers: self,
+            ticket: request.ticket,
+        };
+        let deadline = Instant::now() + network_closed_budget(sessions);
+        loop {
+            if let Some(outcome) = self.take_close_outcome(request.ticket) {
+                return outcome;
+            }
             if Instant::now() >= deadline {
-                self.finish_close(ticket);
-                return false;
+                return CloseOutcome {
+                    timed_out: true,
+                    ..CloseOutcome::default()
+                };
             }
             async_io::Timer::after(Duration::from_millis(20)).await;
-        }
-        true
-    }
-
-    /// The pending close request, if the worker has not finished it.
-    fn pending_close(&self) -> Option<u64> {
-        self.0
-            .lock()
-            .ok()
-            .filter(|board| board.close_requested > board.close_done)
-            .map(|board| board.close_requested)
-    }
-
-    fn finish_close(&self, ticket: u64) {
-        if let Ok(mut board) = self.0.lock() {
-            board.close_done = board.close_done.max(ticket);
         }
     }
 
@@ -158,6 +279,13 @@ impl AuthenticatedControlPeers {
             peers: self.clone(),
             generation,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn close_pending_for_tests(&self) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|board| board.close_pending.is_some())
     }
 
     #[cfg(test)]
@@ -184,6 +312,35 @@ impl AuthenticatedControlPeers {
         if let Ok(mut board) = self.0.lock() {
             board.hosted = peers;
         }
+    }
+}
+
+impl crate::closing::ClosureAnnouncer for AuthenticatedControlPeers {
+    fn begin(&self, network: NetworkId) {
+        self.begin_closing(network);
+    }
+
+    fn announce(
+        &self,
+        network: NetworkId,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CloseOutcome> + Send + '_>> {
+        Box::pin(self.announce_network_closed(network))
+    }
+
+    fn finished(&self, network: NetworkId) {
+        self.finish_closing(network);
+    }
+}
+
+/// Withdraws a close request when its waiter ends for any reason, including being dropped.
+struct WithdrawOnDrop<'a> {
+    peers: &'a AuthenticatedControlPeers,
+    ticket: u64,
+}
+
+impl Drop for WithdrawOnDrop<'_> {
+    fn drop(&mut self) {
+        self.peers.withdraw_close(self.ticket);
     }
 }
 
@@ -392,13 +549,20 @@ fn cut_off(pending: &mut Vec<PendingHandshake>) {
 }
 
 /// Send each session the terminal `NetworkClosed`, each within its own budget, and end them all.
-fn send_network_closed(sessions: &mut Vec<RegisteredControlSession<'_>>) {
+fn send_network_closed(sessions: &mut Vec<RegisteredControlSession<'_>>) -> (usize, usize) {
+    let (mut notified, mut failed) = (0, 0);
     for session in sessions.iter_mut() {
-        if let Some(deadline) = Instant::now().checked_add(NETWORK_CLOSED_WRITE_BUDGET) {
-            let _ = session.send_network_closed_until(deadline);
+        let sent = Instant::now()
+            .checked_add(NETWORK_CLOSED_WRITE_BUDGET)
+            .is_some_and(|deadline| session.send_network_closed_until(deadline).is_ok());
+        if sent {
+            notified += 1;
+        } else {
+            failed += 1;
         }
     }
     sessions.clear();
+    (notified, failed)
 }
 
 fn run_worker(
@@ -410,6 +574,7 @@ fn run_worker(
     stop: Arc<AtomicBool>,
     peers: &AuthenticatedControlPeers,
 ) {
+    peers.register_worker(thread::current());
     thread::scope(|scope| {
         let registry = Arc::new(Mutex::new(ControlSessionRegistry::new()));
         let mut listener: Option<ObservedControlListener> = None;
@@ -424,18 +589,34 @@ fn run_worker(
         while !stop.load(Ordering::Acquire) {
             // P7-006: a host leave asked to tell every client first, while the PAN is still up.
             // Best effort: a client that cannot be reached is dropped like any other session.
-            if let Some(ticket) = peers.pending_close() {
-                send_network_closed(&mut sessions);
-                registered_at.clear();
-                heartbeat_sent_at.clear();
-                peers.publish(&sessions);
-                peers.finish_close(ticket);
+            // C-02: the request names the listener it was made for. One for a listener that has
+            // since been replaced, or another network, ends nothing.
+            if let Some(request) = peers.take_close_request() {
+                let applies = generation == request.generation
+                    && listener
+                        .as_ref()
+                        .is_some_and(|owner| owner.network() == request.network);
+                let mut outcome = CloseOutcome::default();
+                if applies {
+                    let (notified, failed) = send_network_closed(&mut sessions);
+                    outcome = CloseOutcome {
+                        notified,
+                        failed,
+                        applied: true,
+                        timed_out: false,
+                    };
+                    registered_at.clear();
+                    heartbeat_sent_at.clear();
+                    peers.publish(&sessions);
+                }
+                peers.finish_close(request.ticket, outcome);
             }
             if listener.is_none() && !pending.is_empty() {
                 // Their listener is gone: cut their handshakes short. Late results are dropped.
                 cut_off(&mut pending);
             }
             if listener.is_none() {
+                peers.publish_listener(None);
                 supervised_at = None;
                 sessions.clear();
                 registered_at.clear();
@@ -480,6 +661,7 @@ fn run_worker(
                             Ok(Some(network)) if network == bound.network() => {
                                 generation += 1;
                                 listener = Some(bound);
+                                peers.publish_listener(Some((network, generation)));
                             }
                             Ok(_) => {
                                 eprintln!(
@@ -525,6 +707,7 @@ fn run_worker(
                 registered_at.clear();
                 heartbeat_sent_at.clear();
                 listener = None;
+                peers.publish_listener(None);
                 thread::park_timeout(REBIND_INTERVAL);
                 continue;
             }
@@ -607,8 +790,16 @@ fn run_worker(
             // Finished handshakes come back from their helper threads. Each is released through
             // the same post-TLS ownership gate as before, on this thread; a result for a listener
             // that has since been retired or replaced is dropped, closing its socket.
+            let admission_closed = peers.admission_closed(owner.network());
+            if admission_closed {
+                cut_off(&mut pending);
+            }
             while let Ok(done) = finished.try_recv() {
                 pending.retain(|candidate| candidate.id != done.id);
+                // C-02: a committed closure admits nobody new, however late its handshake ends.
+                if admission_closed {
+                    continue;
+                }
                 let registered = match done.result {
                     Ok(registered) if done.generation == generation => registered,
                     Ok(_) => continue,
@@ -650,7 +841,8 @@ fn run_worker(
             // connection is accepted only through the full before/after ownership checks; its TLS
             // and Hello exchange (up to CONTROL_HANDSHAKE_BUDGET) runs on a helper thread, so a
             // stalled peer never holds up heartbeats, reads or revocation here (RV-05).
-            if sessions.len() + pending.len() < MAX_OWNED_SESSIONS
+            if !admission_closed
+                && sessions.len() + pending.len() < MAX_OWNED_SESSIONS
                 && pending.len() < MAX_PENDING_HANDSHAKES
                 && owner.has_pending_connection()
             {
@@ -703,6 +895,7 @@ fn run_worker(
                     registered_at.clear();
                     heartbeat_sent_at.clear();
                     listener = None;
+                    peers.publish_listener(None);
                 }
             }
             peers.publish(&sessions);
@@ -1948,9 +2141,16 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         // The leave's announcement waits until the worker has told the client.
-        assert!(future::block_on(
-            peers.announce_network_closed(Duration::from_secs(3))
-        ));
+        let outcome = future::block_on(peers.announce_network_closed(network));
+        assert_eq!(
+            outcome,
+            CloseOutcome {
+                notified: 1,
+                failed: 0,
+                applied: true,
+                timed_out: false
+            }
+        );
         assert!(peers.hosted().is_empty());
 
         let read_start = Instant::now();
@@ -1979,20 +2179,55 @@ mod tests {
 
     #[test]
     fn announcing_with_no_clients_returns_at_once_and_a_stalled_request_is_withdrawn() {
+        let network = NetworkId::from_bytes([7; 16]);
         let peers = AuthenticatedControlPeers::default();
-        assert!(future::block_on(
-            peers.announce_network_closed(Duration::from_secs(5))
-        ));
-        assert_eq!(peers.pending_close(), None);
-        // A client is listed but no worker answers: the wait ends at its deadline and the
+        assert_eq!(
+            future::block_on(peers.announce_network_closed(network)),
+            CloseOutcome::default()
+        );
+        assert_eq!(peers.take_close_request(), None);
+        // A client is listed but no worker answers: the wait ends at its budget and the
         // request is withdrawn, so a later network's sessions can never be closed by it.
         peers.set_for_tests(vec![NodeId::from_bytes([4; 16])]);
+        peers.publish_listener(Some((network, 1)));
         let started = Instant::now();
-        assert!(!future::block_on(
-            peers.announce_network_closed(Duration::from_millis(100))
-        ));
+        let outcome = future::block_on(peers.announce_network_closed(network));
+        assert!(outcome.timed_out && !outcome.applied);
         assert!(started.elapsed() < Duration::from_secs(2));
-        assert_eq!(peers.pending_close(), None);
+        assert_eq!(peers.take_close_request(), None);
+    }
+
+    #[test]
+    fn the_announcement_budget_is_500ms_per_session_capped_at_five_seconds() {
+        assert_eq!(network_closed_budget(1), Duration::from_millis(750));
+        assert_eq!(network_closed_budget(4), Duration::from_millis(2250));
+        assert_eq!(network_closed_budget(9), Duration::from_millis(4750));
+        assert_eq!(network_closed_budget(10), Duration::from_secs(5));
+        assert_eq!(network_closed_budget(32), Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_request_is_scoped_to_its_network_and_dropping_the_waiter_withdraws_it() {
+        let first = NetworkId::from_bytes([7; 16]);
+        let later = NetworkId::from_bytes([8; 16]);
+        let peers = AuthenticatedControlPeers::default();
+        peers.set_for_tests(vec![NodeId::from_bytes([4; 16])]);
+        peers.publish_listener(Some((first, 1)));
+        // A request for a network the listener does not serve is never made.
+        assert_eq!(peers.request_network_closed(later), None);
+        // Dropping the waiting future (a cancelled leave) withdraws its request.
+        let mut waiting = Box::pin(peers.announce_network_closed(first));
+        assert!(future::block_on(future::poll_once(&mut waiting)).is_none());
+        assert!(peers.0.lock().unwrap().close_pending.is_some());
+        drop(waiting);
+        assert_eq!(peers.take_close_request(), None);
+        // A request made for the first listener still names its generation: a worker on a
+        // later generation recognises it as stale.
+        let request = peers.request_network_closed(first).unwrap();
+        assert_eq!((request.network, request.generation), (first, 1));
+        peers.publish_listener(Some((later, 2)));
+        assert_ne!(request.generation, 2);
+        assert_eq!(peers.request_network_closed(first), None);
     }
 
     #[test]

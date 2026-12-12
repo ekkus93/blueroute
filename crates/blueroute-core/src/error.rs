@@ -20,6 +20,9 @@ pub enum ErrorKind {
     InvalidState,
     InvalidInput,
     PersistenceError,
+    /// A host leave was committed (clients were told and hosting will not be restored) but
+    /// its cleanup is not finished yet (C-02). Repeating the leave finishes it.
+    LeaveCleanupPending,
     Internal,
 }
 

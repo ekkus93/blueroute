@@ -213,6 +213,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         config.clone(),
         capabilities.clone(),
     ));
+    // A host leave tells its connected clients through the control worker (P7-006, C-02).
+    network_operations.announce_through(control_peers.clone());
     let startup_reconciled = if joined_client {
         true
     } else if let Err(error) = network_operations.reconcile_on_startup().await {

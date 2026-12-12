@@ -93,6 +93,7 @@ fn cli_exit_statuses_propagate_typed_broker_failures() -> Result<(), Box<dyn std
     enum FakeError {
         Standard(fdo::Error),
         AddressConflict,
+        LeaveCleanupPending,
     }
 
     impl From<fdo::Error> for FakeError {
@@ -122,6 +123,9 @@ fn cli_exit_statuses_propagate_typed_broker_failures() -> Result<(), Box<dyn std
                 Self::AddressConflict => zbus::names::ErrorName::from_static_str_unchecked(
                     blueroute_protocol::ADDRESS_CONFLICT_ERROR,
                 ),
+                Self::LeaveCleanupPending => zbus::names::ErrorName::from_static_str_unchecked(
+                    blueroute_protocol::LEAVE_CLEANUP_PENDING_ERROR,
+                ),
             }
         }
 
@@ -129,6 +133,7 @@ fn cli_exit_statuses_propagate_typed_broker_failures() -> Result<(), Box<dyn std
             match self {
                 Self::Standard(error) => error.description(),
                 Self::AddressConflict => Some("mock address range already in use"),
+                Self::LeaveCleanupPending => Some("mock leave committed, cleanup pending"),
             }
         }
 
@@ -137,6 +142,8 @@ fn cli_exit_statuses_propagate_typed_broker_failures() -> Result<(), Box<dyn std
                 Self::Standard(error) => error.create_reply(call),
                 Self::AddressConflict => zbus::Message::error(call, self.name())?
                     .build(&("mock address range already in use",)),
+                Self::LeaveCleanupPending => zbus::Message::error(call, self.name())?
+                    .build(&("mock leave committed, cleanup pending",)),
             }
         }
     }
@@ -184,9 +191,8 @@ fn cli_exit_statuses_propagate_typed_broker_failures() -> Result<(), Box<dyn std
                 Some("retry_client_reconnect") => Err(fdo::Error::AccessDenied(
                     "mock PolicyKit authorization denied".into(),
                 )),
-                Some("leave_network") => {
-                    Err(fdo::Error::NotSupported("mock leave unsupported".into()))
-                }
+                // A committed host leave whose cleanup is pending has its own typed error.
+                Some("leave_network") => return Err(FakeError::LeaveCleanupPending),
                 Some("forget_peer") => Err(fdo::Error::Failed("mock operational failure".into())),
                 // A well-formed answer of the wrong kind is an operational failure, not success.
                 Some("start_discovery") => Ok(r#"{"type":"client_link","data":null}"#.into()),
@@ -220,7 +226,7 @@ fn cli_exit_statuses_propagate_typed_broker_failures() -> Result<(), Box<dyn std
             (vec!["network", "list"], 1),
             (vec!["network", "reconnect"], 4),
             (vec!["peer", "enroll", peer.as_str(), key.as_str()], 4),
-            (vec!["network", "leave"], 5),
+            (vec!["network", "leave"], 6),
             (vec!["peer", "forget", peer.as_str()], 1),
             (vec!["discover", "start"], 1),
             (vec!["node", "show", peer.as_str()], 1),
@@ -246,6 +252,15 @@ fn cli_exit_statuses_propagate_typed_broker_failures() -> Result<(), Box<dyn std
         assert_eq!(envelope["error"]["code"], 1);
         let human = run(&["network", "create", "Conflict"])?;
         assert!(String::from_utf8_lossy(&human.stderr).contains("ip -4 route"));
+
+        // A committed leave with pending cleanup keeps its own exit status and says to repeat it.
+        let pending = run(&["--json", "network", "leave"])?;
+        assert_eq!(pending.status.code(), Some(6));
+        let envelope: serde_json::Value = serde_json::from_slice(&pending.stderr)?;
+        assert_eq!(envelope["error"]["kind"], "leave_cleanup_pending");
+        assert_eq!(envelope["error"]["code"], 6);
+        let human = run(&["network", "leave"])?;
+        assert!(String::from_utf8_lossy(&human.stderr).contains("network leave"));
 
         // The JSON failure envelope carries the same typed category.
         let denied = run(&["--json", "network", "reconnect"])?;

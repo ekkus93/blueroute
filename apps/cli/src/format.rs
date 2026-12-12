@@ -92,6 +92,17 @@ pub(super) fn format_diagnostics(
         snapshot.recent_errors.len(),
         snapshot.capabilities,
     )];
+    if let Some(closing) = &snapshot.closing_network {
+        details.push(format!(
+            "Closing: network {} is closing, cleanup pending (run `blueroute network leave` to \
+             finish it). Last error: {}",
+            closing.network,
+            closing
+                .last_error
+                .as_deref()
+                .map_or_else(|| "none".to_owned(), safe_diagnostic_field)
+        ));
+    }
     details.push(format_diagnostic_entries(
         "Recent failure details",
         Some(snapshot.recent_errors.as_slice()),
@@ -521,6 +532,43 @@ mod tests {
         assert_eq!(decoded, caps);
     }
     #[test]
+    fn a_committed_leave_with_pending_cleanup_is_shown_and_escaped() {
+        let mut snapshot = DiagnosticSnapshot {
+            api_version: ApiVersion::CURRENT,
+            health: HealthLevel::Degraded,
+            current_network: None,
+            visible_nodes: 1,
+            capabilities: NodeCapabilities::default(),
+            local_control_tls_spki_sha256: None,
+            system: None,
+            observed_peers: None,
+            interfaces: None,
+            routes: None,
+            topology: None,
+            authenticated_control_peers: None,
+            recent_errors: Vec::new(),
+            closing_network: None,
+        };
+        assert!(
+            !format_diagnostics(&snapshot, false)
+                .unwrap()
+                .contains("Closing:")
+        );
+        snapshot.closing_network = Some(blueroute_protocol::ClosingNetwork {
+            network: NetworkId::from_bytes([3; 16]),
+            last_error: Some("stop failed\u{1b}[31m".to_owned()),
+        });
+        let text = format_diagnostics(&snapshot, false).unwrap();
+        assert!(text.contains("cleanup pending") && text.contains("stop failed"));
+        assert!(!text.contains('\u{1b}'));
+        assert!(
+            format_diagnostics(&snapshot, true)
+                .unwrap()
+                .contains("closing_network")
+        );
+    }
+
+    #[test]
     fn diagnostics_formatters_report_only_daemon_snapshot_fields() {
         let mut snapshot = DiagnosticSnapshot {
             api_version: ApiVersion::CURRENT,
@@ -536,6 +584,7 @@ mod tests {
             topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
+            closing_network: None,
         };
         snapshot.system = Some(SystemDiagnosticMetadata {
             daemon_version: "0.1.0".into(),
@@ -572,6 +621,7 @@ mod tests {
             topology: None,
             authenticated_control_peers: None,
             recent_errors: vec![],
+            closing_network: None,
         };
         let unknown = format_diagnostics(&snapshot, false).unwrap();
         assert!(unknown.contains("Interfaces: unavailable (not reported by daemon)"));
@@ -623,6 +673,7 @@ mod tests {
             topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
+            closing_network: None,
         };
         snapshot
             .recent_errors
@@ -679,6 +730,7 @@ mod tests {
             topology: None,
             authenticated_control_peers: None,
             recent_errors: vec![],
+            closing_network: None,
         };
         let human = format_diagnostics(&snapshot, false).unwrap();
         assert!(human.contains("Interfaces: 40 daemon-reported"));
@@ -705,6 +757,7 @@ mod tests {
             topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
+            closing_network: None,
         };
         // Not reported is never shown as zero.
         let missing = format_diagnostics_summary(&snapshot);

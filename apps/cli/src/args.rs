@@ -656,6 +656,7 @@ mod tests {
             topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
+            closing_network: None,
         };
         let unknown = format_diagnostics_summary(&snapshot);
         assert!(unknown.contains("Health: Degraded"));

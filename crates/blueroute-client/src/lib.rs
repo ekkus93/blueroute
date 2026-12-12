@@ -882,6 +882,10 @@ pub enum ClientErrorKind {
     /// (`blueroute_protocol::PEER_AUTHENTICATION_ERROR`, API 1.8). Not a local permission
     /// problem.
     PeerAuthentication,
+    /// A host leave was committed but its cleanup is not finished
+    /// (`blueroute_protocol::LEAVE_CLEANUP_PENDING_ERROR`, C-02). The network is closing and
+    /// repeating the leave finishes it; it is not a failure to start the leave.
+    LeaveCleanupPending,
 }
 
 fn remote_error_kind(name: &str) -> ClientErrorKind {
@@ -894,6 +898,7 @@ fn remote_error_kind(name: &str) -> ClientErrorKind {
         "org.freedesktop.DBus.Error.NotSupported" => ClientErrorKind::Unsupported,
         blueroute_protocol::ADDRESS_CONFLICT_ERROR => ClientErrorKind::AddressConflict,
         blueroute_protocol::PEER_AUTHENTICATION_ERROR => ClientErrorKind::PeerAuthentication,
+        blueroute_protocol::LEAVE_CLEANUP_PENDING_ERROR => ClientErrorKind::LeaveCleanupPending,
         "org.freedesktop.DBus.Error.ServiceUnknown"
         | "org.freedesktop.DBus.Error.NameHasNoOwner"
         | "org.freedesktop.DBus.Error.NoReply"
@@ -1170,7 +1175,13 @@ mod error_class_tests {
             remote_error_kind("org.blueroute.Error.PeerAuthenticationFailed"),
             ClientErrorKind::PeerAuthentication
         );
+        assert_eq!(
+            remote_error_kind("org.blueroute.Error.LeaveCleanupPending"),
+            ClientErrorKind::LeaveCleanupPending
+        );
         for suspicious in [
+            "LeaveCleanupPending",
+            "org.blueroute.Error.LeaveCleanupPending.extra",
             "AccessDenied",
             "org.freedesktop.DBus.Error.AccessDenied.extra",
             "Error: AccessDenied",

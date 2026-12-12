@@ -85,6 +85,18 @@ pub const ADDRESS_CONFLICT_ERROR: &str = "org.blueroute.Error.AddressConflict";
 /// its control key did not match the one recorded for it, or it did not accept this node (API
 /// 1.8, RIG-12). It is not a local permission problem, so clients must not suggest PolicyKit.
 pub const PEER_AUTHENTICATION_ERROR: &str = "org.blueroute.Error.PeerAuthenticationFailed";
+/// D-Bus error name for a host `LeaveNetwork` that was committed but whose cleanup is not
+/// finished (C-02). The network is closing and will not be hosted again; repeating the leave
+/// finishes the cleanup. An older client reads it as an operational failure with this message.
+pub const LEAVE_CLEANUP_PENDING_ERROR: &str = "org.blueroute.Error.LeaveCleanupPending";
+/// A host leave that is committed but not yet fully cleaned up (C-02), shown in diagnostics.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ClosingNetwork {
+    pub network: NetworkId,
+    /// User-safe summary of the last failed cleanup step, if one failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
 /// Why PolicyKit refused a change (API 1.10). The daemon sends it as a second string after the
 /// message in its standard `org.freedesktop.DBus.Error.AccessDenied` reply, so older clients still
 /// classify the refusal by name and read the message; newer ones pick their own wording from it.
@@ -197,6 +209,10 @@ pub struct DiagnosticSnapshot {
     pub authenticated_control_peers: Option<Vec<NodeId>>,
     #[serde(default)]
     pub recent_errors: Vec<DiagnosticFailure>,
+    /// Set while a committed host leave is still being cleaned up (C-02). Additive and
+    /// optional: an older reader ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closing_network: Option<ClosingNetwork>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -627,6 +643,7 @@ mod tests {
             topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
+            closing_network: None,
         };
         let responses = vec![
             Response::Ack,
@@ -680,6 +697,7 @@ mod tests {
             topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
+            closing_network: None,
         };
         let mut value = serde_json::to_value(&snapshot).unwrap();
         for field in [

@@ -58,6 +58,10 @@ export const ERROR_TEXT: Record<DesktopError | "unknown", { title: string; help:
     title: "The other computer could not be verified",
     help: "Its security key did not match the one recorded for it, or it has not accepted this computer. Check the key on both computers, then try again.",
   },
+  leave_cleanup_pending: {
+    title: "The network is closing, but cleanup is not finished",
+    help: "The other computers were told, and this computer will not host the network again. Choose Leave again to finish the cleanup; BlueRoute also keeps retrying by itself.",
+  },
   authorization_dismissed: {
     title: "The password window was closed",
     help: "Nothing was changed. Try again and enter your password.",

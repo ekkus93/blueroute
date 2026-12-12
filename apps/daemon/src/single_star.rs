@@ -4,8 +4,8 @@ use std::future::Future;
 use std::io::Read;
 use std::net::{SocketAddrV4, TcpListener};
 use std::pin::Pin;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_io::Timer;
@@ -20,7 +20,9 @@ use blueroute_linux::{
     IpNetworkBackend, IpNetworkObservationBackend, NetworkAdvertisement, NetworkInterfaceHandle,
     NetworkManagerBackend, NetworkMembershipStore, NetworkStateBackend, PanBackend,
 };
-use blueroute_protocol::{DiagnosticInterface, NetworkSummary};
+use blueroute_protocol::{ClosingNetwork, DiagnosticInterface, NetworkSummary};
+
+use crate::closing::{CLOSING_DIRECTORY, ClosingIntent, ClosingStore, ClosureAnnouncer};
 
 pub type NetworkOperationFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, CoreError>> + Send + 'a>>;
@@ -52,7 +54,15 @@ pub trait NetworkOperations: Send + Sync {
     }
 
     fn create_network(&self, name: DisplayName) -> NetworkOperationFuture<'_, NetworkId>;
+    /// Leave the current network. A host leave is transactional (C-02): every check that can
+    /// fail runs first and fails with the host untouched; once the closing intent is durable the
+    /// leave is committed and a failure is `ErrorKind::LeaveCleanupPending`, finished by a
+    /// repeated leave or the maintenance tick, never undone.
     fn leave_network(&self) -> NetworkOperationFuture<'_, ()>;
+    /// A committed host leave whose cleanup is not finished (C-02). `None` when there is none.
+    fn closing_status(&self) -> Option<ClosingNetwork> {
+        None
+    }
     fn reconcile_on_startup(&self) -> NetworkOperationFuture<'_, ()> {
         Box::pin(async { Ok(()) })
     }
@@ -139,6 +149,17 @@ pub trait StarHostRuntime: Send + Sync {
         &self,
     ) -> NetworkOperationFuture<'_, Option<Vec<DiagnosticInterface>>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// Every check `stop_host` would refuse on, without changing anything (C-02). A host leave
+    /// runs this before it commits, so a refusal leaves hosting and clients untouched.
+    fn prepare_stop_host(
+        &self,
+        _network: NetworkId,
+        _bridge: NetworkInterfaceHandle,
+        _address: InterfaceAddress,
+    ) -> NetworkOperationFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
     }
 
     fn start_host(
@@ -407,6 +428,33 @@ impl LinuxStarHostRuntime {
                     Timer::after(HOST_TRANSITION_POLL).await;
                 }
             }
+        }
+    }
+
+    /// The retained runtime a stop would act on, after the ownership checks (P6-008). `None`
+    /// means nothing is retained (the daemon restarted and restoring the host failed, so the
+    /// NAP and advertisement went away with the old D-Bus connection): only what still carries
+    /// this network's ownership is then removed. Read-only.
+    fn retained_for_stop(
+        &self,
+        network: NetworkId,
+        bridge: &NetworkInterfaceHandle,
+        address: &InterfaceAddress,
+    ) -> Result<Option<ActiveLinuxStarHost>, CoreError> {
+        let slot = self.active.lock().map_err(lock_error)?;
+        match slot.as_ref() {
+            None => Ok(None),
+            Some(active) if active.network != network => Err(CoreError::new(
+                ErrorKind::InvalidState,
+                "refusing to stop a BlueRoute star owned by another network",
+            )),
+            Some(active) if active.bridge != *bridge || active.address != *address => {
+                Err(CoreError::new(
+                    ErrorKind::InvalidState,
+                    "refusing to stop a BlueRoute star with mismatched owned runtime state",
+                ))
+            }
+            Some(active) => Ok(Some(active.clone())),
         }
     }
 
@@ -766,6 +814,23 @@ impl StarHostRuntime for LinuxStarHostRuntime {
         })
     }
 
+    fn prepare_stop_host(
+        &self,
+        network: NetworkId,
+        bridge: NetworkInterfaceHandle,
+        address: InterfaceAddress,
+    ) -> NetworkOperationFuture<'_, ()> {
+        Box::pin(async move {
+            let _transition = self.claim_transition().await?;
+            let active = self.retained_for_stop(network, &bridge, &address)?;
+            if active.is_none() {
+                // Nothing retained: teardown will talk to NetworkManager, so it must be there.
+                crate::SystemClientLeave::connect_network_manager().await?;
+            }
+            Ok(())
+        })
+    }
+
     fn stop_host(
         &self,
         network: NetworkId,
@@ -774,28 +839,7 @@ impl StarHostRuntime for LinuxStarHostRuntime {
     ) -> NetworkOperationFuture<'_, ()> {
         Box::pin(async move {
             let _transition = self.claim_transition().await?;
-            let active = {
-                let slot = self.active.lock().map_err(lock_error)?;
-                match slot.as_ref() {
-                    // Nothing retained: the daemon restarted and restoring the host failed, so
-                    // the NAP and advertisement went away with the old D-Bus connection. Remove
-                    // only what still carries this network's ownership (P6-008).
-                    None => None,
-                    Some(active) if active.network != network => {
-                        return Err(CoreError::new(
-                            ErrorKind::InvalidState,
-                            "refusing to stop a BlueRoute star owned by another network",
-                        ));
-                    }
-                    Some(active) if active.bridge != bridge || active.address != address => {
-                        return Err(CoreError::new(
-                            ErrorKind::InvalidState,
-                            "refusing to stop a BlueRoute star with mismatched owned runtime state",
-                        ));
-                    }
-                    Some(active) => Some(active.clone()),
-                }
-            };
+            let active = self.retained_for_stop(network, &bridge, &address)?;
             let Some(active) = active else {
                 let backend = crate::SystemClientLeave::connect_network_manager().await?;
                 return crate::remove_owned_network_state(&backend, network).await;
@@ -836,6 +880,14 @@ pub struct SingleStarNetworkOperations<R = LinuxStarHostRuntime, G = SystemNetwo
     creating: AtomicBool,
     discovery: Mutex<Option<ActiveNetworkDiscovery>>,
     discovery_transition: AtomicBool,
+    /// The durable closing intent of a committed host leave (C-02), beside the membership file.
+    closing: ClosingStore,
+    /// What status shows of that intent, kept in step with it. Gates read the record itself.
+    closing_shown: Mutex<Option<ClosingNetwork>>,
+    /// Tells connected clients of a committed closure; set by the daemon.
+    announcer: Mutex<Option<Arc<dyn ClosureAnnouncer>>>,
+    /// Unattended retries of unfinished cleanup wait until this moment (backoff).
+    closing_retry_at: Mutex<Option<Instant>>,
 }
 
 impl SingleStarNetworkOperations<LinuxStarHostRuntime, SystemNetworkIdGenerator> {
@@ -866,6 +918,13 @@ where
         runtime: R,
         generator: G,
     ) -> Self {
+        let closing = ClosingStore::new(store.path().with_file_name(CLOSING_DIRECTORY));
+        // An unreadable record is not hidden: gates re-read it and refuse.
+        let shown = closing
+            .load()
+            .ok()
+            .flatten()
+            .map(|intent| closing_shown(&intent));
         Self {
             store,
             config,
@@ -875,7 +934,112 @@ where
             creating: AtomicBool::new(false),
             discovery: Mutex::new(None),
             discovery_transition: AtomicBool::new(false),
+            closing,
+            closing_shown: Mutex::new(shown),
+            announcer: Mutex::new(None),
+            closing_retry_at: Mutex::new(None),
         }
+    }
+
+    /// Tell connected clients through `peers` when a host leave commits (P7-006, C-02).
+    pub fn announce_through(&self, peers: crate::AuthenticatedControlPeers) {
+        if let Ok(mut announcer) = self.announcer.lock() {
+            *announcer = Some(Arc::new(peers));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn expire_closing_backoff_for_tests(&self) {
+        if let Ok(mut retry) = self.closing_retry_at.lock() {
+            *retry = None;
+        }
+    }
+
+    fn announcer(&self) -> Option<Arc<dyn ClosureAnnouncer>> {
+        self.announcer.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    fn show_closing(&self, intent: Option<&ClosingIntent>) {
+        if let Ok(mut shown) = self.closing_shown.lock() {
+            *shown = intent.map(closing_shown);
+        }
+    }
+
+    /// A failed step after the commit: remember why, back off, and report the leave as
+    /// committed with cleanup pending. Nothing here restores hosting.
+    fn cleanup_pending(&self, intent: &mut ClosingIntent, cause: CoreError) -> CoreError {
+        intent.failed(&cause);
+        if let Err(error) = self.closing.save(Some(intent)) {
+            eprintln!("BlueRoute could not record the closing attempt: {error}");
+        }
+        self.show_closing(Some(intent));
+        if let Ok(mut retry) = self.closing_retry_at.lock() {
+            *retry = Some(Instant::now() + intent.backoff());
+        }
+        CoreError::with_diagnostic(
+            ErrorKind::LeaveCleanupPending,
+            "the network is closing: the leave is committed but its cleanup is not finished; \
+             run the leave again to finish it",
+            format!(
+                "{}: {}",
+                cause.message(),
+                cause.diagnostic().unwrap_or("no detail")
+            ),
+        )
+    }
+
+    /// Finish a committed closure: stop the host (idempotent, owned state only), record the
+    /// membership as left, then clear the intent. Never starts hosting. The caller holds the
+    /// transition guard.
+    async fn finish_closing(&self, mut intent: ClosingIntent) -> Result<(), CoreError> {
+        let network = intent.network;
+        let mut registry = match self.store.load() {
+            Ok(registry) => registry,
+            Err(error) => return Err(self.cleanup_pending(&mut intent, error)),
+        };
+        let active = registry
+            .network(&network)
+            .is_some_and(|membership| membership.state == MembershipState::Member);
+        if active {
+            let steps = async {
+                let bridge = bridge_name(network)?;
+                let address = local_star_address(network, &self.config)?;
+                self.runtime.stop_host(network, bridge, address).await?;
+                let membership = registry.network_mut(&network).ok_or_else(|| {
+                    CoreError::new(
+                        ErrorKind::InvalidState,
+                        "BlueRoute membership changed during leave",
+                    )
+                })?;
+                membership.state = membership
+                    .state
+                    .transition(MembershipState::Leaving)?
+                    .transition(MembershipState::NotMember)?;
+                membership.role = None;
+                for peer in membership
+                    .peers()
+                    .map(|peer| peer.node_id)
+                    .collect::<Vec<_>>()
+                {
+                    membership.set_peer_member(peer, false);
+                }
+                self.store.save(&registry)
+            };
+            if let Err(error) = steps.await {
+                return Err(self.cleanup_pending(&mut intent, error));
+            }
+        }
+        if let Err(error) = self.closing.save(None) {
+            return Err(self.cleanup_pending(&mut intent, error));
+        }
+        self.show_closing(None);
+        if let Ok(mut retry) = self.closing_retry_at.lock() {
+            *retry = None;
+        }
+        if let Some(announcer) = self.announcer() {
+            announcer.finished(network);
+        }
+        Ok(())
     }
 
     /// The capability observation an operation checks right now. A poisoned slot refuses.
@@ -889,6 +1053,9 @@ where
     fn create_network_inner(&self, name: DisplayName) -> NetworkOperationFuture<'_, NetworkId> {
         Box::pin(async move {
             let _creating = TransitionGuard::claim(&self.creating)?;
+            if self.closing.load()?.is_some() {
+                return Err(closing_refusal());
+            }
             ensure_nap_capability(&self.current_capabilities()?)?;
 
             let mut registry = self.store.load()?;
@@ -983,6 +1150,10 @@ where
             let Some(network) = current_network(&self.store.load()?)? else {
                 return Ok(None);
             };
+            // A committed closure serves no new listener (C-02).
+            if self.closing.load()?.is_some() {
+                return Ok(None);
+            }
             let Some(listener) = self
                 .runtime
                 .bind_guarded_control_listener(self.config.clone())
@@ -1049,6 +1220,9 @@ where
             let Some(network) = current_network(&self.store.load()?)? else {
                 return Ok(None);
             };
+            if self.closing.load()?.is_some() {
+                return Ok(None);
+            }
             let listener = self
                 .runtime
                 .bind_owned_control_listener(self.config.clone())
@@ -1097,9 +1271,21 @@ where
         self.create_network_inner(name)
     }
 
+    fn closing_status(&self) -> Option<ClosingNetwork> {
+        self.closing_shown
+            .lock()
+            .ok()
+            .and_then(|shown| shown.clone())
+    }
+
     fn leave_network(&self) -> NetworkOperationFuture<'_, ()> {
         Box::pin(async move {
             let _transition = TransitionGuard::claim(&self.creating)?;
+            // A repeated leave finishes a committed closure at once (C-02).
+            if let Some(intent) = self.closing.load()? {
+                return self.finish_closing(intent).await;
+            }
+            // Prepare: every check that can fail, with nothing changed and nobody told.
             let mut registry = self.store.load()?;
             let Some(network) = current_network(&registry)? else {
                 return Ok(());
@@ -1115,48 +1301,51 @@ where
             require_host_role(membership.role, "leave")?;
             let bridge = bridge_name(network)?;
             let address = local_star_address(network, &self.config)?;
-
             self.runtime
-                .stop_host(network, bridge.clone(), address.clone())
+                .prepare_stop_host(network, bridge, address)
                 .await?;
 
-            let membership = registry.network_mut(&network).ok_or_else(|| {
-                CoreError::new(
-                    ErrorKind::InvalidState,
-                    "BlueRoute membership changed during leave",
-                )
-            })?;
-            membership.state = membership
-                .state
-                .transition(MembershipState::Leaving)?
-                .transition(MembershipState::NotMember)?;
-            membership.role = None;
-            for peer in membership
-                .peers()
-                .map(|peer| peer.node_id)
-                .collect::<Vec<_>>()
-            {
-                membership.set_peer_member(peer, false);
+            // Commit: the durable intent. From here the leave is finished, never undone, and
+            // nothing may start hosting this network again.
+            let intent = ClosingIntent::new(network);
+            self.closing.save(Some(&intent))?;
+            self.show_closing(Some(&intent));
+            // Also record the role as unknown, which every restore path refuses, so even a
+            // daemon that ignores the intent will not restore this host. The intent is what
+            // counts; a failure here changes nothing about the commit.
+            if let Some(membership) = registry.network_mut(&network) {
+                membership.role = None;
+                if let Err(error) = self.store.save(&registry) {
+                    eprintln!("BlueRoute could not mark the closing membership: {error}");
+                }
             }
-            if let Err(persist_error) = self.store.save(&registry) {
-                return match self.runtime.start_host(network, bridge, address).await {
-                    Ok(()) => Err(persist_error),
-                    Err(rollback_error) => Err(CoreError::with_diagnostic(
-                        ErrorKind::PersistenceError,
-                        persist_error.message(),
-                        format!(
-                            "durable leave failed and host runtime restoration also failed: {rollback_error}"
-                        ),
-                    )),
-                };
+
+            // Announce, bounded and best effort, while the PAN link is still up (P7-006).
+            if let Some(announcer) = self.announcer() {
+                announcer.begin(network);
+                let outcome = announcer.announce(network).await;
+                eprintln!(
+                    "BlueRoute told {} client(s) the network is closing; {} could not be told{}",
+                    outcome.notified,
+                    outcome.failed,
+                    if outcome.timed_out {
+                        " (the wait timed out)"
+                    } else {
+                        ""
+                    }
+                );
             }
-            Ok(())
+            self.finish_closing(intent).await
         })
     }
 
     fn reconcile_on_startup(&self) -> NetworkOperationFuture<'_, ()> {
         Box::pin(async move {
             let _transition = TransitionGuard::claim(&self.creating)?;
+            // A committed closure is finished, never restored as a host (C-02).
+            if let Some(intent) = self.closing.load()? {
+                return self.finish_closing(intent).await;
+            }
             let registry = self.store.load()?;
             let Some(network) = current_network(&registry)? else {
                 return Ok(());
@@ -1184,6 +1373,23 @@ where
             let Ok(_transition) = TransitionGuard::claim(&self.creating) else {
                 return Ok(false);
             };
+            // Unfinished cleanup of a committed closure: retry with backoff, never reassert
+            // (C-02).
+            if let Some(intent) = self.closing.load()? {
+                let wait = self
+                    .closing_retry_at
+                    .lock()
+                    .map_err(lock_error)?
+                    .and_then(|at| at.checked_duration_since(Instant::now()));
+                if wait.is_some() {
+                    return Err(CoreError::with_diagnostic(
+                        ErrorKind::LeaveCleanupPending,
+                        "the network is closing and its cleanup is still pending",
+                        intent.last_error.unwrap_or_default(),
+                    ));
+                }
+                return self.finish_closing(intent).await.map(|()| true);
+            }
             let registry = self.store.load()?;
             let Some(network) = current_network(&registry)? else {
                 return Ok(false);
@@ -1302,6 +1508,20 @@ where
             }
         })
     }
+}
+
+fn closing_shown(intent: &ClosingIntent) -> ClosingNetwork {
+    ClosingNetwork {
+        network: intent.network,
+        last_error: intent.last_error.clone(),
+    }
+}
+
+fn closing_refusal() -> CoreError {
+    CoreError::new(
+        ErrorKind::InvalidState,
+        "the previous network is still being closed; run the leave again to finish it first",
+    )
 }
 
 fn merge_discovered_networks(
@@ -1716,6 +1936,24 @@ mod tests {
                 } else {
                     self.state.active.store(true, Ordering::SeqCst);
                     Ok(())
+                }
+            })
+        }
+
+        fn prepare_stop_host(
+            &self,
+            _network: NetworkId,
+            _bridge: NetworkInterfaceHandle,
+            _address: InterfaceAddress,
+        ) -> NetworkOperationFuture<'_, ()> {
+            Box::pin(async move {
+                if self.state.active.load(Ordering::SeqCst) {
+                    Ok(())
+                } else {
+                    Err(CoreError::new(
+                        ErrorKind::InvalidState,
+                        "fake host runtime is not active",
+                    ))
                 }
             })
         }
@@ -2263,15 +2501,27 @@ mod tests {
                 .unwrap();
             runtime.state.fail_stop.store(true, Ordering::SeqCst);
 
+            // The leave committed before the teardown failed (C-02): it is reported as pending,
+            // never undone, and hosting is not started again.
             assert_eq!(
                 operations.leave_network().await.unwrap_err().kind(),
-                ErrorKind::PanFailure
+                ErrorKind::LeaveCleanupPending
             );
             assert_eq!(
                 current_network(&operations.store.load().unwrap()).unwrap(),
                 Some(network)
             );
-            assert!(runtime.state.active.load(Ordering::SeqCst));
+            assert!(operations.closing_status().is_some());
+            assert_eq!(runtime.starts(), 1);
+            // Repeating the leave finishes it once the fault is gone.
+            runtime.state.fail_stop.store(false, Ordering::SeqCst);
+            operations.leave_network().await.unwrap();
+            assert!(operations.closing_status().is_none());
+            assert_eq!(
+                current_network(&operations.store.load().unwrap()).unwrap(),
+                None
+            );
+            assert_eq!(runtime.starts(), 1);
         });
     }
 

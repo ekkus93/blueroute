@@ -78,6 +78,10 @@ On a host, `blueroute diagnostics show` lists the computers holding an authentic
 
 Joining is not available in packaged builds yet, so these states only appear on a test rig. Capture daemon, BlueZ and NetworkManager logs plus capability-probe output for investigation.
 
+### Leave cleanup pending
+
+A host leave went through (the joined computers were told and this computer will not host the network again) but removing its Bluetooth and network state did not finish. The CLI exits with status 6 (JSON `"kind": "leave_cleanup_pending"`), and `blueroute diagnostics show` lists the network as closing with the last error. Run `blueroute network leave` again to finish it; the daemon also retries by itself with a growing delay, and at the next start. Until it finishes, creating or joining a network is refused and health is Degraded. Only resources carrying this network's BlueRoute ownership are removed.
+
 ### Address conflict
 
 BlueRoute refuses an IPv4 segment that overlaps an observed active local prefix. The CLI then says so specifically (JSON `"kind": "address_conflict"`, exit status 1) and the desktop app explains it in plain words; both come from a typed daemon error, not from message text. Common causes are a VPN, a container or virtual-machine network, or another connection using the same private range. Inspect `ip -4 address` and `ip -4 route` before changing the configured pool. Preserve unrelated host routes and do not manually delete a route unless its ownership is established. A failed join remains fail-closed and should not be reported as membership.

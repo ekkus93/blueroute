@@ -4,7 +4,8 @@ use super::error_guidance;
 use blueroute_client::{ClientError, ClientErrorKind};
 
 /// Stable process exit codes: 1 operational, 2 usage, 3 unavailable,
-/// 4 authorization failure, 5 unsupported capability.
+/// 4 authorization failure, 5 unsupported capability, 6 a host leave that is committed but
+/// whose cleanup is still pending (C-02: repeat the leave).
 #[derive(Debug)]
 pub(super) struct CliFailure {
     pub(super) code: i32,
@@ -19,11 +20,15 @@ impl From<ClientError> for CliFailure {
             ClientErrorKind::Unavailable => 3,
             ClientErrorKind::Authorization | ClientErrorKind::PeerAuthentication => 4,
             ClientErrorKind::Unsupported => 5,
+            ClientErrorKind::LeaveCleanupPending => 6,
             ClientErrorKind::Operational | ClientErrorKind::AddressConflict => 1,
         };
         let detail = match error.kind() {
             ClientErrorKind::AddressConflict => Some(error_guidance::Detail::AddressConflict),
             ClientErrorKind::PeerAuthentication => Some(error_guidance::Detail::PeerAuthentication),
+            ClientErrorKind::LeaveCleanupPending => {
+                Some(error_guidance::Detail::LeaveCleanupPending)
+            }
             ClientErrorKind::Authorization => error
                 .authorization_refusal()
                 .map(error_guidance::Detail::Refused),

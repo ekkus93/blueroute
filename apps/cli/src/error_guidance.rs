@@ -11,6 +11,8 @@ pub(crate) enum Detail {
     AddressConflict,
     /// The host of a join could not be authenticated (RIG-12); keeps exit category 4.
     PeerAuthentication,
+    /// A host leave is committed but its cleanup is not finished (C-02); exit status 6.
+    LeaveCleanupPending,
     /// PolicyKit refused, and the daemon said why (API 1.10); keeps exit category 4 and kind
     /// `authorization`, and adds `reason` to the JSON error.
     Refused(AuthorizationRefusal),
@@ -58,6 +60,13 @@ pub(crate) fn format_failure_with(
              change or remove the conflicting network, or choose another BlueRoute address pool; \
              BlueRoute never changes routes it does not own.",
             format!("{GUIDE}#address-conflict"),
+        ),
+        (Some(Detail::LeaveCleanupPending), _) => (
+            "leave_cleanup_pending",
+            "The leave went through: clients were told, and this computer will not host the \
+             network again. Some cleanup is not finished (see `blueroute diagnostics show`). \
+             Run `blueroute network leave` again to finish it; BlueRoute also retries by itself.",
+            format!("{GUIDE}#leave-cleanup-pending"),
         ),
         (Some(Detail::PeerAuthentication), _) => (
             "peer_authentication",
@@ -207,6 +216,10 @@ mod tests {
                 .unwrap()
                 .ends_with("#host-authentication-failed")
         );
+        let pending = format_failure_with(6, Some(Detail::LeaveCleanupPending), "closing", true);
+        let value: serde_json::Value = serde_json::from_str(&pending).unwrap();
+        assert_eq!(value["error"]["kind"], "leave_cleanup_pending");
+        assert_eq!(value["error"]["code"], 6);
         let human = format_failure_with(4, Some(Detail::PeerAuthentication), "refused", false);
         assert!(human.contains("peer local-key") && !human.contains("PolicyKit"));
     }

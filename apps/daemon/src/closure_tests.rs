@@ -52,6 +52,8 @@ pub(crate) struct RuntimeState {
     pub(crate) fail_stop: Mutex<Option<CoreError>>,
     /// Every `start_host` fails while set.
     pub(crate) fail_start: AtomicBool,
+    /// Every `prepare_stop_host` refuses with this error while set (a pre-commit refusal).
+    pub(crate) refuse_prepare: Mutex<Option<CoreError>>,
     /// Run once after a successful `stop_host` (used to break the membership save).
     pub(crate) after_stop: Mutex<Option<Box<dyn Fn() + Send>>>,
     endpoint: Mutex<Option<SocketAddrV4>>,
@@ -74,6 +76,20 @@ impl StarHostRuntime for FakeRuntime {
             }
             self.0.active.store(true, Ordering::SeqCst);
             Ok(())
+        })
+    }
+
+    fn prepare_stop_host(
+        &self,
+        _network: NetworkId,
+        _bridge: NetworkInterfaceHandle,
+        _address: InterfaceAddress,
+    ) -> NetworkOperationFuture<'_, ()> {
+        Box::pin(async move {
+            match self.0.refuse_prepare.lock().unwrap().clone() {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
         })
     }
 
@@ -111,7 +127,7 @@ impl StarHostRuntime for FakeRuntime {
     }
 }
 
-struct FixedId(NetworkId);
+pub(crate) struct FixedId(NetworkId);
 
 impl NetworkIdGenerator for FixedId {
     fn generate(&self) -> Result<NetworkId, CoreError> {
@@ -139,7 +155,7 @@ impl NetworkOperations for WorkerView {
             let Some(network) = current_network(&self.store.load()?)? else {
                 return Ok(None);
             };
-            if !self.runtime.active.load(Ordering::SeqCst) {
+            if !self.runtime.active.load(Ordering::SeqCst) || self.real.closing_status().is_some() {
                 return Ok(None);
             }
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -182,7 +198,7 @@ impl NetworkOperations for WorkerView {
 
 /// A client runtime that never reaches the host: a lost session is retried and keeps failing,
 /// which is what "reconnecting" looks like without a radio.
-struct NoLinkRuntime {
+pub(crate) struct NoLinkRuntime {
     attempts: AtomicUsize,
 }
 
@@ -264,6 +280,10 @@ pub(crate) struct Harness {
     pub(crate) client_runtime: Arc<NoLinkRuntime>,
     supervisors: Arc<ControlSupervisors>,
     worker: Option<DaemonControlWorker>,
+    /// Raised to make the client send `NetworkClosed` to the host itself.
+    send_closed: Arc<AtomicBool>,
+    pub(crate) client_store: NetworkMembershipStore,
+    capabilities: NodeCapabilities,
     host_pin: Option<PinnedControlTlsPeer>,
     client_identity: Arc<LocalControlTlsIdentity>,
     client_trust: Arc<DurablePeerTrustOperations>,
@@ -279,6 +299,16 @@ impl Harness {
 
     /// A created host network with its control worker, and no client yet.
     pub(crate) fn host_only() -> Self {
+        Self::build(true)
+    }
+
+    /// As `host_only`, but nothing serves the control listener: a leave's announcement finds
+    /// clients listed (by the test) and no worker to answer it.
+    pub(crate) fn without_worker() -> Self {
+        Self::build(false)
+    }
+
+    fn build(spawn_worker: bool) -> Self {
         let temp = tempfile::Builder::new()
             .prefix("blueroute-c02-")
             .tempdir()
@@ -346,21 +376,25 @@ impl Harness {
         let host_pin =
             PinnedControlTlsPeer::new(network(), host_identity.node(), host_identity.fingerprint())
                 .unwrap();
+        let capabilities_for_restart = capabilities.clone();
         let peers = AuthenticatedControlPeers::default();
+        operations.announce_through(peers.clone());
         let view = Arc::new(WorkerView {
             store: NetworkMembershipStore::new(host_dir.join("memberships-v1")),
             runtime: runtime.0.clone(),
             real: operations.clone(),
         });
-        let worker = spawn_daemon_control_worker_with_peers(
-            NetworkMembershipStore::new(host_dir.join("memberships-v1")),
-            view,
-            host_trust,
-            host_identity,
-            capabilities.clone(),
-            peers.clone(),
-        )
-        .unwrap();
+        let worker = spawn_worker.then(|| {
+            spawn_daemon_control_worker_with_peers(
+                NetworkMembershipStore::new(host_dir.join("memberships-v1")),
+                view,
+                host_trust,
+                host_identity,
+                capabilities.clone(),
+                peers.clone(),
+            )
+            .unwrap()
+        });
 
         let status = DaemonStatus {
             api_version: ApiVersion::CURRENT,
@@ -400,7 +434,10 @@ impl Harness {
             reconnector,
             client_runtime,
             supervisors,
-            worker: Some(worker),
+            worker,
+            send_closed: Arc::new(AtomicBool::new(false)),
+            client_store: NetworkMembershipStore::new(client_dir.join("memberships-v1")),
+            capabilities: capabilities_for_restart,
             host_pin: Some(host_pin),
             client_identity,
             client_trust,
@@ -422,10 +459,19 @@ impl Harness {
         let pin = self.host_pin.unwrap();
         let identity = self.client_identity.clone();
         let trust = self.client_trust.clone();
+        let outgoing = self.send_closed.clone();
         futures_lite::future::block_on(self.supervisors.start(
             network(),
             move |stop, established| {
-                client_session(stop, established, endpoint, &identity, pin, &trust)
+                client_session(
+                    stop,
+                    established,
+                    endpoint,
+                    &identity,
+                    pin,
+                    &trust,
+                    &outgoing,
+                )
             },
         ))
         .unwrap();
@@ -474,6 +520,34 @@ impl Harness {
         })
     }
 
+    /// A daemon restart: new operations and a fresh runtime over the same durable state.
+    pub(crate) fn restart(&self) -> (Arc<HostOperations>, FakeRuntime) {
+        let runtime = FakeRuntime::default();
+        let operations = Arc::new(SingleStarNetworkOperations::with_runtime_and_generator(
+            NetworkMembershipStore::new(self.host_dir.join("memberships-v1")),
+            DaemonConfig::default(),
+            self.capabilities.clone(),
+            runtime.clone(),
+            FixedId(network()),
+        ));
+        (operations, runtime)
+    }
+
+    /// The committed closure's record, read from disk.
+    pub(crate) fn intent_on_disk(&self) -> Option<crate::closing::ClosingIntent> {
+        crate::closing::ClosingStore::new(self.host_dir.join(crate::closing::CLOSING_DIRECTORY))
+            .load()
+            .unwrap()
+    }
+
+    pub(crate) fn membership_state(&self) -> Option<MembershipState> {
+        self.store
+            .load()
+            .unwrap()
+            .network(&network())
+            .map(|membership| membership.state)
+    }
+
     pub(crate) fn hosting(&self) -> bool {
         self.runtime.0.active.load(Ordering::SeqCst)
     }
@@ -510,6 +584,7 @@ fn client_session(
     identity: &LocalControlTlsIdentity,
     pin: PinnedControlTlsPeer,
     trust: &DurablePeerTrustOperations,
+    outgoing: &AtomicBool,
 ) -> Result<(), CoreError> {
     let socket = std::net::TcpStream::connect(endpoint).map_err(|error| {
         CoreError::with_diagnostic(
@@ -541,6 +616,14 @@ fn client_session(
     established.report(Ok(()));
     let started = Instant::now();
     while !stop.load(Ordering::Acquire) {
+        if outgoing.swap(false, Ordering::SeqCst) {
+            // A client claiming the network closed. Only its own session may end by it.
+            let _ = session.send_network_closed_until(Instant::now() + Duration::from_millis(500));
+            return Err(CoreError::new(
+                ErrorKind::PanFailure,
+                "fixture ended its own session",
+            ));
+        }
         let now_ms = 3 + u64::try_from(started.elapsed().as_millis()).unwrap();
         match session.receive_next_with_budget_at(now_ms, Duration::from_millis(40)) {
             Ok(ControlSessionRead::Frames(frames)) => {
@@ -566,43 +649,129 @@ fn client_session(
     Ok(())
 }
 
-// VERIFY-01: the contradiction the review reported. After the host announced `NetworkClosed`,
-// a failure later in the leave must never leave a client in the terminal closed state while the
-// host keeps (or can restore) hosting that network.
+fn is_pending(error: &RequestError) -> bool {
+    use zbus::DBusError;
+    error.name().as_str() == blueroute_protocol::LEAVE_CLEANUP_PENDING_ERROR
+}
+
+fn stuck() -> CoreError {
+    CoreError::new(ErrorKind::PanFailure, "fake stop failure")
+}
+
+/// The client is still connected and was told nothing, after giving a closure time to arrive.
+fn assert_client_unaffected(harness: &Harness) {
+    std::thread::sleep(Duration::from_millis(1600));
+    assert_eq!(harness.client_state(), Some(ClientLinkState::Established));
+    assert_eq!(harness.client_runtime.attempts.load(Ordering::SeqCst), 0);
+}
+
+// VERIFY-01 regressions: a failure after the host announced `NetworkClosed` must never leave a
+// client in the terminal closed state while the host keeps, or can restore, hosting. They fail
+// on the announce-first ordering (tmp/c02-verify01-before-fix.txt) and pass with the commit
+// point of C-02.
 
 #[test]
 fn announced_then_ownership_refusal_must_not_strand_the_client() {
     let harness = Harness::with_client();
-    *harness.runtime.0.fail_stop.lock().unwrap() = Some(CoreError::new(
+    *harness.runtime.0.refuse_prepare.lock().unwrap() = Some(CoreError::new(
         ErrorKind::InvalidState,
         "refusing to stop a BlueRoute star owned by another network",
     ));
-    assert!(harness.leave().is_err());
-    let terminal = harness.wait_client_terminal(5);
+    *harness.runtime.0.fail_stop.lock().unwrap() =
+        harness.runtime.0.refuse_prepare.lock().unwrap().clone();
+    let error = harness.leave().unwrap_err();
+    // Refused before the commit: a plain failure, nothing announced, nothing changed.
+    assert!(!is_pending(&error), "{error}");
+    assert_client_unaffected(&harness);
+    assert!(harness.restorable_host() && harness.hosting());
+    assert_eq!(harness.runtime.0.stops.load(Ordering::SeqCst), 0);
+    assert!(harness.operations.closing_status().is_none());
+    assert!(harness.intent_on_disk().is_none());
+    // The user fixes the cause and the same leave now works; the client then hears it.
+    *harness.runtime.0.refuse_prepare.lock().unwrap() = None;
+    *harness.runtime.0.fail_stop.lock().unwrap() = None;
+    harness.leave().unwrap();
+    assert!(harness.wait_client_terminal(5));
+}
+
+#[test]
+fn announced_then_teardown_failure_is_a_committed_closure_that_is_never_restored() {
+    let harness = Harness::with_client();
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    let error = harness.leave().unwrap_err();
+    assert!(is_pending(&error), "{error}");
+    // The client agrees with the committed closure.
+    assert!(harness.wait_client_terminal(5));
+    assert!(!harness.restorable_host());
+    assert!(harness.intent_on_disk().is_some());
+    assert_eq!(harness.membership_state(), Some(MembershipState::Member));
+    let closing = harness.operations.closing_status().unwrap();
     assert!(
-        !(terminal && harness.restorable_host()),
-        "the client was told the network closed ({:?}) but the host still hosts it \
-         (membership role host={}, runtime active={})",
-        harness.client_state(),
-        harness.restorable_host(),
-        harness.hosting()
+        closing
+            .last_error
+            .as_deref()
+            .is_some_and(|text| text.contains("fake stop failure"))
     );
+    // Public state is accurate: degraded, the network still named, the diagnostics say why.
+    harness.service.sync_closure();
+    let status = harness.service.status_snapshot().unwrap();
+    assert_eq!(status.health, HealthLevel::Degraded);
+    assert_eq!(status.current_network, Some(network()));
+    let diagnostics = harness.service.diagnostics_snapshot().unwrap();
+    assert_eq!(diagnostics.closing_network, Some(closing));
+    // The maintenance tick waits out its backoff and never reasserts hosting.
+    let stops = harness.runtime.0.stops.load(Ordering::SeqCst);
+    assert!(futures_lite::future::block_on(harness.operations.reconcile_running()).is_err());
+    assert_eq!(harness.runtime.0.stops.load(Ordering::SeqCst), stops);
+    assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.runtime.0.reasserts.load(Ordering::SeqCst), 0);
+    // Create and join are refused while the closure is pending.
+    let create = futures_lite::future::block_on(
+        harness
+            .operations
+            .create_network(DisplayName::new("Other").unwrap()),
+    )
+    .unwrap_err();
+    assert_eq!(create.kind(), ErrorKind::InvalidState);
+    let join = futures_lite::future::block_on(
+        harness
+            .service
+            .execute(Command::JoinNetwork { network: network() }),
+    )
+    .unwrap_err();
+    assert!(join.to_string().contains("still being closed"), "{join}");
+    // A repeated leave finishes it at once.
+    *harness.runtime.0.fail_stop.lock().unwrap() = None;
+    harness.leave().unwrap();
+    assert!(harness.operations.closing_status().is_none());
+    assert!(harness.intent_on_disk().is_none());
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(!harness.restorable_host());
+    harness.service.sync_closure();
+    let status = harness.service.status_snapshot().unwrap();
+    assert_eq!(status.current_network, None);
+    assert_eq!(status.health, HealthLevel::Healthy);
+    // The unattended path also finishes: a second closure, finished by the tick after backoff.
+    assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
 }
 
 #[test]
 fn announced_then_save_failure_with_restored_hosting_must_not_strand_the_client() {
     let harness = Harness::with_client();
     harness.break_membership_save_after_teardown();
-    assert!(harness.leave().is_err());
-    let terminal = harness.wait_client_terminal(5);
-    assert!(
-        !(terminal && harness.restorable_host()),
-        "the client was told the network closed ({:?}) but the host restored hosting \
-         (membership role host={}, runtime active={})",
-        harness.client_state(),
-        harness.restorable_host(),
-        harness.hosting()
-    );
+    let error = harness.leave().unwrap_err();
+    assert!(is_pending(&error), "{error}");
+    assert!(harness.wait_client_terminal(5));
+    // No restoration: the runtime stays down and nothing restarted it.
+    assert!(!harness.hosting());
+    assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
+    assert!(!harness.restorable_host());
+    assert!(harness.intent_on_disk().is_some());
+    harness.repair_membership_save();
+    harness.leave().unwrap();
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(harness.intent_on_disk().is_none());
+    assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -610,13 +779,198 @@ fn announced_then_save_and_restore_failure_must_not_strand_the_client() {
     let harness = Harness::with_client();
     harness.break_membership_save_after_teardown();
     harness.runtime.0.fail_start.store(true, Ordering::SeqCst);
-    assert!(harness.leave().is_err());
-    let terminal = harness.wait_client_terminal(5);
-    assert!(
-        !(terminal && harness.restorable_host()),
-        "the client was told the network closed ({:?}) while durable membership still names \
-         this node as the host and records no committed closure (runtime active={})",
-        harness.client_state(),
-        harness.hosting()
+    let error = harness.leave().unwrap_err();
+    assert!(is_pending(&error), "{error}");
+    assert!(harness.wait_client_terminal(5));
+    // Durable state records the committed closure and no restart can host this network.
+    assert!(!harness.restorable_host());
+    assert!(harness.intent_on_disk().is_some());
+    assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
+    // A restart finishes the cleanup instead of restoring the host.
+    harness.repair_membership_save();
+    let (operations, runtime) = harness.restart();
+    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert!(operations.closing_status().is_none());
+    assert!(harness.intent_on_disk().is_none());
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+}
+
+#[test]
+fn a_successful_host_leave_still_tells_clients_who_then_stop_redialing() {
+    let harness = Harness::with_client();
+    harness.leave().unwrap();
+    assert!(harness.wait_client_terminal(5));
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(!harness.hosting());
+    // The client keeps its membership and never dials again.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(harness.client_runtime.attempts.load(Ordering::SeqCst), 0);
+    let client = harness.client_store.load().unwrap();
+    assert_eq!(
+        client.network(&network()).unwrap().role,
+        Some(MembershipRole::Client)
     );
+    assert!(harness.operations.closing_status().is_none());
+}
+
+#[test]
+fn leaving_with_no_clients_is_immediate_and_repeating_it_is_harmless() {
+    let harness = Harness::host_only();
+    let started = Instant::now();
+    harness.leave().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    harness.leave().unwrap();
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert_eq!(harness.runtime.0.stops.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_timed_out_announcement_does_not_change_the_committed_closure() {
+    // A client is listed and nothing answers, like a worker that is stuck.
+    let harness = Harness::without_worker();
+    harness
+        .peers
+        .set_for_tests(vec![NodeId::from_bytes([4; 16])]);
+    harness.peers.publish_listener(Some((network(), 1)));
+    let started = Instant::now();
+    harness.leave().unwrap();
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_millis(500), "{waited:?}");
+    assert!(waited < Duration::from_secs(3), "{waited:?}");
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(harness.intent_on_disk().is_none());
+    assert!(!harness.peers.close_pending_for_tests());
+}
+
+#[test]
+fn a_peer_lost_before_the_announcement_does_not_hold_up_the_leave() {
+    let harness = Harness::with_client();
+    harness.supervisors.stop(network()).unwrap();
+    let started = Instant::now();
+    harness.leave().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+}
+
+#[test]
+fn a_cancelled_leave_after_the_commit_is_finished_by_the_tick_and_never_restored() {
+    let harness = Harness::without_worker();
+    harness
+        .peers
+        .set_for_tests(vec![NodeId::from_bytes([4; 16])]);
+    harness.peers.publish_listener(Some((network(), 1)));
+    // Cancel the request while it waits for the announcement.
+    let mut leave = Box::pin(harness.service.execute(Command::LeaveNetwork));
+    assert!(futures_lite::future::block_on(futures_lite::future::poll_once(&mut leave)).is_none());
+    assert!(harness.peers.close_pending_for_tests());
+    drop(leave);
+    // The withdrawn request is gone; the commit is not.
+    assert!(!harness.peers.close_pending_for_tests());
+    assert!(harness.intent_on_disk().is_some());
+    assert!(!harness.restorable_host());
+    // The maintenance tick finishes it. Nothing hosts the network again.
+    assert!(futures_lite::future::block_on(harness.operations.reconcile_running()).unwrap());
+    assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(harness.intent_on_disk().is_none());
+}
+
+#[test]
+fn the_tick_retries_unfinished_cleanup_once_its_backoff_has_passed() {
+    let harness = Harness::host_only();
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    assert!(is_pending(&harness.leave().unwrap_err()));
+    *harness.runtime.0.fail_stop.lock().unwrap() = None;
+    // Within the backoff the tick only reports.
+    assert!(futures_lite::future::block_on(harness.operations.reconcile_running()).is_err());
+    assert!(harness.intent_on_disk().is_some());
+    harness.operations.expire_closing_backoff_for_tests();
+    assert!(futures_lite::future::block_on(harness.operations.reconcile_running()).unwrap());
+    assert!(harness.intent_on_disk().is_none());
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_restart_at_every_phase_boundary_finishes_the_closure_or_restores_the_host() {
+    // Before the commit: nothing was announced or recorded, so the host is restored.
+    let harness = Harness::host_only();
+    let (operations, runtime) = harness.restart();
+    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 1);
+    assert!(harness.restorable_host());
+
+    // Committed but not announced or torn down (nothing else is durable): finish, never host.
+    let harness = Harness::host_only();
+    crate::closing::ClosingStore::new(harness.host_dir.join(crate::closing::CLOSING_DIRECTORY))
+        .save(Some(&crate::closing::ClosingIntent::new(network())))
+        .unwrap();
+    let (operations, runtime) = harness.restart();
+    assert!(operations.closing_status().is_some());
+    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(harness.intent_on_disk().is_none());
+
+    // Announced but the teardown failed.
+    let harness = Harness::host_only();
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    assert!(is_pending(&harness.leave().unwrap_err()));
+    let (operations, runtime) = harness.restart();
+    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+
+    // Torn down but the membership save failed.
+    let harness = Harness::host_only();
+    harness.break_membership_save_after_teardown();
+    assert!(is_pending(&harness.leave().unwrap_err()));
+    harness.repair_membership_save();
+    let (operations, runtime) = harness.restart();
+    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(harness.intent_on_disk().is_none());
+
+    // Membership saved, intent not yet cleared: startup only clears the leftover record.
+    let harness = Harness::host_only();
+    harness.leave().unwrap();
+    crate::closing::ClosingStore::new(harness.host_dir.join(crate::closing::CLOSING_DIRECTORY))
+        .save(Some(&crate::closing::ClosingIntent::new(network())))
+        .unwrap();
+    let (operations, runtime) = harness.restart();
+    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.0.stops.load(Ordering::SeqCst), 0);
+    assert!(harness.intent_on_disk().is_none());
+}
+
+#[test]
+fn ordinary_session_loss_still_reconnects() {
+    let harness = Harness::with_client();
+    // The host's NAP vanishes, as when BlueZ restarts: an ordinary loss, no closure.
+    harness.runtime.0.active.store(false, Ordering::SeqCst);
+    until("the client redials", 12, || {
+        harness.client_runtime.attempts.load(Ordering::SeqCst) > 0
+    });
+    assert!(!harness.client_is_terminal());
+    assert!(harness.operations.closing_status().is_none());
+}
+
+#[test]
+fn a_client_originated_network_closed_ends_only_its_own_session() {
+    let mut harness = Harness::with_client();
+    harness.send_closed.store(true, Ordering::SeqCst);
+    until("the host drops that session", 6, || {
+        harness.peers.hosted().is_empty()
+    });
+    // The host's own state is untouched and it still serves new sessions.
+    assert!(harness.restorable_host() && harness.hosting());
+    assert!(harness.operations.closing_status().is_none());
+    assert!(harness.intent_on_disk().is_none());
+    harness.reconnector.cancel();
+    harness.supervisors.stop(network()).unwrap();
+    harness.connect_client();
+    assert!(!harness.peers.hosted().is_empty());
 }

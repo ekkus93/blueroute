@@ -24,6 +24,7 @@ fn snapshot() -> DiagnosticSnapshot {
         topology: None,
         authenticated_control_peers: None,
         recent_errors: Vec::new(),
+        closing_network: None,
     }
 }
 

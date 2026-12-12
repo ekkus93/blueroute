@@ -12,6 +12,7 @@ mod client_reconcile;
 mod client_reconnect;
 mod client_record;
 mod client_runtime;
+mod closing;
 #[cfg(test)]
 mod closure_tests;
 mod control_listener;
@@ -56,9 +57,9 @@ use blueroute_core::{
 use blueroute_protocol::peer_pin::SpkiSha256;
 use blueroute_protocol::{
     ADDRESS_CONFLICT_ERROR, ApiVersion, AuthorizationRefusal, Command, DBUS_INTERFACE_NAME,
-    DBUS_OBJECT_PATH, DaemonStatus, DiagnosticFailure, DiagnosticSnapshot, Event, NodeSummary,
-    PEER_AUTHENTICATION_ERROR, ProtocolCodecError, Response, SystemDiagnosticMetadata,
-    decode_command, encode_event, encode_response,
+    DBUS_OBJECT_PATH, DaemonStatus, DiagnosticFailure, DiagnosticSnapshot, Event,
+    LEAVE_CLEANUP_PENDING_ERROR, NodeSummary, PEER_AUTHENTICATION_ERROR, ProtocolCodecError,
+    Response, SystemDiagnosticMetadata, decode_command, encode_event, encode_response,
 };
 pub use client_leave::{
     ClientLeaveBackend, SystemClientLeave, disconnect_host_clients, leave_client_observed,
@@ -86,8 +87,8 @@ pub use control_tls::{
     verify_control_tls_peer,
 };
 pub use control_worker::{
-    AuthenticatedControlPeers, DaemonControlWorker, JoinedHostGuard, spawn_daemon_control_worker,
-    spawn_daemon_control_worker_with_peers,
+    AuthenticatedControlPeers, CloseOutcome, DaemonControlWorker, JoinedHostGuard,
+    spawn_daemon_control_worker, spawn_daemon_control_worker_with_peers,
 };
 pub use device_name::DeviceNameStore;
 pub use enrollment_transport::enroll_confirmed_control_candidate;
@@ -138,14 +139,13 @@ use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 use zbus::{Connection, interface};
 
-/// How long a host leave waits for its clients to be told the network is closing (P7-006).
-const NETWORK_CLOSED_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
-
 /// The two independent inputs to published health: what the capability monitor observes and
 /// what reconnecting a joined client implies. Published health is the worse of the two.
 struct HealthInputs {
     observed: HealthLevel,
     client: HealthLevel,
+    /// Degraded while a committed host leave still has cleanup pending (C-02).
+    closure: HealthLevel,
 }
 
 impl HealthInputs {
@@ -153,11 +153,12 @@ impl HealthInputs {
         Self {
             observed,
             client: HealthLevel::Healthy,
+            closure: HealthLevel::Healthy,
         }
     }
 
     fn merged(&self) -> HealthLevel {
-        self.observed.max(self.client)
+        self.observed.max(self.client).max(self.closure)
     }
 }
 
@@ -183,6 +184,9 @@ pub struct DaemonService {
     recent_errors: Arc<Mutex<Vec<DiagnosticFailure>>>,
     /// Where every observable change is announced (CR-F1).
     state_publisher: Arc<StatePublisher>,
+    /// The network whose committed closure status last showed as pending, so its completion can
+    /// clear the mirrored membership (C-02).
+    closure_seen: Arc<Mutex<Option<NetworkId>>>,
 }
 
 impl DaemonService {
@@ -214,6 +218,7 @@ impl DaemonService {
             local_control_tls_fingerprint: None,
             recent_errors: Arc::new(Mutex::new(Vec::new())),
             state_publisher: Arc::default(),
+            closure_seen: Arc::default(),
         }
     }
 
@@ -238,6 +243,7 @@ impl DaemonService {
             local_control_tls_fingerprint: None,
             recent_errors: Arc::new(Mutex::new(Vec::new())),
             state_publisher: Arc::default(),
+            closure_seen: Arc::default(),
         }
     }
 
@@ -263,6 +269,7 @@ impl DaemonService {
             local_control_tls_fingerprint: None,
             recent_errors: Arc::new(Mutex::new(Vec::new())),
             state_publisher: Arc::default(),
+            closure_seen: Arc::default(),
         }
     }
 
@@ -406,6 +413,19 @@ impl DaemonService {
                 Ok(Self::encode_response(&Response::Ack)?)
             }
             Command::JoinNetwork { network } => {
+                // A committed closure must finish before this node can join another network.
+                if self
+                    .network_operations
+                    .as_ref()
+                    .is_some_and(|operations| operations.closing_status().is_some())
+                {
+                    return Err(fdo::Error::Failed(
+                        "the previous network is still being closed; run the leave again to \
+                         finish it first"
+                            .into(),
+                    )
+                    .into());
+                }
                 self.join_network_operations()?
                     .join_network(network)
                     .await
@@ -417,6 +437,36 @@ impl DaemonService {
                     && let Err(error) = reconnector.joined(network)
                 {
                     eprintln!("BlueRoute could not watch the joined network's link: {error}");
+                }
+                Ok(Self::encode_response(&Response::Ack)?)
+            }
+            Command::LeaveNetwork => {
+                // Stop reconnecting first so a run cannot bring a session back while the
+                // leave tears it down.
+                if let Some(reconnector) = &self.client_reconnector {
+                    reconnector.cancel();
+                }
+                // A node that joined someone else's network must reverse its join; only
+                // otherwise is this a host leave.
+                let left_as_client = match &self.join_network_operations {
+                    Some(join) => join
+                        .leave_joined()
+                        .await
+                        .map_err(|error| RequestError::from(core_error_to_dbus(error)))?,
+                    None => false,
+                };
+                if !left_as_client {
+                    // The host leave is one transaction in the network operations (C-02): it
+                    // checks first, commits, tells the clients while their links are up
+                    // (P7-006), then tears down. Whatever it returns, the closure state it
+                    // leaves behind is what status shows.
+                    let left = self.network_operations()?.leave_network().await;
+                    self.sync_closure();
+                    left.map_err(leave_error_to_request)?;
+                }
+                self.update_current_network(None)?;
+                if let Some(reconnector) = &self.client_reconnector {
+                    reconnector.cleared();
                 }
                 Ok(Self::encode_response(&Response::Ack)?)
             }
@@ -470,39 +520,6 @@ impl DaemonService {
                     )
                 })?;
                 reconnector.retry().map_err(core_error_to_dbus)?;
-                Self::encode_response(&Response::Ack)
-            }
-            Command::LeaveNetwork => {
-                // Stop reconnecting first so a run cannot bring a session back while the
-                // leave tears it down.
-                if let Some(reconnector) = &self.client_reconnector {
-                    reconnector.cancel();
-                }
-                // A node that joined someone else's network must reverse its join; only
-                // otherwise is this a host leave.
-                let left_as_client = match &self.join_network_operations {
-                    Some(join) => join.leave_joined().await.map_err(core_error_to_dbus)?,
-                    None => false,
-                };
-                if !left_as_client {
-                    // P7-006: tell the joined clients first, while their links are still up.
-                    if let Some(peers) = &self.control_peers
-                        && !peers.announce_network_closed(NETWORK_CLOSED_WAIT).await
-                    {
-                        eprintln!(
-                            "BlueRoute could not tell every client the network is closing; \
-                             leaving anyway"
-                        );
-                    }
-                    self.network_operations()?
-                        .leave_network()
-                        .await
-                        .map_err(core_error_to_dbus)?;
-                }
-                self.update_current_network(None)?;
-                if let Some(reconnector) = &self.client_reconnector {
-                    reconnector.cleared();
-                }
                 Self::encode_response(&Response::Ack)
             }
             Command::TrustPeer { node } => {
@@ -837,6 +854,10 @@ impl DaemonService {
                 .as_ref()
                 .map(AuthenticatedControlPeers::snapshot),
             recent_errors,
+            closing_network: self
+                .network_operations
+                .as_ref()
+                .and_then(|operations| operations.closing_status()),
         })
     }
 
@@ -851,6 +872,48 @@ impl DaemonService {
         });
         if errors.len() > 16 {
             errors.remove(0);
+        }
+    }
+
+    /// Bring status in line with the network operations' closing state (C-02): health is
+    /// Degraded while a committed leave has cleanup pending, and once it has finished the
+    /// network it was closing is no longer current. The maintenance worker calls this each tick,
+    /// because the tick can finish a closure no request is waiting on.
+    pub fn sync_closure(&self) {
+        let Some(operations) = &self.network_operations else {
+            return;
+        };
+        let closing = operations.closing_status();
+        let changed = {
+            let Ok(mut status) = self.status.lock() else {
+                return;
+            };
+            let Ok(mut inputs) = self.health_inputs.lock() else {
+                return;
+            };
+            let Ok(mut seen) = self.closure_seen.lock() else {
+                return;
+            };
+            let before = (status.health, status.current_network);
+            match &closing {
+                Some(closing) => {
+                    *seen = Some(closing.network);
+                    inputs.closure = HealthLevel::Degraded;
+                }
+                None => {
+                    inputs.closure = HealthLevel::Healthy;
+                    if let Some(finished) = seen.take()
+                        && status.current_network == Some(finished)
+                    {
+                        status.current_network = None;
+                    }
+                }
+            }
+            status.health = inputs.merged();
+            before != (status.health, status.current_network)
+        };
+        if changed {
+            self.state_publisher.observed();
         }
     }
 
@@ -965,6 +1028,9 @@ pub enum RequestError {
     AddressConflict(String),
     /// A join was refused because the host could not be authenticated (API 1.8, RIG-12).
     PeerAuthenticationFailed(String),
+    /// A host leave was committed but its cleanup is not finished (C-02). The network will not
+    /// be hosted again; repeating the leave finishes the cleanup.
+    LeaveCleanupPending(String),
     /// PolicyKit refused a change. Sent as the standard `AccessDenied`, with the refusal code as
     /// a second string after the message (API 1.10).
     Refused {
@@ -995,6 +1061,9 @@ impl zbus::DBusError for RequestError {
             Self::PeerAuthenticationFailed(_) => {
                 zbus::names::ErrorName::from_static_str_unchecked(PEER_AUTHENTICATION_ERROR)
             }
+            Self::LeaveCleanupPending(_) => {
+                zbus::names::ErrorName::from_static_str_unchecked(LEAVE_CLEANUP_PENDING_ERROR)
+            }
             Self::Refused { .. } => zbus::names::ErrorName::from_static_str_unchecked(
                 "org.freedesktop.DBus.Error.AccessDenied",
             ),
@@ -1006,6 +1075,7 @@ impl zbus::DBusError for RequestError {
             Self::Standard(error) => error.description(),
             Self::AddressConflict(message)
             | Self::PeerAuthenticationFailed(message)
+            | Self::LeaveCleanupPending(message)
             | Self::Refused { message, .. } => Some(message),
         }
     }
@@ -1013,7 +1083,9 @@ impl zbus::DBusError for RequestError {
     fn create_reply(&self, call: &zbus::message::Header<'_>) -> zbus::Result<zbus::Message> {
         match self {
             Self::Standard(error) => error.create_reply(call),
-            Self::AddressConflict(message) | Self::PeerAuthenticationFailed(message) => {
+            Self::AddressConflict(message)
+            | Self::PeerAuthenticationFailed(message)
+            | Self::LeaveCleanupPending(message) => {
                 zbus::Message::error(call, self.name())?.build(&(message.as_str(),))
             }
             Self::Refused { message, refusal } => zbus::Message::error(call, self.name())?
@@ -1042,6 +1114,7 @@ impl RequestError {
         match self {
             Self::AddressConflict(_) => "address_conflict",
             Self::PeerAuthenticationFailed(_) => "peer_authentication_failed",
+            Self::LeaveCleanupPending(_) => "leave_cleanup_pending",
             Self::Refused { .. } => "authorization_denied",
             Self::Standard(error) => fdo_error_class(error),
         }
@@ -1051,9 +1124,10 @@ impl RequestError {
     fn fdo(&self) -> Option<&fdo::Error> {
         match self {
             Self::Standard(error) => Some(error),
-            Self::AddressConflict(_) | Self::PeerAuthenticationFailed(_) | Self::Refused { .. } => {
-                None
-            }
+            Self::AddressConflict(_)
+            | Self::PeerAuthenticationFailed(_)
+            | Self::LeaveCleanupPending(_)
+            | Self::Refused { .. } => None,
         }
     }
 }
@@ -1066,6 +1140,20 @@ fn join_error_to_request(error: CoreError) -> RequestError {
         RequestError::PeerAuthenticationFailed(error.message().to_owned())
     } else {
         core_error_to_request(error)
+    }
+}
+
+/// A host leave's failure: a committed leave whose cleanup is pending has its own error name
+/// (C-02); anything else failed before the commit and keeps its standard mapping.
+fn leave_error_to_request(error: CoreError) -> RequestError {
+    if error.kind() == ErrorKind::LeaveCleanupPending {
+        let message = match error.diagnostic() {
+            Some(detail) => format!("{} ({detail})", error.message()),
+            None => error.message().to_owned(),
+        };
+        RequestError::LeaveCleanupPending(message)
+    } else {
+        core_error_to_dbus(error).into()
     }
 }
 

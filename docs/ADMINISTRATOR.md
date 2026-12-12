@@ -36,7 +36,7 @@ blueroute network list --json
 blueroute node show 0123456789abcdef0123456789abcdef
 ```
 
-The daemon enforces authorization (PolicyKit `org.blueroute.modify`) for every privileged command. Exit codes: `0` success, `1` operational failure, `2` usage, `3` daemon unavailable or incompatible, `4` permission denied, `5` unsupported; `--json` failures carry the same code. `network leave` tears down a hosted network. If the daemon restarted and could not restore the host, leave removes only the NetworkManager addresses and profiles that carry this network's BlueRoute ownership, then clears membership; nothing without that ownership is touched. A failed cleanup keeps membership, so leave can be retried. Joined-client leave and restart reconnection exist in the daemon but cannot be used until join is available.
+The daemon enforces authorization (PolicyKit `org.blueroute.modify`) for every privileged command. Exit codes: `0` success, `1` operational failure, `2` usage, `3` daemon unavailable or incompatible, `4` permission denied, `5` unsupported, `6` a host leave that is committed but whose cleanup is still pending (run `network leave` again; the daemon also retries by itself); `--json` failures carry the same code. `network leave` tears down a hosted network. If the daemon restarted and could not restore the host, leave removes only the NetworkManager addresses and profiles that carry this network's BlueRoute ownership, then clears membership; nothing without that ownership is touched. A failed cleanup keeps membership, so leave can be retried. Joined-client leave and restart reconnection exist in the daemon but cannot be used until join is available.
 
 ## Capability and network diagnosis
 

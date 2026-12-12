@@ -35,6 +35,8 @@ pub enum DesktopError {
     AddressConflict,
     /// A join's host could not be authenticated (typed daemon error, API 1.8).
     PeerAuthentication,
+    /// A host leave is committed but its cleanup is not finished (typed daemon error, C-02).
+    LeaveCleanupPending,
     /// The support bundle could not be written to a new file.
     ExportFailed,
     /// PolicyKit refused because the password window was closed (API 1.10).
@@ -55,6 +57,7 @@ impl From<ClientErrorKind> for DesktopError {
             ClientErrorKind::Operational => Self::Operational,
             ClientErrorKind::AddressConflict => Self::AddressConflict,
             ClientErrorKind::PeerAuthentication => Self::PeerAuthentication,
+            ClientErrorKind::LeaveCleanupPending => Self::LeaveCleanupPending,
         }
     }
 }
@@ -328,6 +331,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(DesktopError::PeerAuthentication).unwrap(),
             "peer_authentication"
+        );
+        assert_eq!(
+            DesktopError::from(ClientErrorKind::LeaveCleanupPending),
+            DesktopError::LeaveCleanupPending
+        );
+        assert_eq!(
+            serde_json::to_value(DesktopError::LeaveCleanupPending).unwrap(),
+            "leave_cleanup_pending"
         );
         for (error, code) in [
             (

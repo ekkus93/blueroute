@@ -146,6 +146,8 @@ pub fn spawn_daemon_runtime_worker(
                     let result = future::block_on(host.reconcile_running());
                     log_host_check(&result, host_ok);
                     host_ok = result.is_ok();
+                    // The tick may have finished a committed leave (C-02).
+                    service.sync_closure();
                 }
                 let (health, capabilities, system) = match reported {
                     Ok(report) => (

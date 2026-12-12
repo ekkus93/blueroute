@@ -26,6 +26,7 @@ export type DesktopError =
   | "invalid_name"
   | "address_conflict"
   | "peer_authentication"
+  | "leave_cleanup_pending"
   | "export_failed"
   | "authorization_dismissed"
   | "no_password_prompt"

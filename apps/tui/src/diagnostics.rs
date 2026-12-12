@@ -115,6 +115,17 @@ pub(super) fn format_diagnostics(snapshot: &DiagnosticSnapshot) -> String {
             snapshot.visible_nodes
         ),
     ];
+    if let Some(closing) = &snapshot.closing_network {
+        lines.push(format!(
+            "Closing: network {} is closing, cleanup pending (choose Leave again to finish). \
+             Last error: {}",
+            closing.network,
+            closing
+                .last_error
+                .as_deref()
+                .map_or_else(|| "none".to_owned(), safe_field)
+        ));
+    }
     capabilities(&snapshot.capabilities, &mut lines);
     match snapshot.system.as_ref() {
         None => lines.push("System: unavailable (not observed)".to_owned()),
@@ -258,6 +269,7 @@ mod tests {
             topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
+            closing_network: None,
         }
     }
 
@@ -270,6 +282,21 @@ mod tests {
         assert!(text.contains("Adapter usable: unknown"));
         assert!(text.contains("Link transitions: unavailable"));
         assert!(!text.contains("Internet sharing"));
+    }
+
+    #[test]
+    fn a_committed_leave_with_pending_cleanup_is_shown_with_its_last_error() {
+        let mut snapshot = empty_snapshot();
+        assert!(!format_diagnostics(&snapshot).contains("Closing:"));
+        snapshot.closing_network = Some(blueroute_protocol::ClosingNetwork {
+            network: NetworkId::from_bytes([3; 16]),
+            last_error: Some("stop failed\u{1b}[31m".to_owned()),
+        });
+        let text = format_diagnostics(&snapshot);
+        assert!(text.contains("Closing: network"));
+        assert!(text.contains("cleanup pending"));
+        assert!(text.contains("stop failed"));
+        assert!(!text.contains('\u{1b}'));
     }
 
     #[test]

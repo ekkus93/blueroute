@@ -192,6 +192,13 @@ impl Action {
                 "This computer does not support that yet",
                 "Open the technical details on the Diagnose page to see what is missing.",
             ),
+            ClientErrorKind::LeaveCleanupPending => Finished::failed(
+                heading,
+                "The network is closing, but cleanup is not finished",
+                "The other computers were told and this computer will not host the network \
+                 again. Choose Leave again to finish the cleanup; BlueRoute also keeps \
+                 retrying by itself.",
+            ),
             ClientErrorKind::PeerAuthentication => Finished::failed(
                 heading,
                 "The other computer could not be verified",

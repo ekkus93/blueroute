@@ -47,6 +47,7 @@ const ERRORS: ReadonlySet<string> = new Set([
   "invalid_name",
   "address_conflict",
   "peer_authentication",
+  "leave_cleanup_pending",
   "export_failed",
   "authorization_dismissed",
   "no_password_prompt",
