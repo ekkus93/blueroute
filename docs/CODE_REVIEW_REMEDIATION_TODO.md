@@ -444,9 +444,12 @@ Code review of the 2026-12-11 commits (`29d94c9~1..447ae4f`), findings checked a
   vanished session counts as gone and the other clients are still disconnected.
 - [x] **RV-04:** The support bundle replaces a display name wherever it appears, including error
   text, not only in its own field (names under three characters stay field-only).
-- [ ] **RV-05:** One stalled incoming control connection must not freeze the host's control
-  worker for the 15 s handshake budget (RIG-13): run the TLS and Hello exchange off the worker
-  thread.
+- [x] **RV-05:** One stalled incoming control connection no longer freezes the host's control
+  worker for the 15 s handshake budget (RIG-13): each TLS and Hello exchange runs on a helper
+  thread (at most 4 at once), its result passes the same post-TLS ownership gate on the worker,
+  and pending handshakes are cut short when their listener is retired or the worker stops. A
+  test shows an enrolled client admitted at once behind a silent connection (the old worker timed
+  it out after 15.6 s); not rechecked on the rig, which would need an update on the workstation.
 - [x] **RV-06:** The support bundle takes a separated hardware address of six or more pairs whole
   (an EUI-64 kept its last two bytes) and keeps a `git describe` hash in a version.
 - [x] **RV-07:** SPEC and the API docs say a revoked peer's live host session ends within about a

@@ -6,7 +6,7 @@
 //! This does not enable production JoinNetwork or prove Bluetooth radio behavior.
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -298,6 +298,31 @@ fn heartbeat_due(last_sent: Instant, now: Instant) -> bool {
         .is_some_and(|elapsed| elapsed >= HEARTBEAT_INTERVAL)
 }
 
+/// At most this many inbound TLS and Hello exchanges run at once, each on its own helper thread
+/// and each bounded by `CONTROL_HANDSHAKE_BUDGET`. Further connections wait in the listen backlog.
+const MAX_PENDING_HANDSHAKES: usize = 4;
+
+/// An inbound handshake running on a helper thread, with a handle to its socket so it can be cut
+/// short when its listener is retired or the worker stops.
+struct PendingHandshake {
+    id: u64,
+    socket: std::net::TcpStream,
+}
+
+/// A helper thread's result, tagged with the listener generation it was accepted on.
+struct FinishedHandshake<'a> {
+    id: u64,
+    generation: u64,
+    result: Result<RegisteredControlSession<'a>, String>,
+}
+
+/// Shut every pending handshake's socket down, so its helper thread fails at once.
+fn cut_off(pending: &mut Vec<PendingHandshake>) {
+    for candidate in pending.drain(..) {
+        let _ = candidate.socket.shutdown(std::net::Shutdown::Both);
+    }
+}
+
 fn run_worker(
     membership: NetworkMembershipStore,
     operations: Arc<dyn NetworkOperations>,
@@ -307,188 +332,209 @@ fn run_worker(
     stop: Arc<AtomicBool>,
     peers: &AuthenticatedControlPeers,
 ) {
-    let registry = Arc::new(Mutex::new(ControlSessionRegistry::new()));
-    let mut listener: Option<ObservedControlListener> = None;
-    let mut sessions: Vec<RegisteredControlSession<'_>> = Vec::new();
-    let mut registered_at: BTreeMap<[u8; 16], Instant> = BTreeMap::new();
-    let mut heartbeat_sent_at: BTreeMap<[u8; 16], Instant> = BTreeMap::new();
-    let mut supervised_at: Option<Instant> = None;
-    while !stop.load(Ordering::Acquire) {
-        if listener.is_none() {
-            supervised_at = None;
-            sessions.clear();
-            registered_at.clear();
-            heartbeat_sent_at.clear();
-            peers.publish(&sessions);
-            // A backend may still report a stale owned NAP after a local
-            // leave or corrupted membership state. Never bind a TCP ingress
-            // listener until durable local-host membership is valid.
-            match membership.load().and_then(|saved| current_network(&saved)) {
-                Ok(Some(_)) => {}
-                Ok(None) => {
-                    thread::park_timeout(REBIND_INTERVAL);
-                    continue;
-                }
-                Err(error) => {
-                    eprintln!(
-                        "BlueRoute NAP membership preflight denied: {:?}",
-                        error.kind()
-                    );
-                    thread::park_timeout(REBIND_INTERVAL);
-                    continue;
-                }
-            }
-            if stop.load(Ordering::Acquire) {
-                break;
-            }
-            let bound = future::block_on(operations.bind_guarded_control_listener());
-            // Shutdown can race an awaited backend bind. Its newly owned TCP
-            // listener must be dropped without further membership observations
-            // or session admission once cancellation was requested.
-            if stop.load(Ordering::Acquire) {
-                break;
-            }
-            match bound {
-                Ok(Some(bound)) => {
-                    // A durable leave or network switch can race the backend
-                    // bind. Drop the newly bound TCP socket before handing it
-                    // to the supervisor unless its local network still agrees
-                    // with a *fresh* durable membership read. The subsequent
-                    // supervision tick also checks the observed NAP endpoint.
-                    match membership.load().and_then(|saved| current_network(&saved)) {
-                        Ok(Some(network)) if network == bound.network() => listener = Some(bound),
-                        Ok(_) => {
-                            eprintln!("BlueRoute NAP listener bind raced durable network change")
-                        }
-                        Err(error) => eprintln!(
-                            "BlueRoute NAP listener post-bind membership denied: {:?}",
-                            error.kind()
-                        ),
-                    }
-                }
-                Ok(None) => {}
-                Err(error) => eprintln!("BlueRoute NAP listener bind denied: {:?}", error.kind()),
+    thread::scope(|scope| {
+        let registry = Arc::new(Mutex::new(ControlSessionRegistry::new()));
+        let mut listener: Option<ObservedControlListener> = None;
+        let mut sessions: Vec<RegisteredControlSession<'_>> = Vec::new();
+        let mut registered_at: BTreeMap<[u8; 16], Instant> = BTreeMap::new();
+        let mut heartbeat_sent_at: BTreeMap<[u8; 16], Instant> = BTreeMap::new();
+        let mut supervised_at: Option<Instant> = None;
+        let (finished_tx, finished) = mpsc::channel::<FinishedHandshake<'_>>();
+        let mut pending: Vec<PendingHandshake> = Vec::new();
+        let mut generation: u64 = 0;
+        let mut next_id: u64 = 0;
+        while !stop.load(Ordering::Acquire) {
+            if listener.is_none() && !pending.is_empty() {
+                // Their listener is gone: cut their handshakes short. Late results are dropped.
+                cut_off(&mut pending);
             }
             if listener.is_none() {
+                supervised_at = None;
+                sessions.clear();
+                registered_at.clear();
+                heartbeat_sent_at.clear();
+                peers.publish(&sessions);
+                // A backend may still report a stale owned NAP after a local
+                // leave or corrupted membership state. Never bind a TCP ingress
+                // listener until durable local-host membership is valid.
+                match membership.load().and_then(|saved| current_network(&saved)) {
+                    Ok(Some(_)) => {}
+                    Ok(None) => {
+                        thread::park_timeout(REBIND_INTERVAL);
+                        continue;
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "BlueRoute NAP membership preflight denied: {:?}",
+                            error.kind()
+                        );
+                        thread::park_timeout(REBIND_INTERVAL);
+                        continue;
+                    }
+                }
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                let bound = future::block_on(operations.bind_guarded_control_listener());
+                // Shutdown can race an awaited backend bind. Its newly owned TCP
+                // listener must be dropped without further membership observations
+                // or session admission once cancellation was requested.
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                match bound {
+                    Ok(Some(bound)) => {
+                        // A durable leave or network switch can race the backend
+                        // bind. Drop the newly bound TCP socket before handing it
+                        // to the supervisor unless its local network still agrees
+                        // with a *fresh* durable membership read. The subsequent
+                        // supervision tick also checks the observed NAP endpoint.
+                        match membership.load().and_then(|saved| current_network(&saved)) {
+                            Ok(Some(network)) if network == bound.network() => {
+                                generation += 1;
+                                listener = Some(bound);
+                            }
+                            Ok(_) => {
+                                eprintln!(
+                                    "BlueRoute NAP listener bind raced durable network change"
+                                )
+                            }
+                            Err(error) => eprintln!(
+                                "BlueRoute NAP listener post-bind membership denied: {:?}",
+                                error.kind()
+                            ),
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        eprintln!("BlueRoute NAP listener bind denied: {:?}", error.kind())
+                    }
+                }
+                if listener.is_none() {
+                    thread::park_timeout(REBIND_INTERVAL);
+                    continue;
+                }
+            }
+            let owner = listener.as_mut().expect("checked bound listener");
+            let supervise_due =
+                supervised_at.is_none_or(|last| last.elapsed() >= SUPERVISE_INTERVAL);
+            if supervise_due {
+                supervised_at = Some(Instant::now());
+            }
+            if supervise_due
+                && let Err(error) =
+                    future::block_on(owner.supervise_registered_from_durable_network_operations(
+                        &mut sessions,
+                        &membership,
+                        operations.as_ref(),
+                    ))
+            {
+                eprintln!("BlueRoute NAP listener retired: {:?}", error.kind());
+                sessions.clear();
+                registered_at.clear();
+                heartbeat_sent_at.clear();
+                listener = None;
                 thread::park_timeout(REBIND_INTERVAL);
                 continue;
             }
-        }
-        let owner = listener.as_mut().expect("checked bound listener");
-        let supervise_due = supervised_at.is_none_or(|last| last.elapsed() >= SUPERVISE_INTERVAL);
-        if supervise_due {
-            supervised_at = Some(Instant::now());
-        }
-        if supervise_due
-            && let Err(error) =
-                future::block_on(owner.supervise_registered_from_durable_network_operations(
-                    &mut sessions,
-                    &membership,
-                    operations.as_ref(),
-                ))
-        {
-            eprintln!("BlueRoute NAP listener retired: {:?}", error.kind());
-            sessions.clear();
-            registered_at.clear();
-            heartbeat_sent_at.clear();
-            listener = None;
-            thread::park_timeout(REBIND_INTERVAL);
-            continue;
-        }
-        if stop.load(Ordering::Acquire) {
-            break;
-        }
-        // Revocation may have removed a session during the fresh durability
-        // recheck. Release its matching provisional lease as well.
-        registered_at.retain(|session_id, _| {
-            sessions
-                .iter()
-                .any(|session| session.session_id() == session_id)
-        });
-        heartbeat_sent_at.retain(|session_id, _| {
-            sessions
-                .iter()
-                .any(|session| session.session_id() == session_id)
-        });
-        // Validate durable NAP ownership before any authenticated peer I/O.
-        // A retired listener must close its sessions before the worker can
-        // consume or emit a Heartbeat on an obsolete network interface.
-        // Read each authenticated generation for at most one short slice,
-        // allowing other peers and fresh NAP observations to make progress.
-        // The ingress layer enforces the full idle deadline, replay and pins.
-        sessions.retain_mut(|session| {
             if stop.load(Ordering::Acquire) {
-                return false;
+                break;
             }
-            let id = *session.session_id();
-            let Some(admitted) = registered_at.get(&id).copied() else {
-                return false;
-            };
-            let Some(now_ms) = session_clock_ms(admitted, Instant::now()) else {
-                return false;
-            };
-            match session.receive_next_with_budget_at(now_ms, SESSION_READ_SLICE) {
-                Ok(ControlSessionRead::Frames(frames)) => {
-                    if frames
-                        .iter()
-                        .any(|frame| matches!(frame.message, ControlMessage::Goodbye))
-                    {
-                        // A peer-requested shutdown is terminal for this
-                        // generation. Reply best-effort, then close and retire.
-                        if let Some(deadline) = Instant::now().checked_add(GOODBYE_WRITE_BUDGET) {
-                            let _ = session.send_goodbye_until(deadline);
-                        }
-                        return false;
-                    }
+            // Revocation may have removed a session during the fresh durability
+            // recheck. Release its matching provisional lease as well.
+            registered_at.retain(|session_id, _| {
+                sessions
+                    .iter()
+                    .any(|session| session.session_id() == session_id)
+            });
+            heartbeat_sent_at.retain(|session_id, _| {
+                sessions
+                    .iter()
+                    .any(|session| session.session_id() == session_id)
+            });
+            // Validate durable NAP ownership before any authenticated peer I/O.
+            // A retired listener must close its sessions before the worker can
+            // consume or emit a Heartbeat on an obsolete network interface.
+            // Read each authenticated generation for at most one short slice,
+            // allowing other peers and fresh NAP observations to make progress.
+            // The ingress layer enforces the full idle deadline, replay and pins.
+            sessions.retain_mut(|session| {
+                if stop.load(Ordering::Acquire) {
+                    return false;
                 }
-                Ok(ControlSessionRead::Idle) => {}
-                Ok(ControlSessionRead::Closed) | Err(_) => return false,
-            }
-            let now = Instant::now();
-            let Some(last_sent) = heartbeat_sent_at.get(&id).copied() else {
-                return false;
-            };
-            if heartbeat_due(last_sent, now) {
-                let Some(deadline) = now.checked_add(HEARTBEAT_WRITE_BUDGET) else {
+                let id = *session.session_id();
+                let Some(admitted) = registered_at.get(&id).copied() else {
                     return false;
                 };
-                if session.send_heartbeat_until(deadline).is_err() {
+                let Some(now_ms) = session_clock_ms(admitted, Instant::now()) else {
                     return false;
+                };
+                match session.receive_next_with_budget_at(now_ms, SESSION_READ_SLICE) {
+                    Ok(ControlSessionRead::Frames(frames)) => {
+                        if frames
+                            .iter()
+                            .any(|frame| matches!(frame.message, ControlMessage::Goodbye))
+                        {
+                            // A peer-requested shutdown is terminal for this
+                            // generation. Reply best-effort, then close and retire.
+                            if let Some(deadline) = Instant::now().checked_add(GOODBYE_WRITE_BUDGET)
+                            {
+                                let _ = session.send_goodbye_until(deadline);
+                            }
+                            return false;
+                        }
+                    }
+                    Ok(ControlSessionRead::Idle) => {}
+                    Ok(ControlSessionRead::Closed) | Err(_) => return false,
                 }
-                heartbeat_sent_at.insert(id, Instant::now());
-            }
-            true
-        });
-        registered_at.retain(|session_id, _| {
-            sessions
-                .iter()
-                .any(|session| session.session_id() == session_id)
-        });
-        heartbeat_sent_at.retain(|session_id, _| {
-            sessions
-                .iter()
-                .any(|session| session.session_id() == session_id)
-        });
+                let now = Instant::now();
+                let Some(last_sent) = heartbeat_sent_at.get(&id).copied() else {
+                    return false;
+                };
+                if heartbeat_due(last_sent, now) {
+                    let Some(deadline) = now.checked_add(HEARTBEAT_WRITE_BUDGET) else {
+                        return false;
+                    };
+                    if session.send_heartbeat_until(deadline).is_err() {
+                        return false;
+                    }
+                    heartbeat_sent_at.insert(id, Instant::now());
+                }
+                true
+            });
+            registered_at.retain(|session_id, _| {
+                sessions
+                    .iter()
+                    .any(|session| session.session_id() == session_id)
+            });
+            heartbeat_sent_at.retain(|session_id, _| {
+                sessions
+                    .iter()
+                    .any(|session| session.session_id() == session_id)
+            });
 
-        if stop.load(Ordering::Acquire) {
-            break;
-        }
-        // Nobody is connecting: skip the observations that guard an accept. A waiting
-        // connection is accepted only through the full before/after ownership checks.
-        if sessions.len() < MAX_OWNED_SESSIONS && owner.has_pending_connection() {
-            // Never take a peer-provided network as the expected identity.
-            // Listener admission rechecks this durable value on each gate.
-            let expected = membership.load().and_then(|saved| current_network(&saved));
-            if let Ok(Some(network)) = expected {
-                match future::block_on(owner.poll_registered_from_durable_network_operations(
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            // Finished handshakes come back from their helper threads. Each is released through
+            // the same post-TLS ownership gate as before, on this thread; a result for a listener
+            // that has since been retired or replaced is dropped, closing its socket.
+            while let Ok(done) = finished.try_recv() {
+                pending.retain(|candidate| candidate.id != done.id);
+                let registered = match done.result {
+                    Ok(registered) if done.generation == generation => registered,
+                    Ok(_) => continue,
+                    Err(reason) => {
+                        eprintln!("BlueRoute inbound TLS denied: {reason}");
+                        continue;
+                    }
+                };
+                match future::block_on(owner.release_registered_from_durable_network_operations(
+                    registered,
                     &membership,
                     operations.as_ref(),
-                    &local,
-                    trust.as_ref(),
-                    control_setup(network, capabilities.clone()),
-                    Arc::clone(&registry),
                 )) {
-                    Ok(Some(mut registered)) => {
+                    Ok(mut registered) => {
                         if let Err(reason) = within_policy_ceiling(
                             capabilities.connection_policy_ceiling.as_ref(),
                             sessions.iter().map(RegisteredControlSession::peer),
@@ -502,8 +548,6 @@ fn run_worker(
                                 let _ = registered.send_goodbye_until(deadline);
                             }
                             drop(registered);
-                            peers.publish(&sessions);
-                            thread::park_timeout(POLL_INTERVAL);
                             continue;
                         }
                         let admitted = Instant::now();
@@ -511,19 +555,74 @@ fn run_worker(
                         heartbeat_sent_at.insert(*registered.session_id(), admitted);
                         sessions.push(registered);
                     }
-                    Ok(None) => {}
                     Err(error) => eprintln!("BlueRoute inbound TLS denied: {:?}", error.kind()),
                 }
-            } else {
-                sessions.clear();
-                registered_at.clear();
-                heartbeat_sent_at.clear();
-                listener = None;
             }
+            // Nobody is connecting: skip the observations that guard an accept. A waiting
+            // connection is accepted only through the full before/after ownership checks; its TLS
+            // and Hello exchange (up to CONTROL_HANDSHAKE_BUDGET) runs on a helper thread, so a
+            // stalled peer never holds up heartbeats, reads or revocation here (RV-05).
+            if sessions.len() + pending.len() < MAX_OWNED_SESSIONS
+                && pending.len() < MAX_PENDING_HANDSHAKES
+                && owner.has_pending_connection()
+            {
+                // Never take a peer-provided network as the expected identity.
+                // Listener admission rechecks this durable value on each gate.
+                let expected = membership.load().and_then(|saved| current_network(&saved));
+                if let Ok(Some(network)) = expected {
+                    let setup = control_setup(network, capabilities.clone());
+                    match future::block_on(owner.poll_candidate_from_durable_network_operations(
+                        &membership,
+                        operations.as_ref(),
+                        &setup,
+                    )) {
+                        Ok(Some(socket)) => match socket.try_clone() {
+                            Ok(handle) => {
+                                next_id += 1;
+                                let id = next_id;
+                                pending.push(PendingHandshake { id, socket: handle });
+                                let finished = finished_tx.clone();
+                                let registry = Arc::clone(&registry);
+                                let worker = thread::current();
+                                let (local, trust) = (&local, trust.as_ref());
+                                let spawned = thread::Builder::new()
+                                    .name("blueroute-control-handshake".to_owned())
+                                    .spawn_scoped(scope, move || {
+                                        let result =
+                                            crate::accept_registered_from_durable_approval(
+                                                socket, local, trust, setup, registry,
+                                            )
+                                            .map_err(|error| error.to_string());
+                                        let _ = finished.send(FinishedHandshake {
+                                            id,
+                                            generation,
+                                            result,
+                                        });
+                                        worker.unpark();
+                                    });
+                                if let Err(error) = spawned {
+                                    pending.retain(|candidate| candidate.id != id);
+                                    eprintln!("BlueRoute inbound handshake not started: {error}");
+                                }
+                            }
+                            Err(error) => eprintln!("BlueRoute inbound socket not usable: {error}"),
+                        },
+                        Ok(None) => {}
+                        Err(error) => eprintln!("BlueRoute inbound TLS denied: {:?}", error.kind()),
+                    }
+                } else {
+                    sessions.clear();
+                    registered_at.clear();
+                    heartbeat_sent_at.clear();
+                    listener = None;
+                }
+            }
+            peers.publish(&sessions);
+            thread::park_timeout(POLL_INTERVAL);
         }
-        peers.publish(&sessions);
-        thread::park_timeout(POLL_INTERVAL);
-    }
+        // Shutting down: end every handshake still running so the scope can join them.
+        cut_off(&mut pending);
+    });
 }
 
 #[cfg(test)]
@@ -897,6 +996,125 @@ mod tests {
         );
         worker.shutdown().unwrap();
         assert!(std::net::TcpListener::bind(endpoint).is_ok());
+    }
+
+    /// RV-05: an inbound connection that never speaks must not freeze the worker for the 15 s
+    /// handshake budget. An enrolled client connecting behind it is admitted at once, and a
+    /// heartbeat still reaches it while the stalled connection waits.
+    #[test]
+    fn a_stalled_inbound_connection_does_not_hold_up_an_authenticated_client() {
+        use crate::{PeerPinStore, PeerTrustOperations, PinnedControlTlsPeer};
+        use blueroute_core::NodeId;
+
+        let temp = tempfile::Builder::new()
+            .prefix("blueroute-control-worker-stalled-")
+            .tempdir()
+            .unwrap();
+        let root = temp.path().join("state");
+        let host_path = root.join("host-membership");
+        let client_path = root.join("client-membership");
+        save_host_membership(&host_path);
+        save_host_membership(&client_path);
+        let network = NetworkId::from_bytes([7; 16]);
+        let host = LocalControlTlsIdentity::generate(NodeId::from_bytes([8; 16])).unwrap();
+        let client = LocalControlTlsIdentity::generate(NodeId::from_bytes([9; 16])).unwrap();
+        let host_pin = PinnedControlTlsPeer::new(network, host.node(), host.fingerprint()).unwrap();
+        let host_trust = Arc::new(DurablePeerTrustOperations::with_peer_pin_store(
+            NetworkMembershipStore::new(host_path.clone()),
+            PeerPinStore::new(root.join("host-pins")),
+        ));
+        let client_trust = DurablePeerTrustOperations::with_peer_pin_store(
+            NetworkMembershipStore::new(client_path),
+            PeerPinStore::new(root.join("client-pins")),
+        );
+        future::block_on(host_trust.trust_peer(client.node())).unwrap();
+        host_trust
+            .enroll_verified_key(
+                network,
+                client.node(),
+                client.fingerprint(),
+                client.fingerprint(),
+            )
+            .unwrap();
+        future::block_on(client_trust.trust_peer(host.node())).unwrap();
+        client_trust
+            .enroll_verified_key(network, host.node(), host.fingerprint(), host.fingerprint())
+            .unwrap();
+
+        let operations = Arc::new(HostedNapOperations::default());
+        let worker = spawn_daemon_control_worker(
+            NetworkMembershipStore::new(host_path),
+            operations.clone(),
+            Arc::clone(&host_trust),
+            host,
+            worker_capabilities(),
+        )
+        .unwrap();
+        let ready_before = Instant::now() + Duration::from_secs(3);
+        let endpoint = loop {
+            if let Some(endpoint) = *operations.endpoint.lock().unwrap() {
+                break endpoint;
+            }
+            assert!(
+                Instant::now() < ready_before,
+                "guarded test NAP did not bind"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+
+        // Connects and never sends a byte: the worker accepts it and starts its handshake.
+        let stalled = std::net::TcpStream::connect(endpoint).unwrap();
+        thread::sleep(Duration::from_millis(600));
+
+        let started = Instant::now();
+        let socket = std::net::TcpStream::connect(endpoint).unwrap();
+        let mut session = crate::connect_registered_control_session(
+            socket,
+            &client,
+            host_pin,
+            &client_trust,
+            control_setup(network, NodeCapabilities::default()),
+            Arc::new(Mutex::new(ControlSessionRegistry::new())),
+        )
+        .expect("an enrolled client must be admitted while another connection stalls");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "admission waited {:?} behind a stalled connection",
+            started.elapsed()
+        );
+
+        // The worker keeps serving this session: its heartbeat arrives within the interval.
+        let read_start = Instant::now();
+        let mut heartbeat = false;
+        while read_start.elapsed() < HEARTBEAT_INTERVAL + Duration::from_secs(3) {
+            let now_ms = 3 + u64::try_from(read_start.elapsed().as_millis()).unwrap();
+            match session.receive_next_with_budget_at(now_ms, Duration::from_millis(80)) {
+                Ok(ControlSessionRead::Frames(frames)) => {
+                    if frames
+                        .iter()
+                        .any(|frame| matches!(frame.message, ControlMessage::Heartbeat))
+                    {
+                        heartbeat = true;
+                        break;
+                    }
+                }
+                Ok(ControlSessionRead::Idle) => {}
+                Ok(ControlSessionRead::Closed) | Err(_) => panic!("the worker closed the session"),
+            }
+        }
+        assert!(heartbeat, "no heartbeat while another connection stalled");
+        drop(stalled);
+
+        // Shutdown cuts any handshake still running short instead of waiting out its budget.
+        let stopping = Instant::now();
+        let _second_stall = std::net::TcpStream::connect(endpoint).unwrap();
+        thread::sleep(Duration::from_millis(600));
+        worker.shutdown().unwrap();
+        assert!(
+            stopping.elapsed() < Duration::from_secs(5),
+            "shutdown waited {:?} for a stalled handshake",
+            stopping.elapsed()
+        );
     }
 
     #[test]

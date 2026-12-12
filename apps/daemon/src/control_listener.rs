@@ -391,17 +391,8 @@ impl ObservedControlListener {
         setup: crate::ApprovedControlSetup,
         registry: Arc<Mutex<ControlSessionRegistry>>,
     ) -> Result<Option<crate::RegisteredControlSession<'a>>, CoreError> {
-        // Refuse programming/configuration mismatches before an unauthenticated
-        // peer can be accepted or a TLS record can be exchanged.
-        if setup.network != self.network {
-            self.listener.take();
-            return Err(CoreError::new(
-                ErrorKind::InvalidInput,
-                "authenticated control setup targets a different NAP network",
-            ));
-        }
         let Some(socket) = self
-            .poll_from_durable_network_operations(membership, operations)
+            .poll_candidate_from_durable_network_operations(membership, operations, &setup)
             .await?
         else {
             return Ok(None);
@@ -419,6 +410,30 @@ impl ObservedControlListener {
             .release_registered_from_durable_network_operations(registered, membership, operations)
             .await?;
         Ok(Some(checked))
+    }
+
+    /// The first step of [`Self::poll_registered_from_durable_network_operations`]: the guarded
+    /// accept of one *untrusted* TCP candidate, without its TLS and Hello exchange. The daemon
+    /// worker runs that bounded exchange on a helper thread so a stalled peer cannot freeze
+    /// heartbeats or revocation (RV-05), then releases the result through
+    /// [`Self::release_registered_from_durable_network_operations`].
+    pub async fn poll_candidate_from_durable_network_operations(
+        &mut self,
+        membership: &NetworkMembershipStore,
+        operations: &dyn crate::NetworkOperations,
+        setup: &crate::ApprovedControlSetup,
+    ) -> Result<Option<TcpStream>, CoreError> {
+        // Refuse programming/configuration mismatches before an unauthenticated
+        // peer can be accepted or a TLS record can be exchanged.
+        if setup.network != self.network {
+            self.listener.take();
+            return Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                "authenticated control setup targets a different NAP network",
+            ));
+        }
+        self.poll_from_durable_network_operations(membership, operations)
+            .await
     }
 
     /// One fail-closed supervision tick for already authenticated, registered
