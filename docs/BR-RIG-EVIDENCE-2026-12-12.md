@@ -100,12 +100,41 @@ Two observations, both checked against C's NetworkManager journal:
   needs a third machine (CR-QUALIFY-06/08).
 - **BR-01** (TUI trailing refresh) and **BR-04** (support-bundle redaction) need no hardware; their
   software tests are the evidence.
-- After test 2 the two machines are no longer paired with each other; H still holds the old
-  pairing. Re-pairing is needed before the next rig test.
+- After test 2 the two machines were no longer paired with each other; they were paired again
+  before the P7-006 check below.
 
 ## Observation for later
 
 When a host leaves, its joined clients are not told: C kept retrying the link, which with the
 current schedule (25 attempts, delays from 2 s up to 60 s) lasts about 30 minutes before it gives up
 and keeps `Member` with a manual retry. A "network closed" message from the host would let clients
-stop at once. This is a possible improvement, not a defect.
+stop at once. This is a possible improvement, not a defect. It became P7-006, checked below.
+
+## P7-006: host leave tells the client
+
+Later the same day, with H and C both on 37f435a (the join-enabled hardware-test daemon on both).
+The two machines were paired again first, with H's network running (see P6-011 below for why that
+order matters).
+
+1. H created network `a0fc21f64abc46aa1b898ee862172b28` and enrolled C's key; C recorded H as its
+   join host and joined in 4 s. C's link: "connected to the host".
+2. C's link state was sampled once a second. H ran `blueroute network leave` ("Left BlueRoute
+   network").
+3. C's daemon logged `BlueRoute's host closed the network; not reconnecting` at 04:52:50.8; the
+   next sample (04:52:51.6) read "Link: the host closed this network. Run `blueroute network leave`
+   to finish leaving it." All 22 samples until C's leave read the same; there was no reconnect
+   attempt. C kept `Member` (health Degraded), as designed.
+4. C ran `blueroute network leave` at 04:53:14: "Left BlueRoute network" in 0.4 s. Afterwards C was
+   in no network and Healthy, with no PAN interface and no BlueRoute-owned NetworkManager profile;
+   H was in no network and Healthy.
+
+Result: PASSED. P7-006's acceptance is met.
+
+## P6-011: a refused join blocked later joins
+
+C's first join attempt after the re-pairing was refused: C's BlueZ record of H lacked the network
+service, because the machines had been paired before H's network was running (the RIG-21 message,
+working as intended). After pairing again with the network running, C's next join failed with
+"another BlueRoute join operation is already in progress or requires runtime reconciliation". C had
+no BlueRoute-owned NetworkManager profile and no PAN interface, so nothing needed cleaning up. A
+restart of C's daemon cleared the guard and the join then succeeded. Recorded as P6-011.

@@ -1138,6 +1138,24 @@ IN PROGRESS and all three physical/end-to-end criteria remain unchecked.**
 
 - Range-loss/recovery works on physical test hardware without manual commands.
 
+## P6-011 — A join refused before any link is made must not block later joins
+
+Found in the 2026-12-12 rig run ([evidence](BR-RIG-EVIDENCE-2026-12-12.md#p6-011-a-refused-join-blocked-later-joins)):
+a join refused because the client's BlueZ record of the host lacked its network service (RIG-21)
+left the join guard held. Every later join failed with "another BlueRoute join operation is already
+in progress or requires runtime reconciliation" until the daemon restarted, though nothing had been
+set up: no BlueRoute-owned NetworkManager profile and no PAN interface.
+
+- [ ] find why `panu_attempt_retired` did not prove the refused attempt left nothing (or move the
+      RIG-21 network-service check, and any other check that changes nothing, before
+      `mutation_started`).
+- [ ] tests: a join refused by the network-service check, then a second join that is admitted.
+
+**Acceptance**
+
+- On the rig, a join refused for a missing network service, followed by re-pairing, joins without
+  a daemon restart.
+
 ---
 
 # P7 — Inter-node control plane
@@ -1989,7 +2007,7 @@ minutes before it gives up.
       and acknowledging with no sessions, the client mapping it to `NeedsAttention` without a
       reconnect, and an ordinary session loss still reconnecting.
 
-**SOFTWARE COMPLETE / HARDWARE DEFERRED (2026-12-12):** `ControlMessage::NetworkClosed` is terminal like Goodbye (`is_terminal`); the host's `LeaveNetwork` calls `AuthenticatedControlPeers::announce_network_closed` (3 s budget, returns at once with no clients, withdraws a request still pending at the deadline) before any teardown, and the control worker sends it to every session within 500 ms each and ends them. The joined client's frame drain maps it to `host_closed_network()`, the supervisor to `SupervisedState::HostClosed`, and `ClientReconnector` to `NeedsAttention` with `HOST_CLOSED_NETWORK_REASON` and no redial. CLI, TUI and desktop say to leave. Tests: protocol terminal semantics both ways, a real pinned-TLS worker session receiving it after the announcement, the withdrawn request, the drain mapping, and the reconnector not redialing (each checked to fail when its code is disabled). The rig acceptance below is still to run.
+**Software (2026-12-12):** `ControlMessage::NetworkClosed` is terminal like Goodbye (`is_terminal`); the host's `LeaveNetwork` calls `AuthenticatedControlPeers::announce_network_closed` (3 s budget, returns at once with no clients, withdraws a request still pending at the deadline) before any teardown, and the control worker sends it to every session within 500 ms each and ends them. The joined client's frame drain maps it to `host_closed_network()`, the supervisor to `SupervisedState::HostClosed`, and `ClientReconnector` to `NeedsAttention` with `HOST_CLOSED_NETWORK_REASON` and no redial. CLI, TUI and desktop say to leave. Tests: protocol terminal semantics both ways, a real pinned-TLS worker session receiving it after the announcement, the withdrawn request, the drain mapping, and the reconnector not redialing (each checked to fail when its code is disabled). **COMPLETE (2026-12-12):** the rig acceptance below passed with H and C both on 37f435a ([evidence](BR-RIG-EVIDENCE-2026-12-12.md#p7-006-host-leave-tells-the-client)): C stopped within a second of H's leave, said the host closed the network, made no reconnect attempt, and its leave then completed in 0.4 s.
 
 **Acceptance**
 
