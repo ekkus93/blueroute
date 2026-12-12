@@ -100,6 +100,9 @@ pub(crate) struct App {
     view: View,
     /// A read is in flight, so a burst of signals sends one request.
     loading: bool,
+    /// A signal or finished request arrived during that read, so what it returns may predate it:
+    /// one trailing read starts when it completes (see `on_loaded`).
+    again: bool,
     link: Link,
     overlay: Option<Overlay>,
     /// The focused target on each page, by identity so a refresh keeps it.
@@ -125,6 +128,7 @@ impl Default for App {
             screen: Screen::Network,
             view: View::Loading,
             loading: false,
+            again: false,
             link: Link::Unknown,
             overlay: None,
             focus: Default::default(),
@@ -161,6 +165,7 @@ impl App {
     /// Ask for a fresh read unless one is already running.
     fn request(&mut self) -> bool {
         if self.loading {
+            self.again = true;
             false
         } else {
             self.loading = true;
@@ -532,7 +537,9 @@ impl App {
         self.request()
     }
 
-    pub(crate) fn on_loaded(&mut self, view: View) {
+    /// Show a finished read. True when something changed while it ran, so the caller must start
+    /// one more read; any number of such changes make exactly one.
+    pub(crate) fn on_loaded(&mut self, view: View) -> bool {
         self.loading = false;
         self.view = view;
         // A device window closes when its device is gone.
@@ -541,6 +548,7 @@ impl App {
         {
             self.overlay = None;
         }
+        std::mem::take(&mut self.again) && self.request()
     }
 
     fn device(&self, id: NodeId) -> Option<&NodeSummary> {
@@ -1100,6 +1108,74 @@ mod tests {
         app.on_key(key(KeyCode::Enter));
         app.on_loaded(View::Ready(Box::new(ready())));
         assert!(app.overlay.is_none());
+    }
+
+    /// What the loader thread does: finish the one running read and report whether the caller
+    /// must start another.
+    fn finish_read(app: &mut App, view: View) -> bool {
+        app.on_loaded(view)
+    }
+
+    #[test]
+    fn a_signal_during_a_read_causes_one_trailing_read() {
+        let mut app = App::default();
+        assert!(app.start());
+        assert!(!app.on_signal(Signal::Changed), "no parallel load");
+        assert!(
+            finish_read(&mut app, View::Ready(Box::new(hosting()))),
+            "trailing read"
+        );
+        assert!(
+            !finish_read(&mut app, View::Ready(Box::new(hosting()))),
+            "only one"
+        );
+        assert!(
+            app.on_signal(Signal::Changed),
+            "idle again, so a signal reads at once"
+        );
+    }
+
+    #[test]
+    fn a_burst_of_signals_coalesces_into_one_trailing_read() {
+        let mut app = loaded(hosting());
+        assert!(app.on_signal(Signal::Changed));
+        for signal in [
+            Signal::Changed,
+            Signal::Changed,
+            Signal::Disconnected,
+            Signal::Connected,
+        ] {
+            assert!(!app.on_signal(signal), "no parallel load");
+        }
+        assert!(finish_read(&mut app, View::Ready(Box::new(ready()))));
+        assert!(app.loading, "the trailing read is the one in flight");
+        assert!(!finish_read(&mut app, View::Ready(Box::new(ready()))));
+        assert!(!app.loading);
+    }
+
+    #[test]
+    fn an_owner_replacement_during_the_first_read_refreshes_what_it_shows() {
+        let mut app = App::default();
+        assert!(app.start());
+        app.on_signal(Signal::Disconnected);
+        app.on_signal(Signal::Connected);
+        assert!(finish_read(
+            &mut app,
+            View::Failed(Failure {
+                title: "old owner".to_owned(),
+                help: String::new(),
+            })
+        ));
+        assert!(!finish_read(&mut app, View::Ready(Box::new(hosting()))));
+        assert!(render(&app, 100, 24).contains("Your network"));
+    }
+
+    #[test]
+    fn a_finished_request_during_a_read_also_gets_a_trailing_read() {
+        let mut app = loaded(hosting());
+        assert!(app.on_signal(Signal::Changed));
+        assert!(!app.on_finished(Finished::failed("a", "b", "c")));
+        assert!(finish_read(&mut app, View::Ready(Box::new(hosting()))));
     }
 
     #[test]

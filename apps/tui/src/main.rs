@@ -97,7 +97,7 @@ fn run(
             reload(state.on_signal(signal));
         }
         while let Ok(view) = loaded.try_recv() {
-            state.on_loaded(view);
+            reload(state.on_loaded(view));
         }
         while let Ok(result) = finished.try_recv() {
             reload(state.on_finished(result));
