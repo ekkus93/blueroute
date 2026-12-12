@@ -68,11 +68,13 @@ The daemon passes PolicyKit's `AllowUserInteraction` flag because normal mutatio
 
 Malformed protocol payloads fail with `InvalidArgs` before authorization. This avoids prompting for data that cannot become a valid command.
 
-## Remote sessions (maintainer decision, 2026-12-11)
+## Remote sessions (maintainer decision, 2026-12-12)
 
-The shipped policy is `allow_any=no`, `allow_inactive=auth_admin`, `allow_active=auth_admin_keep`. A remote desktop or SSH session, or a terminal started outside the desktop session, is neither active nor inactive at a local seat, so PolicyKit refuses its changes at once with no password window. That is intended and is not loosened. In those sessions the documented route is for an administrator to run the front end as root by hand (`sudo blueroute …` or `sudo blueroute-tui`): PolicyKit allows root, and the daemon still applies every other check. No front end does this itself.
+`org.blueroute.modify` ships `allow_any=auth_admin`, `allow_inactive=auth_admin`, `allow_active=auth_admin_keep`. A remote desktop session (for example xrdp) or any other session that is not at a local seat is therefore asked for an administrator password for every change, through the password agent running in that session; nothing is remembered between changes. Where no agent runs (typically SSH), PolicyKit cannot ask, so the change is refused as "no password prompt could be shown", and the route is to run the one command as an administrator (`sudo blueroute …`, or `sudo blueroute-tui`). PolicyKit allows root, and the daemon still applies every other check. No front end raises its own privileges. `org.blueroute.internet-sharing` keeps `allow_any=no`: Internet sharing is off for v1.
 
-A refusal says which case happened: the password prompt was closed (`polkit.dismissed`), a password was needed but no prompt could be shown (a challenge with no agent), or this session may not make changes (any other refusal). Since API 1.10 the reply keeps the standard `AccessDenied` name and carries the case as a second string after the message (`dismissed`, `no_prompt` or `not_allowed`, `blueroute_protocol::AuthorizationRefusal`). The TUI and the desktop app word the refusal from that code, never from the message, which stays for logs and older clients. The code changes only the wording: every refusal still fails closed, and no front end raises its own privileges.
+This replaces the 2026-12-11 decision, which shipped `allow_any=no`. On a computer whose only desktop is a remote one, that refused every change from every front end before a password could be asked for, so the desktop app could never leave or start a network there.
+
+A refusal says which case happened: the password prompt was closed (`polkit.dismissed`), a password was needed but no prompt could be shown (a challenge with no agent), or this caller may not make changes at all (any other refusal; the shipped policy never gives it, but a local rule can). Since API 1.10 the reply keeps the standard `AccessDenied` name and carries the case as a second string after the message (`dismissed`, `no_prompt` or `not_allowed`, `blueroute_protocol::AuthorizationRefusal`). The TUI and the desktop app word the refusal from that code, never from the message, which stays for logs and older clients. The code changes only the wording: every refusal still fails closed, and no front end raises its own privileges.
 
 ## Fail-closed behavior
 
@@ -98,12 +100,11 @@ Authorization is evaluated before mutation dispatch. A currently unimplemented c
 `packaging/polkit/org.blueroute.policy` defines both BlueRoute actions with conservative defaults:
 
 ```text
-allow_any      = no
-allow_inactive = auth_admin
-allow_active   = auth_admin_keep
+org.blueroute.modify            allow_any = auth_admin  allow_inactive = auth_admin  allow_active = auth_admin_keep
+org.blueroute.internet-sharing  allow_any = no          allow_inactive = auth_admin  allow_active = auth_admin_keep
 ```
 
-An active local user may authenticate as an administrator and retain that authorization according to PolicyKit's normal temporary-authorization semantics. Remote/arbitrary or inactive callers are not granted implicit mutation access.
+An active local user may authenticate as an administrator and retain that authorization according to PolicyKit's normal temporary-authorization semantics. Remote and inactive callers must authenticate as an administrator for each change. No caller is granted implicit mutation access.
 
 Distribution administrators may override PolicyKit policy using standard PolicyKit mechanisms without changing BlueRoute code.
 

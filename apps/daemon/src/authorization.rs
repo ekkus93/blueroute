@@ -122,9 +122,9 @@ pub async fn authorize_command(
 }
 
 /// Which refusal PolicyKit's answer is: it reports a closed password prompt as
-/// `polkit.dismissed`; a refusal that still needed a password means no prompt could be shown;
-/// any other refusal means this session may not make changes at all, which is what a remote
-/// desktop or SSH session gets under the shipped `allow_any=no` policy.
+/// `polkit.dismissed`; a refusal that still needed a password means no prompt could be shown
+/// (typically SSH, with no password agent); any other refusal means this caller may not make
+/// changes at all, which the shipped policy never does but a local rule can.
 fn refusal(is_challenge: bool, details: &HashMap<String, String>) -> AuthorizationRefusal {
     if details.get("polkit.dismissed").map(String::as_str) == Some("true") {
         AuthorizationRefusal::Dismissed
@@ -146,12 +146,12 @@ fn denial_message(command: &Command, refusal: AuthorizationRefusal) -> String {
         ),
         AuthorizationRefusal::NoPrompt => format!(
             "authorization denied for BlueRoute operation {operation}: an administrator \
-             password is needed, but no password prompt could be shown here"
+             password is needed, but no password prompt could be shown here; make the change \
+             with sudo instead"
         ),
         AuthorizationRefusal::NotAllowed => format!(
-            "authorization denied for BlueRoute operation {operation}: this session may not \
-             make BlueRoute changes (remote desktop and SSH sessions may not); run it as an \
-             administrator instead"
+            "authorization denied for BlueRoute operation {operation}: this account or session \
+             is not allowed to make BlueRoute changes; ask an administrator"
         ),
     }
 }
@@ -192,7 +192,7 @@ mod tests {
             &Command::RetryClientReconnect,
             AuthorizationRefusal::NotAllowed,
         );
-        assert!(text.contains("remote desktop and SSH") && text.contains("administrator"));
+        assert!(text.contains("not allowed") && text.contains("administrator"));
         assert!(text.starts_with("authorization denied for BlueRoute operation"));
     }
 

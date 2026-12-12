@@ -215,10 +215,14 @@ jobs:
               "org.blueroute.modify",
               "org.blueroute.internet-sharing",
           }
-          for action in actions.values():
+          # Remote sessions (xrdp, SSH with an agent) are asked for an administrator password
+          # every time for ordinary changes (maintainer decision 2026-12-12); Internet sharing
+          # stays refused outright, as it is off for v1.
+          expected_any = {"org.blueroute.modify": "auth_admin", "org.blueroute.internet-sharing": "no"}
+          for action_id, action in actions.items():
               defaults = action.find("defaults")
               assert defaults is not None
-              assert defaults.findtext("allow_any") == "no"
+              assert defaults.findtext("allow_any") == expected_any[action_id]
               assert defaults.findtext("allow_inactive") == "auth_admin"
               assert defaults.findtext("allow_active") == "auth_admin_keep"
           PY

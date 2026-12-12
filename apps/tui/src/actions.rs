@@ -140,8 +140,11 @@ impl Action {
         reason: Option<String>,
     ) -> Finished {
         let heading = self.heading();
+        // Lead with the one command that makes this change; restarting the app as root is the
+        // optional second route.
         let as_admin = format!(
-            "To make this change, quit and run `sudo blueroute-tui`, or run `{}`.",
+            "Run `{}` in a terminal instead (or quit and start this app with `sudo \
+             blueroute-tui`).",
             self.shell()
         );
         match kind {
@@ -156,17 +159,19 @@ impl Action {
                 }
                 Some(AuthorizationRefusal::NotAllowed) => Finished::failed(
                     heading,
-                    "This session can't make BlueRoute changes",
-                    &format!("Remote desktop and SSH sessions can't make changes. {as_admin}"),
+                    "This account can't make BlueRoute changes",
+                    &format!(
+                        "Ask an administrator. An administrator can run `{}` in a terminal.",
+                        self.shell()
+                    ),
                 ),
                 // A daemon older than API 1.10 does not say why.
                 None => Finished::failed(
                     heading,
                     "Not allowed",
                     &format!(
-                        "If you closed the password window, try again. In a remote desktop or \
-                         SSH session, quit and run `sudo blueroute-tui`, or run `{}`.",
-                        self.shell()
+                        "If you closed the password window, try again. Otherwise, {}",
+                        lower_first(&as_admin)
                     ),
                 ),
             },
@@ -229,6 +234,14 @@ fn readable(message: &str) -> Option<String> {
         &format!("{}{}", first.to_uppercase(), chars.as_str()),
         MAX_REASON,
     ))
+}
+
+/// The text with its first letter in lower case, to continue a sentence.
+fn lower_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(chars).collect()
+    })
 }
 
 /// End a sentence with one full stop.
@@ -347,17 +360,23 @@ mod tests {
         assert_eq!(not_allowed.heading, "Could not leave the network");
         assert_eq!(
             not_allowed.title,
-            "This session can't make BlueRoute changes"
+            "This account can't make BlueRoute changes"
         );
         assert!(
-            not_allowed.help.starts_with("Remote desktop and SSH"),
+            not_allowed.help.starts_with("Ask an administrator"),
             "{not_allowed:?}"
         );
-        assert!(not_allowed.help.contains("sudo blueroute-tui"));
         assert!(not_allowed.help.contains("sudo blueroute network leave"));
         let no_prompt = refused(AuthorizationRefusal::NoPrompt);
         assert_eq!(no_prompt.title, "No password window could open here");
-        assert!(no_prompt.help.contains("sudo blueroute network leave"));
+        // The one command comes first; restarting the app as root is the optional extra.
+        assert!(
+            no_prompt
+                .help
+                .starts_with("Run `sudo blueroute network leave` in a terminal"),
+            "{no_prompt:?}"
+        );
+        assert!(no_prompt.help.contains("sudo blueroute-tui"));
         let dismissed = refused(AuthorizationRefusal::Dismissed);
         assert_eq!(dismissed.title, "The password window was closed");
         assert!(!dismissed.help.contains("sudo"), "{dismissed:?}");

@@ -57,10 +57,10 @@ The joining computer's Bluetooth record of the host was made before the host sta
 Changes (start, leave, rename, retry and the rest) need system authorization through PolicyKit; reading status never does. The refusal says which of three things happened:
 
 - **"the password prompt was closed"**: you cancelled the password window. Try again.
-- **"no password prompt could be shown here"**: a password is needed but no password window is running for your session. Start one (most desktops do) or use the next route.
-- **"this session may not make BlueRoute changes"**: the shipped policy lets only a local, active desktop session ask for a password. Remote desktop (for example xrdp) and SSH sessions, and terminals started outside the desktop session, are refused straight away, with no window.
+- **"no password prompt could be shown here"**: a password is needed but no password window is running for your session. This is usual over SSH, and in a terminal started outside your desktop session. Run the one command as an administrator instead, for example `sudo blueroute network leave` (or start the terminal app with `sudo blueroute-tui`). Requests from root are allowed without a prompt, and the daemon still applies all its other checks.
+- **"not allowed to make BlueRoute changes"**: a local PolicyKit rule refuses your account or session. The shipped policy never does this; ask the administrator who added the rule.
 
-In the last two cases, run the change as an administrator: `sudo blueroute …` for one command, or `sudo blueroute-tui` for the terminal app. Requests from root are allowed without a prompt and the daemon still applies all its other checks. Do not loosen the PolicyKit policy to let remote sessions make changes.
+At a local desktop the password is remembered for a few minutes. In a remote desktop session (for example xrdp) the same window opens, but asks for the password every time.
 
 ### The daemon is unavailable or reports unsupported capability
 

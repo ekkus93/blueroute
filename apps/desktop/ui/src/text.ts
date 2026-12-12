@@ -63,11 +63,11 @@ export const ERROR_TEXT: Record<DesktopError | "unknown", { title: string; help:
   },
   no_password_prompt: {
     title: "No password window could open",
-    help: "This change needs an administrator password, but no password window could be shown. Make the change in a terminal with sudo, for example `sudo blueroute network leave`.",
+    help: "This change needs an administrator password, but no password window could be shown. Run the matching command in a terminal instead, for example `sudo blueroute network leave`.",
   },
   session_not_allowed: {
-    title: "This session can't make BlueRoute changes",
-    help: "Remote desktop and SSH sessions can't make changes. Make the change at this computer itself, or in a terminal with sudo, for example `sudo blueroute network leave`.",
+    title: "This account can't make BlueRoute changes",
+    help: "Ask an administrator. An administrator can make the change in a terminal, for example with `sudo blueroute network leave`.",
   },
   export_failed: {
     title: "The support bundle could not be saved",

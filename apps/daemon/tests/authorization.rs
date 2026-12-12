@@ -243,14 +243,14 @@ fn authorization_is_read_only_by_default_and_polkit_gates_mutations() -> Result<
         // The exact error name, not text: clients classify failures only by name.
         assert_eq!(error_name(&denied), ACCESS_DENIED);
         // API 1.10: the refusal code follows the message. This mock PolicyKit refuses without a
-        // challenge or a dismissed prompt, which is a session that may not make changes.
+        // challenge or a dismissed prompt, which is a caller that may not make changes.
         let zbus::Error::MethodError(_, Some(message), reply) = &denied else {
             panic!("a refusal must be a method error with a message: {denied:?}");
         };
         let (body_message, code): (String, String) = reply.body().deserialize()?;
         assert_eq!(&body_message, message);
         assert_eq!(code, "not_allowed");
-        assert!(message.contains("remote desktop and SSH"), "{message}");
+        assert!(message.contains("not allowed"), "{message}");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(create_calls.load(Ordering::SeqCst), 0);
         assert_eq!(

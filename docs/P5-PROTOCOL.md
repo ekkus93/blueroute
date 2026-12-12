@@ -52,8 +52,8 @@ for a decision (see SPEC). A 1.8 server rejects a 1.9 client at version negotiat
 API 1.10 says why PolicyKit refused a change. The reply keeps the standard
 `org.freedesktop.DBus.Error.AccessDenied` name and its message, and adds the reason as a second
 string: `dismissed` (the password prompt was closed), `no_prompt` (a password was needed but no
-prompt could be shown) or `not_allowed` (this session may not make changes, as for remote
-desktop and SSH under the shipped policy); see `blueroute_protocol::AuthorizationRefusal` and
+prompt could be shown) or `not_allowed` (this caller may not make changes at all, which only a
+local PolicyKit rule produces); see `blueroute_protocol::AuthorizationRefusal` and
 P5-007. Because the name and the first string are unchanged, an older client classifies and shows
 the refusal exactly as before. `blueroute-client` reads the code with
 `ClientError::authorization_refusal()`, which returns `None` for any other error, an older

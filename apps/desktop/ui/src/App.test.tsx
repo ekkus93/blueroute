@@ -506,7 +506,7 @@ test("a refused leave shows the reason and keeps the network", async () => {
   expect(screen.getByRole("heading", { name: "Lab" })).toBeTruthy();
 });
 
-test("a refusal from a remote session says why and what to do instead", async () => {
+test("a refusal for this account says why and what to do instead", async () => {
   const leaveNetwork = vi.fn<DaemonApi["leaveNetwork"]>(() =>
     Promise.reject("session_not_allowed"),
   );
@@ -514,7 +514,7 @@ test("a refusal from a remote session says why and what to do instead", async ()
   fireEvent.click(await findButton("Leave this network"));
   fireEvent.click(button("Yes, leave"));
   const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain("This session can't make BlueRoute changes");
+  expect(alert.textContent).toContain("This account can't make BlueRoute changes");
   expect(alert.textContent).toContain("sudo blueroute");
   expect(screen.getByRole("heading", { name: "Lab" })).toBeTruthy();
 });

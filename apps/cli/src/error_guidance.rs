@@ -42,12 +42,11 @@ pub(crate) fn format_failure_with(
                 }
                 AuthorizationRefusal::NoPrompt => {
                     "This change needs an administrator password, but no password prompt could \
-                     be shown here. Run the same command with sudo."
+                     be shown here (for example over SSH). Run the same command with sudo."
                 }
                 AuthorizationRefusal::NotAllowed => {
-                    "This session may not make BlueRoute changes (remote desktop and SSH \
-                     sessions may not). Run the same command with sudo, or at the computer \
-                     itself."
+                    "This account or session is not allowed to make BlueRoute changes. Ask an \
+                     administrator, who can run the same command with sudo."
                 }
             },
             format!("{GUIDE}#permission-denied"),
@@ -81,9 +80,9 @@ pub(crate) fn format_failure_with(
             ),
             4 => (
                 "authorization",
-                "The operation needs PolicyKit authorization: enter your password when asked. In \
-                 a remote desktop or SSH session, an administrator can run the same command with \
-                 sudo.",
+                "The operation needs PolicyKit authorization: enter an administrator password \
+                 when asked. Where no password prompt can open (for example over SSH), run the \
+                 same command with sudo.",
                 format!("{GUIDE}#permission-denied"),
             ),
             5 => (
@@ -143,7 +142,7 @@ mod tests {
         for (refusal, advice) in [
             (AuthorizationRefusal::Dismissed, "enter your password"),
             (AuthorizationRefusal::NoPrompt, "with sudo"),
-            (AuthorizationRefusal::NotAllowed, "remote desktop and SSH"),
+            (AuthorizationRefusal::NotAllowed, "Ask an administrator"),
         ] {
             let json = format_failure_with(4, Some(Detail::Refused(refusal)), "denied", true);
             let value: serde_json::Value = serde_json::from_str(&json).unwrap();
