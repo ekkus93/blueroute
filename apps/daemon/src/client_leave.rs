@@ -137,9 +137,15 @@ pub async fn remove_owned_network_state(
 /// retry finds it again; every client is tried even when one fails. Without `bluetoothd`, ending
 /// the kernel session closes the channel. `bluez` is used when given; otherwise a connection is
 /// opened only if there are clients.
+///
+/// `ownership` is given when the caller holds only a remembered bridge handle (the running host's
+/// teardown). The bridge is then re-observed as this network's own, through its NetworkManager
+/// ownership metadata, before any client is dispatched; an identically named bridge that is not
+/// ours is refused (BR-02). Callers that just derived the bridge from ownership pass `None`.
 pub async fn disconnect_host_clients(
     bridge: &NetworkInterfaceHandle,
     bluez: Option<&BluezBackend>,
+    ownership: Option<(&dyn ClientLeaveBackend, NetworkId)>,
 ) -> Result<usize, CoreError> {
     if bridged_clients(&KernelBnep, bridge)?.is_empty() {
         return Ok(0);
@@ -164,8 +170,26 @@ pub async fn disconnect_host_clients(
         &KernelBnep,
         bridge,
         bluez.map(|bluez| bluez as &dyn DeviceDisconnect),
+        ownership,
     )
     .await
+}
+
+/// Whether NetworkManager currently shows `bridge` as carrying this network's ownership.
+async fn bridge_is_owned(
+    backend: &dyn ClientLeaveBackend,
+    network: NetworkId,
+    bridge: &NetworkInterfaceHandle,
+) -> Result<bool, CoreError> {
+    let profiles = backend.owned_profile_interfaces(network).await?;
+    if profiles.contains(bridge) {
+        return Ok(true);
+    }
+    Ok(backend
+        .owned_addresses(network)
+        .await?
+        .iter()
+        .any(|address| address.owner == network && &address.interface == bridge))
 }
 
 /// Disconnecting a whole client device: BlueZ, or a fake in tests.
@@ -184,8 +208,19 @@ async fn disconnect_clients(
     control: &dyn BnepControl,
     bridge: &NetworkInterfaceHandle,
     bluez: Option<&dyn DeviceDisconnect>,
+    ownership: Option<(&dyn ClientLeaveBackend, NetworkId)>,
 ) -> Result<usize, CoreError> {
     let clients = bridged_clients(control, bridge)?;
+    if let Some((backend, network)) = ownership
+        && !clients.is_empty()
+        && !bridge_is_owned(backend, network, bridge).await?
+    {
+        return Err(CoreError::new(
+            ErrorKind::InvalidState,
+            "refusing to disconnect clients: the bridge is no longer observed as owned by this \
+             BlueRoute network",
+        ));
+    }
     let mut failures = Vec::new();
     let dropped: Vec<BridgedClient> = match bluez {
         None => clients.clone(),
@@ -237,6 +272,14 @@ impl SystemClientLeave {
             network_manager: NetworkManagerBackend::connect_system().await?,
             bluez: Some(BluezBackend::connect_system().await?),
         })
+    }
+
+    /// Ownership observations only, for a caller that already holds a NetworkManager connection.
+    pub fn observing(network_manager: NetworkManagerBackend) -> Self {
+        Self {
+            network_manager,
+            bluez: None,
+        }
     }
 
     /// NetworkManager only, for `remove_owned_network_state`, so it works while `bluetoothd` is
@@ -339,7 +382,9 @@ impl ClientLeaveBackend for SystemClientLeave {
         &self,
         interface: NetworkInterfaceHandle,
     ) -> BackendFuture<'_, usize> {
-        Box::pin(async move { disconnect_host_clients(&interface, self.bluez.as_ref()).await })
+        Box::pin(
+            async move { disconnect_host_clients(&interface, self.bluez.as_ref(), None).await },
+        )
     }
 
     fn remove_owned_panu(&self, network: NetworkId) -> BackendFuture<'_, ()> {
@@ -839,7 +884,7 @@ mod tests {
         fn run(world: &World, bluez: bool) -> Result<usize, CoreError> {
             let bridge = NetworkInterfaceHandle::new("brb-94bd7e05").unwrap();
             let bluez = bluez.then_some(world as &dyn DeviceDisconnect);
-            futures_lite::future::block_on(disconnect_clients(world, &bridge, bluez))
+            futures_lite::future::block_on(disconnect_clients(world, &bridge, bluez, None))
         }
 
         #[test]
@@ -874,6 +919,50 @@ mod tests {
             assert_eq!(run(&world, true).unwrap(), 1);
             assert_eq!(*world.log.lock().unwrap(), ["bluez 98", "kernel 98"]);
             assert!(world.sessions.lock().unwrap().is_empty());
+        }
+
+        fn run_owned(world: &World, ownership: &Fake) -> Result<usize, CoreError> {
+            let bridge = NetworkInterfaceHandle::new("brb-94bd7e05").unwrap();
+            futures_lite::future::block_on(disconnect_clients(
+                world,
+                &bridge,
+                Some(world as &dyn DeviceDisconnect),
+                Some((ownership as &dyn ClientLeaveBackend, net())),
+            ))
+        }
+
+        /// BR-02: the host runtime only remembers the bridge's name. A foreign bridge that took
+        /// the name over (no ownership, or another network's) must not have clients disconnected.
+        #[test]
+        fn a_replaced_foreign_bridge_gets_no_client_disconnect() {
+            for foreign in [
+                Fake::default(),
+                Fake::with(|state| {
+                    state.addresses = vec![address(other(), "brb-94bd7e05")];
+                    state.profiles = vec![(other(), iface("brb-94bd7e05"))];
+                }),
+            ] {
+                let world = world();
+                let error = run_owned(&world, &foreign).unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::InvalidState);
+                assert!(
+                    world.log.lock().unwrap().is_empty(),
+                    "dispatched a disconnect"
+                );
+                assert_eq!(world.sessions.lock().unwrap().len(), 2);
+            }
+        }
+
+        #[test]
+        fn a_bridge_still_observed_as_ours_has_its_clients_disconnected() {
+            for owned in [
+                Fake::with(|state| state.profiles = vec![(net(), iface("brb-94bd7e05"))]),
+                Fake::with(|state| state.addresses = vec![address(net(), "brb-94bd7e05")]),
+            ] {
+                let world = world();
+                assert_eq!(run_owned(&world, &owned).unwrap(), 2);
+                assert!(world.sessions.lock().unwrap().is_empty());
+            }
         }
 
         #[test]

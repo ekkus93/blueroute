@@ -1421,7 +1421,16 @@ async fn cleanup_active_host(active: &ActiveLinuxStarHost) -> Result<(), CoreErr
     // them now, with no NAP to admit new ones and while the bridge still proves they are ours.
     // If one stays connected, keep the address and the bridge: without the bridge's ports a
     // retried leave could no longer prove that client is ours, and it would stay attached.
-    if let Err(error) = crate::disconnect_host_clients(&active.bridge, Some(&active.bluez)).await {
+    // The bridge is re-observed as ours first: the handle is remembered, and a foreign bridge with
+    // the same name must never have its clients disconnected (BR-02).
+    let ownership = crate::SystemClientLeave::observing(active.network_backend.clone());
+    if let Err(error) = crate::disconnect_host_clients(
+        &active.bridge,
+        Some(&active.bluez),
+        Some((&ownership, active.network)),
+    )
+    .await
+    {
         failures.push(format!("disconnect clients: {error}"));
         failures.push("kept the address and bridge for a retry".to_owned());
         return Err(CoreError::with_diagnostic(
