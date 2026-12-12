@@ -118,6 +118,15 @@ pub(crate) fn diagnose(view: &View, lost_contact: bool) -> Vec<Finding> {
             "Make sure that computer is on and in range, then choose \"Try connecting again\" on \
              the Network page. You are still part of the network.",
         )),
+        Some(ClientLinkState::NeedsAttention { reason })
+            if reason == blueroute_protocol::HOST_CLOSED_NETWORK_REASON =>
+        {
+            findings.push(finding(
+                "The computer that runs the network closed it",
+                "Choose \"Leave this network\" on the Network page to remove it from this \
+                 computer.",
+            ))
+        }
         Some(ClientLinkState::NeedsAttention { reason }) => findings.push(finding(
             "The connection to the computer that runs the network needs attention",
             format!(
@@ -205,9 +214,18 @@ mod tests {
         unsupported.link = Some(ClientLinkState::GaveUp { attempts: 25 });
         let mut unchecked = ready();
         unchecked.status.capabilities = Default::default();
+        let mut closed = ready();
+        closed.link = Some(ClientLinkState::NeedsAttention {
+            reason: blueroute_protocol::HOST_CLOSED_NETWORK_REASON.to_owned(),
+        });
 
         let mut titles = Vec::new();
-        for (snapshot, lost_contact) in [(broken, true), (unsupported, false), (unchecked, false)] {
+        for (snapshot, lost_contact) in [
+            (broken, true),
+            (unsupported, false),
+            (unchecked, false),
+            (closed, false),
+        ] {
             for found in diagnose(&View::Ready(Box::new(snapshot)), lost_contact) {
                 // Text built from reported values is checked by its fixed part.
                 let title = found.title.replace("droog3", "");
@@ -222,7 +240,7 @@ mod tests {
         }
         assert_eq!(
             titles.len(),
-            10,
+            11,
             "every finding is exercised once: {titles:?}"
         );
         for (title, help) in GENERAL_TIPS {

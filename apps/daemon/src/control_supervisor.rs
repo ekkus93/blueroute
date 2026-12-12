@@ -48,6 +48,20 @@ pub enum SupervisedState {
     Running,
     /// The worker ended; `None` means it stopped because it was asked to.
     Ended(Option<String>),
+    /// The host sent `NetworkClosed` (P7-006): do not reconnect.
+    HostClosed,
+}
+
+/// The error a supervised session ends with when its host sent `NetworkClosed` (P7-006).
+pub(crate) fn host_closed_network() -> CoreError {
+    CoreError::new(
+        ErrorKind::InvalidState,
+        blueroute_protocol::HOST_CLOSED_NETWORK_REASON,
+    )
+}
+
+fn is_host_closed_network(error: &CoreError) -> bool {
+    *error == host_closed_network()
 }
 
 struct Supervised {
@@ -123,10 +137,17 @@ impl ControlSupervisors {
                     if let Ok(mut state) = worker_state.lock() {
                         // Keep the diagnostic: it is what tells a log reader *why* the session ended.
                         *state =
-                            SupervisedState::Ended(outcome.err().map(|e| match e.diagnostic() {
-                                Some(detail) => format!("{e}: {detail}"),
-                                None => e.to_string(),
-                            }));
+                            match outcome {
+                                Err(error) if is_host_closed_network(&error) => {
+                                    SupervisedState::HostClosed
+                                }
+                                outcome => SupervisedState::Ended(outcome.err().map(|e| {
+                                    match e.diagnostic() {
+                                        Some(detail) => format!("{e}: {detail}"),
+                                        None => e.to_string(),
+                                    }
+                                })),
+                            };
                     }
                 })
                 .map_err(|error| {

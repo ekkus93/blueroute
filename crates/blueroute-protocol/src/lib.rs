@@ -318,6 +318,10 @@ pub enum Response {
     ClientLink(Option<ClientLinkState>),
 }
 
+/// The `NeedsAttention` reason of a joined client whose host closed the network (P7-006). Front
+/// ends recognise it and offer leaving instead of reconnecting; older ones show it as written.
+pub const HOST_CLOSED_NETWORK_REASON: &str = "the host closed this network";
+
 /// What reconnecting a restarted joined client is doing (P6-009). `reason` is a user-safe
 /// message, never a raw diagnostic.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

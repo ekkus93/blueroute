@@ -198,6 +198,21 @@ impl<'a> RegisteredControlSession<'a> {
         result
     }
 
+    /// Send the terminal NetworkClosed (P7-006). Like Goodbye, the stream is terminal after it.
+    pub fn send_network_closed_until(
+        &mut self,
+        deadline: Instant,
+    ) -> Result<(), ControlSessionError> {
+        self.ensure_active_registration()?;
+        let result = self.session.send_network_closed_until(deadline);
+        if result.is_err() {
+            self.close_and_retire();
+        } else {
+            self.ensure_current_registration()?;
+        }
+        result
+    }
+
     /// Recheck durable approval without transmitting or waiting for inbound
     /// traffic. A revoked or terminal peer loses its owned socket before the
     /// exact registry generation is retired. Unrelated peers remain intact.

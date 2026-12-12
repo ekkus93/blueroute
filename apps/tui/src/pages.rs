@@ -181,6 +181,18 @@ fn link_badge(link: &ClientLinkState) -> (Vec<Span<'static>>, Option<String>) {
             )),
         ),
         ClientLinkState::Established => (badge("Connected", GOOD), None),
+        ClientLinkState::NeedsAttention { reason }
+            if reason == blueroute_protocol::HOST_CLOSED_NETWORK_REASON =>
+        {
+            (
+                badge("Network closed", WARN),
+                Some(
+                    "The computer that runs this network closed it. Choose \"Leave this \
+                     network\" to finish."
+                        .to_owned(),
+                ),
+            )
+        }
         ClientLinkState::NeedsAttention { reason } => (
             badge("Needs attention", WARN),
             Some(format!("Not connected: {}", safe_field(reason))),

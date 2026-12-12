@@ -107,6 +107,26 @@ impl ActiveControlSession<'_> {
         Ok(())
     }
 
+    /// Send the terminal NetworkClosed (P7-006) and TLS close-notify: a host closing its network.
+    /// Ends the session like [`Self::send_goodbye_until`].
+    pub fn send_network_closed_until(
+        &mut self,
+        deadline: Instant,
+    ) -> Result<(), ControlSessionError> {
+        self.authorize_outbound()?;
+        if self
+            .writer
+            .write_network_closed_with_deadline(&mut self.stream, deadline)
+            .is_err()
+            || self.stream.send_close_notify_until(deadline).is_err()
+        {
+            self.terminal = true;
+            self.stream.close();
+            return Err(ControlSessionError::OutboundFailure);
+        }
+        Ok(())
+    }
+
     /// Recheck durable approval without sending a frame. A daemon lifecycle
     /// supervisor can use this after trust changes to close revoked channels
     /// even when the peer is idle and no inbound frame is pending.

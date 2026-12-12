@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use blueroute_core::{NetworkId, NodeCapabilities, NodeId, Sourced};
 use blueroute_linux::NetworkMembershipStore;
 use blueroute_protocol::ReportedFacts;
-use blueroute_protocol::control::{ControlMessage, HelloFacts};
+use blueroute_protocol::control::HelloFacts;
 use blueroute_protocol::session::{ConnectionDeadline, ConnectionStage, ControlSessionRegistry};
 use futures_lite::future;
 
@@ -44,6 +44,9 @@ const CONTROL_HANDSHAKE_BUDGET: Duration = Duration::from_secs(15);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const HEARTBEAT_WRITE_BUDGET: Duration = Duration::from_millis(100);
 const GOODBYE_WRITE_BUDGET: Duration = Duration::from_millis(100);
+/// Per client: the host is about to close its network and nothing waits on this but the leave.
+/// A loaded PAN round trip takes tens of milliseconds (rig, 2026-12-12).
+const NETWORK_CLOSED_WRITE_BUDGET: Duration = Duration::from_millis(500);
 const ACTIVE_CLOCK_BASE_MS: u64 = 3;
 
 /// The peers that currently hold an authenticated control session with this computer: a host's
@@ -61,6 +64,10 @@ struct PeerBoard {
     /// A joined client's host, while its supervised session is up.
     joined_host: Option<(NodeId, ReportedFacts, u64)>,
     next_generation: u64,
+    /// P7-006: the latest request to tell the hosted clients the network is closing, and the
+    /// latest one the worker has finished.
+    close_requested: u64,
+    close_done: u64,
 }
 
 impl AuthenticatedControlPeers {
@@ -86,6 +93,57 @@ impl AuthenticatedControlPeers {
                 .as_ref()
                 .map(|(peer, facts, _)| (*peer, facts.clone()))
         })
+    }
+
+    /// Ask the control worker to send `NetworkClosed` to every hosted client session and end
+    /// them (P7-006). Returns a ticket for [`Self::network_closed_sent`].
+    pub fn request_network_closed(&self) -> u64 {
+        self.0.lock().map_or(0, |mut board| {
+            board.close_requested += 1;
+            board.close_requested
+        })
+    }
+
+    /// Whether the worker has finished the request with this ticket (or a later one).
+    pub fn network_closed_sent(&self, ticket: u64) -> bool {
+        self.0
+            .lock()
+            .map(|board| board.close_done >= ticket)
+            .unwrap_or(true)
+    }
+
+    /// Wait (bounded) until the worker has told every hosted client that the network is closing.
+    /// Returns at once when no client is connected. A request still pending at the deadline is
+    /// withdrawn, so it can never end a later network's sessions; the leave then goes ahead.
+    pub async fn announce_network_closed(&self, timeout: Duration) -> bool {
+        if self.hosted().is_empty() {
+            return true;
+        }
+        let ticket = self.request_network_closed();
+        let deadline = Instant::now() + timeout;
+        while !self.network_closed_sent(ticket) {
+            if Instant::now() >= deadline {
+                self.finish_close(ticket);
+                return false;
+            }
+            async_io::Timer::after(Duration::from_millis(20)).await;
+        }
+        true
+    }
+
+    /// The pending close request, if the worker has not finished it.
+    fn pending_close(&self) -> Option<u64> {
+        self.0
+            .lock()
+            .ok()
+            .filter(|board| board.close_requested > board.close_done)
+            .map(|board| board.close_requested)
+    }
+
+    fn finish_close(&self, ticket: u64) {
+        if let Ok(mut board) = self.0.lock() {
+            board.close_done = board.close_done.max(ticket);
+        }
     }
 
     /// Record a joined client's live session to its host until the returned guard is dropped.
@@ -330,6 +388,16 @@ fn cut_off(pending: &mut Vec<PendingHandshake>) {
     }
 }
 
+/// Send each session the terminal `NetworkClosed`, each within its own budget, and end them all.
+fn send_network_closed(sessions: &mut Vec<RegisteredControlSession<'_>>) {
+    for session in sessions.iter_mut() {
+        if let Some(deadline) = Instant::now().checked_add(NETWORK_CLOSED_WRITE_BUDGET) {
+            let _ = session.send_network_closed_until(deadline);
+        }
+    }
+    sessions.clear();
+}
+
 fn run_worker(
     membership: NetworkMembershipStore,
     operations: Arc<dyn NetworkOperations>,
@@ -351,6 +419,15 @@ fn run_worker(
         let mut generation: u64 = 0;
         let mut next_id: u64 = 0;
         while !stop.load(Ordering::Acquire) {
+            // P7-006: a host leave asked to tell every client first, while the PAN is still up.
+            // Best effort: a client that cannot be reached is dropped like any other session.
+            if let Some(ticket) = peers.pending_close() {
+                send_network_closed(&mut sessions);
+                registered_at.clear();
+                heartbeat_sent_at.clear();
+                peers.publish(&sessions);
+                peers.finish_close(ticket);
+            }
             if listener.is_none() && !pending.is_empty() {
                 // Their listener is gone: cut their handshakes short. Late results are dropped.
                 cut_off(&mut pending);
@@ -482,10 +559,7 @@ fn run_worker(
                 };
                 match session.receive_next_with_budget_at(now_ms, SESSION_READ_SLICE) {
                     Ok(ControlSessionRead::Frames(frames)) => {
-                        if frames
-                            .iter()
-                            .any(|frame| matches!(frame.message, ControlMessage::Goodbye))
-                        {
+                        if frames.iter().any(|frame| frame.message.is_terminal()) {
                             // A peer-requested shutdown is terminal for this
                             // generation. Reply best-effort, then close and retire.
                             if let Some(deadline) = Instant::now().checked_add(GOODBYE_WRITE_BUDGET)
@@ -670,6 +744,7 @@ mod tests {
         }
     }
     use super::*;
+    use blueroute_protocol::control::ControlMessage;
 
     fn save_host_membership(path: &std::path::Path) {
         use blueroute_core::{DisplayName, MembershipRegistry, MembershipState, NetworkMembership};
@@ -1784,6 +1859,137 @@ mod tests {
         );
         worker.shutdown().unwrap();
         assert!(std::net::TcpListener::bind(endpoint).is_ok());
+    }
+
+    #[test]
+    fn a_host_leave_sends_network_closed_to_every_client_before_teardown() {
+        use crate::{PeerPinStore, PeerTrustOperations, PinnedControlTlsPeer};
+        use blueroute_core::NodeId;
+
+        let temp = tempfile::Builder::new()
+            .prefix("blueroute-worker-network-closed-")
+            .tempdir()
+            .unwrap();
+        let root = temp.path().join("state");
+        let host_path = root.join("host-membership");
+        let client_path = root.join("client-membership");
+        save_host_membership(&host_path);
+        save_host_membership(&client_path);
+        let network = NetworkId::from_bytes([7; 16]);
+        let host = LocalControlTlsIdentity::generate(NodeId::from_bytes([8; 16])).unwrap();
+        let client = LocalControlTlsIdentity::generate(NodeId::from_bytes([9; 16])).unwrap();
+        let host_pin = PinnedControlTlsPeer::new(network, host.node(), host.fingerprint()).unwrap();
+        let host_trust = Arc::new(DurablePeerTrustOperations::with_peer_pin_store(
+            NetworkMembershipStore::new(host_path.clone()),
+            PeerPinStore::new(root.join("host-pins")),
+        ));
+        let client_trust = DurablePeerTrustOperations::with_peer_pin_store(
+            NetworkMembershipStore::new(client_path),
+            PeerPinStore::new(root.join("client-pins")),
+        );
+        // Synthetic fixture pins stand in for independently confirmed enrollment;
+        // the test still proves actual mutual TLS and exporter-bound Hello.
+        future::block_on(host_trust.trust_peer(client.node())).unwrap();
+        host_trust
+            .enroll_verified_key(
+                network,
+                client.node(),
+                client.fingerprint(),
+                client.fingerprint(),
+            )
+            .unwrap();
+        future::block_on(client_trust.trust_peer(host.node())).unwrap();
+        client_trust
+            .enroll_verified_key(network, host.node(), host.fingerprint(), host.fingerprint())
+            .unwrap();
+
+        let operations = Arc::new(HostedNapOperations::default());
+        let peers = AuthenticatedControlPeers::default();
+        let worker = spawn_daemon_control_worker_with_peers(
+            NetworkMembershipStore::new(host_path.clone()),
+            operations.clone(),
+            Arc::clone(&host_trust),
+            host,
+            worker_capabilities(),
+            peers.clone(),
+        )
+        .unwrap();
+        let ready_before = Instant::now() + Duration::from_secs(3);
+        let endpoint = loop {
+            if let Some(endpoint) = *operations.endpoint.lock().unwrap() {
+                break endpoint;
+            }
+            assert!(Instant::now() < ready_before, "guarded NAP did not bind");
+            thread::sleep(Duration::from_millis(5));
+        };
+
+        let registry = Arc::new(Mutex::new(ControlSessionRegistry::new()));
+        let socket = std::net::TcpStream::connect(endpoint).unwrap();
+        let mut first = crate::connect_registered_control_session(
+            socket,
+            &client,
+            host_pin,
+            &client_trust,
+            control_setup(network, NodeCapabilities::default()),
+            Arc::clone(&registry),
+        )
+        .expect("first pinned TLS/Hello session");
+
+        // The worker lists the client once its session is admitted.
+        let listed_before = Instant::now() + Duration::from_secs(4);
+        while peers.hosted().is_empty() {
+            assert!(
+                Instant::now() < listed_before,
+                "client session never listed"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        // The leave's announcement waits until the worker has told the client.
+        assert!(future::block_on(
+            peers.announce_network_closed(Duration::from_secs(3))
+        ));
+        assert!(peers.hosted().is_empty());
+
+        let read_start = Instant::now();
+        let read_until = read_start + Duration::from_secs(4);
+        let mut closed = false;
+        while !closed {
+            let now_ms =
+                ACTIVE_CLOCK_BASE_MS + u64::try_from(read_start.elapsed().as_millis()).unwrap();
+            match first.receive_next_with_budget_at(now_ms, Duration::from_millis(80)) {
+                Ok(ControlSessionRead::Frames(frames)) => {
+                    closed = frames
+                        .iter()
+                        .any(|frame| matches!(frame.message, ControlMessage::NetworkClosed));
+                }
+                Ok(ControlSessionRead::Idle) => {}
+                other => panic!("the session ended without NetworkClosed: {other:?}"),
+            }
+            assert!(
+                closed || Instant::now() < read_until,
+                "NetworkClosed never arrived"
+            );
+        }
+        drop(first);
+        worker.shutdown().unwrap();
+    }
+
+    #[test]
+    fn announcing_with_no_clients_returns_at_once_and_a_stalled_request_is_withdrawn() {
+        let peers = AuthenticatedControlPeers::default();
+        assert!(future::block_on(
+            peers.announce_network_closed(Duration::from_secs(5))
+        ));
+        assert_eq!(peers.pending_close(), None);
+        // A client is listed but no worker answers: the wait ends at its deadline and the
+        // request is withdrawn, so a later network's sessions can never be closed by it.
+        peers.set_for_tests(vec![NodeId::from_bytes([4; 16])]);
+        let started = Instant::now();
+        assert!(!future::block_on(
+            peers.announce_network_closed(Duration::from_millis(100))
+        ));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(peers.pending_close(), None);
     }
 
     #[test]

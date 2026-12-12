@@ -3,6 +3,7 @@
 // cannot observe from status (address clashes outside a create, routed loss, driver quirks)
 // appear as general tips, never as findings.
 import type { DesktopError } from "./daemon";
+import { HOST_CLOSED_NETWORK_REASON } from "./daemon";
 import type { LinkState, View } from "./useDaemon";
 
 export interface Finding {
@@ -121,6 +122,15 @@ export function diagnose(view: View, link: LinkState): Finding[] {
       id: "client_gave_up",
       title: "This computer stopped trying to reach the computer that runs the network",
       help: 'Make sure that computer is on and in range, then choose "Try connecting again" on the Network page. You are still part of the network.',
+    });
+  } else if (
+    clientLink?.type === "needs_attention" &&
+    clientLink.data.reason === HOST_CLOSED_NETWORK_REASON
+  ) {
+    findings.push({
+      id: "client_host_closed",
+      title: "The computer that runs the network closed it",
+      help: 'Choose "Leave this network" on the Network page to remove it from this computer.',
     });
   } else if (clientLink?.type === "needs_attention") {
     findings.push({

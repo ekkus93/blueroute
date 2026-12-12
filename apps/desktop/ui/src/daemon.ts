@@ -64,6 +64,10 @@ export interface NetworkSummary {
   member_count: number;
 }
 
+/** The `needs_attention` reason of a joined client whose host closed the network (P7-006);
+ * the same text as `blueroute_protocol::HOST_CLOSED_NETWORK_REASON`. */
+export const HOST_CLOSED_NETWORK_REASON = "the host closed this network";
+
 /** A joined client's link to its host; `null` when this computer is not a joined client. */
 export type ClientLinkState =
   | { type: "connecting"; data: { attempt: number } }

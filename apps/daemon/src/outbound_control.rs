@@ -601,6 +601,12 @@ fn drain_inbound_control_frames<T>(
             Ok(ControlSessionRead::Frames(frames)) => {
                 if frames
                     .iter()
+                    .any(|frame| matches!(frame.message, ControlMessage::NetworkClosed))
+                {
+                    return Err(crate::control_supervisor::host_closed_network());
+                }
+                if frames
+                    .iter()
                     .any(|frame| matches!(frame.message, ControlMessage::Goodbye))
                 {
                     return Err(CoreError::new(
@@ -1393,6 +1399,18 @@ mod tests {
             // Retryable: the reconnect loop treats it as transport trouble, not a bad key.
             assert_eq!(error.kind(), ErrorKind::PanFailure);
         }
+    }
+
+    #[test]
+    fn network_closed_from_the_host_ends_the_session_as_closed_not_lost() {
+        let mut once = Some(Ok(ControlSessionRead::Frames(vec![
+            envelope(ControlMessage::Heartbeat),
+            envelope(ControlMessage::NetworkClosed),
+        ])));
+        let error = drain_inbound_control_frames(&mut (), |()| once.take().unwrap()).unwrap_err();
+        assert_eq!(error, crate::control_supervisor::host_closed_network());
+        // Not a retryable transport failure: the reconnect loop must not redial.
+        assert!(!error.kind().is_retryable_transport_failure());
     }
 
     #[test]

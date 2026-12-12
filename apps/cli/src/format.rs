@@ -367,6 +367,12 @@ pub(super) fn format_client_link(
             retry_in_seconds,
         }) => format!("Link: attempt {attempt} failed; trying again in {retry_in_seconds} s"),
         Some(ClientLinkState::Established) => "Link: connected to the host".to_owned(),
+        Some(ClientLinkState::NeedsAttention { reason })
+            if reason == blueroute_protocol::HOST_CLOSED_NETWORK_REASON =>
+        {
+            "Link: the host closed this network.\nRun `blueroute network leave` to finish leaving it."
+                .to_owned()
+        }
         Some(ClientLinkState::NeedsAttention { reason }) => format!(
             "Link: needs attention: {}\nFix the cause, then run `blueroute network reconnect`.",
             safe_diagnostic_field(reason)
@@ -464,6 +470,12 @@ mod tests {
         assert!(attention.contains("host key missing"));
         assert!(attention.contains("network reconnect"));
         assert!(!attention.contains('\u{1b}'));
+        // P7-006: a closed network says to leave, not to reconnect.
+        let closed = text(Some(ClientLinkState::NeedsAttention {
+            reason: blueroute_protocol::HOST_CLOSED_NETWORK_REASON.into(),
+        }));
+        assert!(closed.contains("closed this network") && closed.contains("network leave"));
+        assert!(!closed.contains("network reconnect"));
         assert_eq!(format_client_link(None, true).unwrap(), "null");
         let encoded = format_client_link(Some(&ClientLinkState::GaveUp { attempts: 1 }), true);
         assert!(encoded.unwrap().contains("gave_up"));

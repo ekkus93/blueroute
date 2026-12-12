@@ -88,6 +88,11 @@ impl SessionControlWriter {
         self.encode(ControlMessage::Goodbye)
     }
 
+    /// Terminal like [`Self::goodbye`]: a host closing its network (P7-006).
+    pub fn network_closed(&mut self) -> Result<Vec<u8>, SessionWriteError> {
+        self.encode(ControlMessage::NetworkClosed)
+    }
+
     /// Write one scoped heartbeat with a whole-frame absolute deadline.
     /// An I/O error (including late completion) irreversibly poisons the
     /// session; callers MUST close the separately authenticated TLS channel.
@@ -107,6 +112,15 @@ impl SessionControlWriter {
         deadline: Instant,
     ) -> Result<(), SessionWriteIoError> {
         self.write_message_with_deadline(destination, deadline, ControlMessage::Goodbye)
+    }
+
+    /// Write terminal NetworkClosed (P7-006); like Goodbye, it closes this writer.
+    pub fn write_network_closed_with_deadline<W: DeadlineControlWrite>(
+        &mut self,
+        destination: &mut W,
+        deadline: Instant,
+    ) -> Result<(), SessionWriteIoError> {
+        self.write_message_with_deadline(destination, deadline, ControlMessage::NetworkClosed)
     }
 
     fn write_message_with_deadline<W: DeadlineControlWrite>(
@@ -151,7 +165,7 @@ impl SessionControlWriter {
             self.poisoned = true;
             return Err(SessionWriteError::SequenceExhausted);
         };
-        let terminal = matches!(message, ControlMessage::Goodbye);
+        let terminal = message.is_terminal();
         let envelope = ControlEnvelope {
             version: CONTROL_VERSION,
             network: self.network,
@@ -194,6 +208,20 @@ mod tests {
 
     fn outbound() -> SessionControlWriter {
         SessionControlWriter::after_verified_hello(network(), alice(), bob(), [4; 16]).unwrap()
+    }
+
+    #[test]
+    fn network_closed_is_terminal_for_the_writer_and_decodes_on_the_other_side() {
+        let mut writer = outbound();
+        let mut inbound =
+            SessionControlStream::after_verified_hello(network(), alice(), [4; 16]).unwrap();
+        let wire = writer.network_closed().unwrap();
+        assert!(writer.is_closed());
+        assert_eq!(writer.heartbeat(), Err(SessionWriteError::AfterGoodbye));
+        let decoded = inbound.feed(&wire).unwrap();
+        assert!(matches!(decoded[0].message, ControlMessage::NetworkClosed));
+        assert!(decoded[0].message.is_terminal());
+        assert!(inbound.is_closed());
     }
 
     #[test]

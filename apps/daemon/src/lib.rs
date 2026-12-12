@@ -136,6 +136,9 @@ use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 use zbus::{Connection, interface};
 
+/// How long a host leave waits for its clients to be told the network is closing (P7-006).
+const NETWORK_CLOSED_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// The two independent inputs to published health: what the capability monitor observes and
 /// what reconnecting a joined client implies. Published health is the worse of the two.
 struct HealthInputs {
@@ -480,6 +483,15 @@ impl DaemonService {
                     None => false,
                 };
                 if !left_as_client {
+                    // P7-006: tell the joined clients first, while their links are still up.
+                    if let Some(peers) = &self.control_peers
+                        && !peers.announce_network_closed(NETWORK_CLOSED_WAIT).await
+                    {
+                        eprintln!(
+                            "BlueRoute could not tell every client the network is closing; \
+                             leaving anyway"
+                        );
+                    }
                     self.network_operations()?
                         .leave_network()
                         .await

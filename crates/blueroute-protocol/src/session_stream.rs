@@ -109,7 +109,7 @@ impl SessionControlStream {
             }
             match frame.message {
                 ControlMessage::Heartbeat => {}
-                ControlMessage::Goodbye => self.closed = true,
+                ControlMessage::Goodbye | ControlMessage::NetworkClosed => self.closed = true,
                 ControlMessage::Hello { .. } | ControlMessage::HelloAck { .. } => {
                     return self.reject(SessionStreamError::UnexpectedHandshake);
                 }
@@ -257,6 +257,23 @@ mod tests {
             Err(SessionStreamError::Poisoned)
         );
         assert_eq!(session.feed(&[]), Err(SessionStreamError::Poisoned));
+    }
+
+    #[test]
+    fn network_closed_ends_the_stream_like_goodbye() {
+        let mut session = stream();
+        let closed = message(3, ControlMessage::NetworkClosed);
+        assert_eq!(session.feed(&bytes(&closed)).unwrap(), vec![closed]);
+        assert!(session.is_closed());
+        assert_eq!(session.finish(), Ok(()));
+
+        let mut session = stream();
+        let mut combined = bytes(&message(3, ControlMessage::NetworkClosed));
+        combined.extend(bytes(&heartbeat(4)));
+        assert_eq!(
+            session.feed(&combined),
+            Err(SessionStreamError::AfterGoodbye)
+        );
     }
 
     #[test]

@@ -153,6 +153,17 @@ pub enum ControlMessage {
     },
     Heartbeat,
     Goodbye,
+    /// Sent by a host before it closes its network (P7-006): the session ends like Goodbye, and
+    /// a joined client stops reconnecting. A peer that predates it rejects the unknown message
+    /// and ends the session, which is the earlier behaviour.
+    NetworkClosed,
+}
+
+impl ControlMessage {
+    /// Whether this message ends the session: nothing may follow it in either direction.
+    pub const fn is_terminal(&self) -> bool {
+        matches!(self, Self::Goodbye | Self::NetworkClosed)
+    }
 }
 
 /// Sender and network fields are claims until verified by the session layer.
@@ -617,6 +628,7 @@ mod tests {
             },
             ControlMessage::Heartbeat,
             ControlMessage::Goodbye,
+            ControlMessage::NetworkClosed,
         ];
         for (index, message) in messages.into_iter().enumerate() {
             let envelope = ControlEnvelope {

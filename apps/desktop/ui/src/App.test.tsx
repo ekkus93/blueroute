@@ -3,6 +3,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { HOST_CLOSED_NETWORK_REASON } from "./daemon";
 import type { DaemonSignal, SubscribeToSignals } from "./signals";
 import type { DaemonApi } from "./useDaemon";
 
@@ -31,6 +32,9 @@ const gaveUpLink: DaemonApi["clientLink"] = () =>
 
 const hostKeyMissingLink: DaemonApi["clientLink"] = () =>
   Promise.resolve({ type: "needs_attention", data: { reason: "the host's key is missing" } });
+
+const hostClosedLink: DaemonApi["clientLink"] = () =>
+  Promise.resolve({ type: "needs_attention", data: { reason: HOST_CLOSED_NETWORK_REASON } });
 
 const oldNameDevices: DaemonApi["devices"] = () =>
   Promise.resolve([{ id: "node-1", name: "Old name", reachability: "local" }]);
@@ -480,6 +484,24 @@ test("Diagnose a problem reports a client link that gave up or needs attention",
   );
   const found = await screen.findByRole("list", { name: "Problems found" });
   expect(found.textContent).toContain("the host's key is missing");
+});
+
+test("a network its host closed says to leave, on the Network page and in Diagnose", async () => {
+  render(
+    <App api={fakeApi({ clientLink: hostClosedLink })} subscribe={fakeSubscribe().subscribe} />,
+  );
+  expect(await screen.findByText(/The computer that runs this network closed it/)).toBeTruthy();
+  cleanup();
+  render(
+    <App
+      api={fakeApi({ clientLink: hostClosedLink })}
+      subscribe={fakeSubscribe().subscribe}
+      initialDestination="diagnose"
+    />,
+  );
+  const found = await screen.findByRole("list", { name: "Problems found" });
+  expect(found.textContent).toContain("The computer that runs the network closed it");
+  expect(found.textContent).not.toContain("Try connecting again");
 });
 
 test("leaving needs a confirmation, then calls the daemon once and refreshes", async () => {

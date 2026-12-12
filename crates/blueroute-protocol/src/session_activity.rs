@@ -6,7 +6,7 @@
 
 use blueroute_core::{NetworkId, NodeId};
 
-use crate::control::{ControlEnvelope, ControlMessage};
+use crate::control::ControlEnvelope;
 use crate::session::{ConnectionDeadline, ConnectionStage, DeadlineError};
 use crate::session_stream::{SessionControlStream, SessionStreamError};
 
@@ -95,10 +95,7 @@ impl AuthenticatedInboundActivity {
         if frames.is_empty() {
             return Ok(frames);
         }
-        if frames
-            .iter()
-            .any(|frame| matches!(frame.message, ControlMessage::Goodbye))
-        {
+        if frames.iter().any(|frame| frame.message.is_terminal()) {
             if let Err(error) = self.deadline.abort(now_ms) {
                 self.terminal = true;
                 return Err(InboundActivityError::Deadline(error));
@@ -143,7 +140,7 @@ impl AuthenticatedInboundActivity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::control::{CONTROL_VERSION, ControlEnvelope, encode_control_frame};
+    use crate::control::{CONTROL_VERSION, ControlEnvelope, ControlMessage, encode_control_frame};
 
     fn network() -> NetworkId {
         NetworkId::from_bytes([1; 16])

@@ -1968,6 +1968,34 @@ and P6-004 remain IN PROGRESS.
 
 - Tested invalid peer data cannot panic daemon.
 
+## P7-006 — Tell joined clients when the host closes the network
+
+Found in the 2026-12-12 rig run ([evidence](BR-RIG-EVIDENCE-2026-12-12.md)): a host leave gives its
+joined clients no notice. Each client sees only a lost link and keeps retrying for about 30
+minutes before it gives up.
+
+- [x] add a terminal `NetworkClosed` control message, sent only by a host, under control version 1
+      (an older peer rejects the unknown message and ends the session, which is today's behaviour).
+- [x] host leave asks the control worker to send `NetworkClosed` to every authenticated client
+      session and waits for it (bounded) before any teardown, so the message can still reach the
+      clients; a failed or timed-out send never blocks or fails the leave.
+- [x] a joined client that receives `NetworkClosed` from its pinned, authenticated host stops
+      reconnecting and reports `NeedsAttention` with a fixed reason telling the user to leave. It
+      keeps `Member` and all its owned state: a peer message never changes local membership.
+      `RetryClientReconnect` and leave keep working.
+- [x] a client never accepts `NetworkClosed` outside an authenticated session; a host that
+      receives it from a client just ends that session.
+- [x] tests: protocol encoding and terminal semantics, the host worker sending it before teardown
+      and acknowledging with no sessions, the client mapping it to `NeedsAttention` without a
+      reconnect, and an ordinary session loss still reconnecting.
+
+**SOFTWARE COMPLETE / HARDWARE DEFERRED (2026-12-12):** `ControlMessage::NetworkClosed` is terminal like Goodbye (`is_terminal`); the host's `LeaveNetwork` calls `AuthenticatedControlPeers::announce_network_closed` (3 s budget, returns at once with no clients, withdraws a request still pending at the deadline) before any teardown, and the control worker sends it to every session within 500 ms each and ends them. The joined client's frame drain maps it to `host_closed_network()`, the supervisor to `SupervisedState::HostClosed`, and `ClientReconnector` to `NeedsAttention` with `HOST_CLOSED_NETWORK_REASON` and no redial. CLI, TUI and desktop say to leave. Tests: protocol terminal semantics both ways, a real pinned-TLS worker session receiving it after the announcement, the withdrawn request, the drain mapping, and the reconnector not redialing (each checked to fail when its code is disabled). The rig acceptance below is still to run.
+
+**Acceptance**
+
+- On the rig, a host leave makes the joined client stop reconnecting at once and say the host
+  closed the network; leaving then completes normally.
+
 ---
 
 # P8 — Routed interconnected-star networking

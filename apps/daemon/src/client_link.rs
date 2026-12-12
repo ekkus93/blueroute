@@ -413,6 +413,18 @@ impl ClientReconnector {
                     }
                     return Some(reason.unwrap_or_else(|| "the session ended".to_owned()));
                 }
+                // P7-006: the host closed its network. Reconnecting cannot help; say so and stop.
+                // Membership and the owned state stay for the user to leave.
+                Some(SupervisedState::HostClosed) => {
+                    let _ = self.supervisors.stop(network);
+                    if stop.load(Ordering::SeqCst) || !self.is_current(generation) {
+                        return None;
+                    }
+                    eprintln!("BlueRoute's host closed the network; not reconnecting");
+                    let reason = blueroute_protocol::HOST_CLOSED_NETWORK_REASON.to_owned();
+                    self.set_state(generation, ClientLinkState::NeedsAttention { reason });
+                    return None;
+                }
                 Some(SupervisedState::Establishing | SupervisedState::Running) => {}
             }
             thread::sleep(self.watch_interval);
@@ -1292,6 +1304,44 @@ mod tests {
         fx.reconnector.cleared();
         thread.join().unwrap();
         fx.supervisors.stop(net()).unwrap();
+    }
+
+    #[test]
+    fn a_host_that_closed_the_network_is_not_reconnected() {
+        let fx = live_fixture(vec![Ok(())], 3);
+        let close = Arc::new(AtomicBool::new(false));
+        let closing = close.clone();
+        futures_lite::future::block_on(fx.supervisors.start(net(), move |stop, established| {
+            established.report(Ok(()));
+            while !stop.load(Ordering::Acquire) {
+                if closing.load(Ordering::SeqCst) {
+                    return Err(crate::control_supervisor::host_closed_network());
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            Ok(())
+        }))
+        .unwrap();
+        fx.reconnector.joined(net()).unwrap();
+        assert_eq!(fx.reconnector.state(), Some(ClientLinkState::Established));
+
+        close.store(true, Ordering::SeqCst);
+        until(|| {
+            matches!(
+                fx.reconnector.state(),
+                Some(ClientLinkState::NeedsAttention { .. })
+            )
+        });
+        assert_eq!(
+            fx.reconnector.state(),
+            Some(ClientLinkState::NeedsAttention {
+                reason: blueroute_protocol::HOST_CLOSED_NETWORK_REASON.to_owned()
+            })
+        );
+        // The watch ended without dialing again.
+        fx.reconnector.take_run_thread().unwrap().join().unwrap();
+        assert_eq!(fx.runtime.supervisor_starts.load(Ordering::SeqCst), 0);
+        assert_eq!(fx.supervisors.state(net()), None);
     }
 
     #[test]

@@ -9,6 +9,7 @@ import type {
   PlatformIssue,
   Reachability,
 } from "./daemon";
+import { HOST_CLOSED_NETWORK_REASON } from "./daemon";
 
 export const ISSUE_TEXT: Record<PlatformIssue, string> = {
   adapter_missing_or_disabled:
@@ -100,6 +101,9 @@ export function clientLinkText(link: ClientLinkState): string {
     case "established":
       return "Connected to the computer that runs this network.";
     case "needs_attention":
+      if (link.data.reason === HOST_CLOSED_NETWORK_REASON) {
+        return 'The computer that runs this network closed it. Choose "Leave this network" to finish.';
+      }
       return `Not connected: ${link.data.reason}`;
     case "gave_up":
       return "Could not reach the computer that runs this network, so BlueRoute stopped trying. You are still part of the network.";
