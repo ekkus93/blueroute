@@ -252,7 +252,7 @@ Status reviewed 2026-11-13 (code-review remediation, CR-F7). "Implemented" means
   - reports health, capabilities, diagnostics (including the host's authenticated control peers) and the client link, and announces every observable change with the `StateChanged` signal (API 1.7, §11);
   - checks hosting against the latest capability observation, so recovery needs no restart (§13);
   - removes its owned networking on package removal through a root-only maintenance mode (§31).
-- `blueroute` (CLI) covers every daemon command with JSON output and typed exit codes. `blueroute-tui` is a full-screen, read-only Ratatui interface that shows the CLI command for each action. The desktop app (Tauri, React) shows status, creates and leaves networks, retries a joined client's link, renames the computer, diagnoses problems and saves a support bundle. Its only mutations are `create_network`, `leave_network`, `retry_client_reconnect` and `set_device_name`, each individually granted; the daemon still enforces PolicyKit. `export_support_bundle` (P13-009) only reads, then writes one new, owner-only, redacted file into the user's Downloads folder (or home folder) under a name the bridge chooses: web content passes no path and gets no other filesystem access.
+- `blueroute` (CLI) covers every daemon command with JSON output and typed exit codes. `blueroute-tui` is a full-screen Ratatui interface with device details and the same four changes as the desktop app (create, leave, retry the host link, rename this computer), each one fixed daemon command authorized by PolicyKit through the session's own agent; without an agent it is refused and the TUI shows the equivalent `sudo blueroute` command. Key enrollment and removal stay CLI commands. The desktop app (Tauri, React) shows status, creates and leaves networks, retries a joined client's link, renames the computer, diagnoses problems and saves a support bundle. Its only mutations are `create_network`, `leave_network`, `retry_client_reconnect` and `set_device_name`, each individually granted; the daemon still enforces PolicyKit. `export_support_bundle` (P13-009) only reads, then writes one new, owner-only, redacted file into the user's Downloads folder (or home folder) under a name the bridge chooses: web content passes no path and gets no other filesystem access.
 
 #### Incomplete end-to-end behavior
 
@@ -267,7 +267,7 @@ Status reviewed 2026-11-13 (code-review remediation, CR-F7). "Implemented" means
 ```mermaid
 flowchart LR
     cli[CLI] --> client[blueroute-client]
-    tui[TUI, read-only] --> client
+    tui[TUI] --> client
     desktop[Desktop app] --> bridge[Tauri bridge: fixed commands] --> client
     client -->|versioned system D-Bus, PolicyKit for mutations| daemon[blueroute-daemon]
     daemon --> core[core and protocol models]

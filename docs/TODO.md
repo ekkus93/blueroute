@@ -2467,7 +2467,9 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 
 **TUI redesign (2026-12-11):** the Overview and Networks views merged into one **Network** view matching the desktop app (network name instead of its ID, coloured health, connected-device count from the live device list, the joined client's link to its host with `network reconnect` offered only when it is needed, and outside a network a readiness checklist and remembered networks); a styled frame (rounded borders, highlighted tabs, a live/connecting badge and a full-width lost-contact banner); key hints in the footer. Untrusted names and reasons still pass through the diagnostics escaping. Checked by rendering against a live host on the rig.
 
-**TUI actions (maintainer decision, 2026-11-12):** the TUI stays read-only. A mutation needs a PolicyKit prompt, which a full-screen raw-mode terminal cannot host, and production code may not launch `pkttyagent`. The networks view instead shows the exact command to run in a normal shell, with the current network filled in: `blueroute network leave` (and `network link`) in a network, `blueroute network create NAME` otherwise, and that join is not available yet. The create/join/leave box stays open with this recorded.
+**TUI actions (maintainer decision, 2026-12-11, replacing 2026-11-12):** the TUI makes the desktop app's changes itself: `l` leave (confirmed), `c` create (typed, validated name) and `t` retry a joined client's link when it gave up or needs attention. Each is one fixed daemon command run on its own thread, one at a time, with a status line for progress and outcome. The 2026-11-12 premise was wrong: PolicyKit's password window comes from the desktop session's agent (on the rig, MATE's), not from the terminal, so nothing has to launch `pkttyagent`. Without an agent (SSH, a text console) the daemon refuses and the TUI names the `sudo blueroute …` command instead. Join stays unavailable (production join is closed). Unit-tested with Ratatui's `TestBackend`; the password window itself is checked by hand on the rig host.
+
+**Superseded (2026-11-12):** the TUI stays read-only. A mutation needs a PolicyKit prompt, which a full-screen raw-mode terminal cannot host, and production code may not launch `pkttyagent`. The networks view instead shows the exact command to run in a normal shell, with the current network filled in: `blueroute network leave` (and `network link`) in a network, `blueroute network create NAME` otherwise, and that join is not available yet. The create/join/leave box stays open with this recorded.
 
 **Acceptance**
 
@@ -2479,7 +2481,7 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
   rendered but the daemon does not report it until multi-hop routing exists.)
 - [x] connection state. (2026-12-11: a filled dot for a reachable device, an open one for an
   unreachable one, and the joined client's link to its host on the Network view.)
-- [ ] details/trust actions.
+- [ ] details/trust actions. (2026-12-11: details done: arrow keys select a device and Enter opens how it is reached, its own report (version, can host / can join), its device ID and, for this computer, the key fingerprint to compare; `e` renames this computer. Trust actions (enroll/forget) stay shell commands, as in the desktop app, so the box stays open.)
 
 **Devices view (2026-12-11):** this computer first, then the others, each with a coloured dot and how it is reached in plain words ("Connected directly", "Not reachable right now"), so PAN role terms are not needed. Trust actions stay shell commands.
 
@@ -2507,6 +2509,8 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 - [x] on-screen key hints (1–4, r, h, q in current line-oriented shell).
 - [x] predictable back/quit (full-screen shell: Esc always closes the help overlay and never quits; q or Ctrl-C always quits, including from help; Tab/Shift-Tab and 1–4 move between views).
 - [x] no mouse requirement (line-oriented keyboard navigation).
+
+**Maintainer review (2026-12-11):** "how do I choose something here? I can only navigate to the different tabs": the read-only TUI gave no way to act on what it listed. Answered by the actions and device selection above; each view's footer now lists that view's keys first. The acceptance stays open until the maintainer has tried the new version.
 
 **Acceptance**
 

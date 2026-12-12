@@ -10,8 +10,12 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Tabs, Wrap};
 
+use blueroute_core::{DisplayName, Reachability};
+use blueroute_protocol::NodeSummary;
+
 use crate::Screen;
-use crate::views::{ACCENT, MUTED, WARN};
+use crate::actions::{Action, Finished};
+use crate::views::{self, ACCENT, BAD, GOOD, MUTED, NetworkFacts, WARN};
 use crate::watch::Signal;
 
 /// Below this size the layout cannot fit, so only a short notice is drawn.
@@ -21,6 +25,60 @@ const MIN_HEIGHT: u16 = 10;
 pub(crate) struct Loaded {
     pub(crate) screen: Screen,
     pub(crate) body: Text<'static>,
+    pub(crate) facts: Facts,
+}
+
+/// The typed records behind a view that its keys act on; empty when the read failed.
+#[derive(Default)]
+pub(crate) struct Facts {
+    pub(crate) network: Option<NetworkFacts>,
+    /// The Devices view's rows, in display order.
+    pub(crate) devices: Option<Vec<NodeSummary>>,
+    pub(crate) fingerprint: Option<String>,
+}
+
+/// What a typed name is for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Purpose {
+    Create,
+    Rename,
+}
+
+impl Purpose {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Create => " Start a network ",
+            Self::Rename => " Rename this computer ",
+        }
+    }
+
+    fn prompt(self) -> &'static str {
+        match self {
+            Self::Create => "Network name",
+            Self::Rename => "Name",
+        }
+    }
+}
+
+/// A window over the current view; it takes every key until closed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Overlay {
+    Help,
+    Details,
+    ConfirmLeave,
+    Input {
+        purpose: Purpose,
+        text: String,
+        error: Option<&'static str>,
+    },
+}
+
+/// The status line under the view: a request running, or how the last one ended.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Status {
+    Busy(String),
+    Done(String),
+    Failed(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -37,9 +95,16 @@ pub(crate) struct App {
     /// Views with a load in flight, so a burst of signals sends one request per view.
     pending: BTreeSet<Screen>,
     link: Link,
-    help: bool,
+    overlay: Option<Overlay>,
     scroll: u16,
     quit: bool,
+    network: Option<NetworkFacts>,
+    devices: Option<Vec<NodeSummary>>,
+    fingerprint: Option<String>,
+    selected: usize,
+    status: Option<Status>,
+    /// A request the user confirmed, for the caller to start (see `take_action`).
+    queued: Option<Action>,
 }
 
 impl Default for App {
@@ -49,9 +114,15 @@ impl Default for App {
             bodies: BTreeMap::new(),
             pending: BTreeSet::new(),
             link: Link::Unknown,
-            help: false,
+            overlay: None,
             scroll: 0,
             quit: false,
+            network: None,
+            devices: None,
+            fingerprint: None,
+            selected: 0,
+            status: None,
+            queued: None,
         }
     }
 }
@@ -107,16 +178,8 @@ impl App {
             self.quit = true;
             return Vec::new();
         }
-        // Esc is always "back": it closes help, and does nothing else.
-        if self.help {
-            if matches!(
-                key.code,
-                KeyCode::Esc | KeyCode::Char('h' | '?') | KeyCode::Enter
-            ) {
-                self.help = false;
-            } else if key.code == KeyCode::Char('q') {
-                self.quit = true;
-            }
+        if let Some(overlay) = self.overlay.take() {
+            self.overlay = self.on_overlay_key(overlay, key);
             return Vec::new();
         }
         match key.code {
@@ -131,31 +194,198 @@ impl App {
             KeyCode::BackTab | KeyCode::Left => self.step(false),
             KeyCode::Char('r') => self.request(self.screen),
             KeyCode::Char('h' | '?') => {
-                self.help = true;
+                self.overlay = Some(Overlay::Help);
                 Vec::new()
+            }
+            // Esc clears a finished request's message, and does nothing else.
+            KeyCode::Esc => {
+                if !matches!(self.status, Some(Status::Busy(_))) {
+                    self.status = None;
+                }
+                Vec::new()
+            }
+            code => {
+                self.on_view_key(code);
+                Vec::new()
+            }
+        }
+    }
+
+    /// Keys that belong to the visible view: actions, device selection, then scrolling.
+    fn on_view_key(&mut self, code: KeyCode) {
+        let devices = self.screen == Screen::Devices && self.devices.is_some();
+        let network = self.network.filter(|_| self.screen == Screen::Network);
+        match code {
+            KeyCode::Char('l') if network.is_some_and(|facts| facts.in_network) && self.idle() => {
+                self.overlay = Some(Overlay::ConfirmLeave);
+            }
+            KeyCode::Char('t') if network.is_some_and(|facts| facts.retry) => {
+                self.start_action(Action::Retry);
+            }
+            KeyCode::Char('c') if network.is_some_and(|facts| !facts.in_network) && self.idle() => {
+                self.overlay = Some(Overlay::Input {
+                    purpose: Purpose::Create,
+                    text: String::new(),
+                    error: None,
+                });
+            }
+            KeyCode::Char('e') if devices => self.open_rename(),
+            KeyCode::Enter if devices && self.selected_device().is_some() => {
+                self.overlay = Some(Overlay::Details);
+            }
+            KeyCode::Down | KeyCode::Char('j') if devices => {
+                let count = self.devices.as_ref().map_or(0, Vec::len);
+                self.selected = (self.selected + 1).min(count.saturating_sub(1));
+            }
+            KeyCode::Up | KeyCode::Char('k') if devices => {
+                self.selected = self.selected.saturating_sub(1);
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 self.scroll = self.scroll.saturating_add(1).min(self.body_lines());
-                Vec::new()
             }
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.scroll = self.scroll.saturating_sub(1);
-                Vec::new()
-            }
+            KeyCode::Up | KeyCode::Char('k') => self.scroll = self.scroll.saturating_sub(1),
             KeyCode::PageDown => {
                 self.scroll = self.scroll.saturating_add(10).min(self.body_lines());
-                Vec::new()
             }
-            KeyCode::PageUp => {
-                self.scroll = self.scroll.saturating_sub(10);
-                Vec::new()
-            }
-            KeyCode::Home => {
-                self.scroll = 0;
-                Vec::new()
-            }
-            _ => Vec::new(),
+            KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(10),
+            KeyCode::Home => self.scroll = 0,
+            _ => {}
         }
+    }
+
+    /// Handle a key while a window is open; returns the window to keep open, if any.
+    fn on_overlay_key(&mut self, overlay: Overlay, key: KeyEvent) -> Option<Overlay> {
+        match overlay {
+            Overlay::Help | Overlay::Details => match key.code {
+                KeyCode::Char('q') => {
+                    self.quit = true;
+                    None
+                }
+                KeyCode::Char('e')
+                    if overlay == Overlay::Details
+                        && self
+                            .selected_device()
+                            .is_some_and(|node| node.reachability == Reachability::Local) =>
+                {
+                    self.open_rename();
+                    self.overlay.take()
+                }
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('h' | '?') => None,
+                _ => Some(overlay),
+            },
+            Overlay::ConfirmLeave => match key.code {
+                KeyCode::Char('y' | 'l') => {
+                    self.start_action(Action::Leave);
+                    None
+                }
+                KeyCode::Char('n') | KeyCode::Esc => None,
+                _ => Some(Overlay::ConfirmLeave),
+            },
+            Overlay::Input {
+                purpose,
+                mut text,
+                error,
+            } => match key.code {
+                KeyCode::Esc => None,
+                KeyCode::Enter => match DisplayName::new(text.trim()) {
+                    Ok(name) => {
+                        self.start_action(match purpose {
+                            Purpose::Create => Action::Create(name),
+                            Purpose::Rename => Action::Rename(name),
+                        });
+                        None
+                    }
+                    Err(_) => {
+                        let error = Some(if text.trim().is_empty() {
+                            "Type a name first"
+                        } else {
+                            "Use at most 64 characters, without control characters"
+                        });
+                        Some(Overlay::Input {
+                            purpose,
+                            text,
+                            error,
+                        })
+                    }
+                },
+                KeyCode::Backspace => {
+                    text.pop();
+                    Some(Overlay::Input {
+                        purpose,
+                        text,
+                        error: None,
+                    })
+                }
+                KeyCode::Char(ch) if !ch.is_control() => {
+                    if text.chars().count() < DisplayName::MAX_CHARS {
+                        text.push(ch);
+                    }
+                    Some(Overlay::Input {
+                        purpose,
+                        text,
+                        error: None,
+                    })
+                }
+                _ => Some(Overlay::Input {
+                    purpose,
+                    text,
+                    error,
+                }),
+            },
+        }
+    }
+
+    fn idle(&self) -> bool {
+        !matches!(self.status, Some(Status::Busy(_)))
+    }
+
+    fn selected_device(&self) -> Option<&NodeSummary> {
+        self.devices.as_ref()?.get(self.selected)
+    }
+
+    /// Rename starts from this computer's current name.
+    fn open_rename(&mut self) {
+        if !self.idle() {
+            return;
+        }
+        let current = self
+            .devices
+            .iter()
+            .flatten()
+            .find(|node| node.reachability == Reachability::Local)
+            .map(|node| node.name.as_str().to_owned())
+            .unwrap_or_default();
+        self.overlay = Some(Overlay::Input {
+            purpose: Purpose::Rename,
+            text: current,
+            error: None,
+        });
+    }
+
+    /// Queue a request unless one is already running.
+    fn start_action(&mut self, action: Action) {
+        if self.idle() {
+            self.status = Some(Status::Busy(action.progress()));
+            self.queued = Some(action);
+        }
+    }
+
+    /// The request to start, if the user just confirmed one.
+    pub(crate) fn take_action(&mut self) -> Option<Action> {
+        self.queued.take()
+    }
+
+    /// Show how a request ended and re-read what it may have changed.
+    pub(crate) fn on_finished(&mut self, finished: Finished) -> Vec<Screen> {
+        self.status = Some(match finished.outcome {
+            Ok(text) => Status::Done(text),
+            Err(text) => Status::Failed(text),
+        });
+        let mut requests = self.request(self.screen);
+        if self.screen != Screen::Network {
+            requests.extend(self.request(Screen::Network));
+        }
+        requests
     }
 
     pub(crate) fn on_signal(&mut self, signal: Signal) -> Vec<Screen> {
@@ -169,6 +399,24 @@ impl App {
 
     pub(crate) fn on_loaded(&mut self, loaded: Loaded) {
         self.pending.remove(&loaded.screen);
+        match loaded.screen {
+            Screen::Network => self.network = loaded.facts.network,
+            Screen::Devices => {
+                // Keep the same device selected across a refresh when it is still listed.
+                let previous = self.selected_device().map(|node| node.id);
+                self.devices = loaded.facts.devices;
+                self.fingerprint = loaded.facts.fingerprint;
+                let count = self.devices.as_ref().map_or(0, Vec::len);
+                self.selected = previous
+                    .and_then(|id| self.devices.as_ref()?.iter().position(|node| node.id == id))
+                    .unwrap_or(self.selected)
+                    .min(count.saturating_sub(1));
+                if self.devices.is_none() && self.overlay == Some(Overlay::Details) {
+                    self.overlay = None;
+                }
+            }
+            Screen::Diagnostics => {}
+        }
         self.bodies.insert(loaded.screen, loaded.body);
     }
 }
@@ -189,23 +437,48 @@ fn link_badge(link: Link) -> Line<'static> {
 /// (WATCH-3). Fits the 40-column minimum.
 const LOST: &str = "⚠ Reconnecting… view may be out of date";
 
-const KEYS: [(&str, &str); 6] = [
-    ("1-3", "views"),
-    ("Tab", "next"),
-    ("r", "refresh"),
-    ("↑↓", "scroll"),
-    ("?", "help"),
-    ("q", "quit"),
-];
-
-const HELP: [(&str, &str); 6] = [
+const HELP: [(&str, &str); 10] = [
     ("1-3, n/d/i", "choose a view"),
     ("Tab, Shift-Tab", "next / previous view"),
-    ("↑↓ j/k PgUp PgDn", "scroll"),
+    ("↑↓ j/k PgUp PgDn", "move / scroll"),
+    ("Enter", "details of the selected device"),
+    ("l / c / t", "leave / start a network / retry"),
+    ("e", "rename this computer (Devices)"),
     ("r", "refresh this view"),
-    ("? or h", "this help (Esc closes it)"),
+    ("Esc", "close a window or a message"),
+    ("? or h", "this help"),
     ("q or Ctrl-C", "quit"),
 ];
+
+impl App {
+    /// The footer: this view's actions first, then the keys that always work.
+    fn footer_keys(&self) -> Vec<(&'static str, &'static str)> {
+        let mut keys = Vec::new();
+        match self.screen {
+            Screen::Network => match self.network {
+                Some(facts) if facts.in_network => {
+                    if facts.retry {
+                        keys.push(("t", "retry"));
+                    }
+                    keys.push(("l", "leave"));
+                }
+                Some(_) => keys.push(("c", "start a network")),
+                None => {}
+            },
+            Screen::Devices if self.devices.is_some() => {
+                keys.extend([("↑↓", "select"), ("Enter", "details"), ("e", "rename")]);
+            }
+            _ => keys.push(("↑↓", "scroll")),
+        }
+        keys.extend([
+            ("1-3", "views"),
+            ("r", "refresh"),
+            ("?", "help"),
+            ("q", "quit"),
+        ]);
+        keys
+    }
+}
 
 fn rounded() -> Block<'static> {
     Block::default()
@@ -225,10 +498,11 @@ pub(crate) fn draw(frame: &mut Frame, app: &App) {
         return;
     }
     let lost = app.link == Link::Disconnected;
-    let [tabs, banner, body, footer] = Layout::vertical([
+    let [tabs, banner, body, status, footer] = Layout::vertical([
         Constraint::Length(3),
         Constraint::Length(u16::from(lost)),
         Constraint::Min(3),
+        Constraint::Length(u16::from(app.status.is_some())),
         Constraint::Length(1),
     ])
     .areas(area);
@@ -285,11 +559,15 @@ pub(crate) fn draw(frame: &mut Frame, app: &App) {
             Line::from(Span::styled(" refreshing… ", Style::new().fg(MUTED))).right_aligned(),
         );
     }
-    let text = app
-        .bodies
-        .get(&app.screen)
-        .cloned()
-        .unwrap_or_else(|| Text::from(Span::styled("Loading…", Style::new().fg(MUTED))));
+    let text = match (&app.devices, app.screen) {
+        // Devices are drawn here so the selection follows keys without a reload.
+        (Some(devices), Screen::Devices) => views::devices(devices, app.selected),
+        _ => app
+            .bodies
+            .get(&app.screen)
+            .cloned()
+            .unwrap_or_else(|| Text::from(Span::styled("Loading…", Style::new().fg(MUTED)))),
+    };
     frame.render_widget(
         Paragraph::new(text)
             .wrap(Wrap { trim: false })
@@ -297,8 +575,26 @@ pub(crate) fn draw(frame: &mut Frame, app: &App) {
             .block(block.padding(ratatui::widgets::Padding::horizontal(1))),
         body,
     );
+    if let Some(line) = &app.status {
+        let (mark, color, text) = match line {
+            Status::Busy(text) => ("◌ ", ACCENT, text),
+            Status::Done(text) => ("✓ ", GOOD, text),
+            Status::Failed(text) => ("✗ ", BAD, text),
+        };
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(
+                    format!(" {mark}"),
+                    Style::new().fg(color).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(text.clone(), Style::new().fg(color)),
+            ])),
+            status,
+        );
+    }
+
     let mut keys = vec![Span::raw(" ")];
-    for (index, (key, action)) in KEYS.iter().enumerate() {
+    for (index, (key, action)) in app.footer_keys().iter().enumerate() {
         if index > 0 {
             keys.push(Span::styled("  ", Style::new().fg(MUTED)));
         }
@@ -310,39 +606,111 @@ pub(crate) fn draw(frame: &mut Frame, app: &App) {
     }
     frame.render_widget(Paragraph::new(Line::from(keys)), footer);
 
-    if app.help {
-        let mut lines: Vec<Line> = HELP
-            .iter()
-            .map(|(key, action)| {
+    if let Some(overlay) = &app.overlay {
+        draw_overlay(frame, app, overlay, area);
+    }
+}
+
+fn window(title: &str) -> Block<'static> {
+    rounded()
+        .border_style(Style::new().fg(ACCENT))
+        .title(Span::styled(
+            title.to_owned(),
+            Style::new().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ))
+        .padding(ratatui::widgets::Padding::horizontal(1))
+}
+
+fn hint_line(keys: &[(&str, &str)]) -> Line<'static> {
+    let mut spans = Vec::new();
+    for (index, (key, action)) in keys.iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::raw("   "));
+        }
+        spans.push(Span::styled(
+            (*key).to_owned(),
+            Style::new().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::styled(format!(" {action}"), Style::new().fg(MUTED)));
+    }
+    Line::from(spans)
+}
+
+fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
+    let (title, mut lines, width) = match overlay {
+        Overlay::Help => {
+            let lines: Vec<Line> = HELP
+                .iter()
+                .map(|(key, action)| {
+                    Line::from(vec![
+                        Span::styled(
+                            format!("{key:<18}"),
+                            Style::new().fg(ACCENT).add_modifier(Modifier::BOLD),
+                        ),
+                        Span::raw(*action),
+                    ])
+                })
+                .collect();
+            (" Help ".to_owned(), lines, 64)
+        }
+        Overlay::Details => {
+            let Some(node) = app.selected_device() else {
+                return;
+            };
+            let mut lines = views::device_details(node, app.fingerprint.as_deref()).lines;
+            lines.push(Line::default());
+            lines.push(if node.reachability == Reachability::Local {
+                hint_line(&[("e", "rename"), ("Esc", "close")])
+            } else {
+                hint_line(&[("Esc", "close")])
+            });
+            (" Device ".to_owned(), lines, 84)
+        }
+        Overlay::ConfirmLeave => (
+            " Leave the network? ".to_owned(),
+            vec![
+                Line::from("This computer leaves the network. Computers connected to it"),
+                Line::from("through this one lose their connection."),
+                Line::default(),
+                hint_line(&[("y", "leave"), ("n / Esc", "cancel")]),
+            ],
+            64,
+        ),
+        Overlay::Input {
+            purpose,
+            text,
+            error,
+        } => {
+            let mut lines = vec![
+                Line::from(Span::styled(purpose.prompt(), Style::new().fg(MUTED))),
                 Line::from(vec![
                     Span::styled(
-                        format!("{key:<18}"),
-                        Style::new().fg(ACCENT).add_modifier(Modifier::BOLD),
+                        crate::diagnostics::safe_field(text),
+                        Style::new().add_modifier(Modifier::BOLD),
                     ),
-                    Span::raw(*action),
-                ])
-            })
-            .collect();
+                    Span::styled("█", Style::new().fg(ACCENT)),
+                ]),
+                Line::default(),
+            ];
+            if let Some(error) = error {
+                lines.push(Line::from(Span::styled(*error, Style::new().fg(BAD))));
+            }
+            lines.push(hint_line(&[("Enter", "confirm"), ("Esc", "cancel")]));
+            (purpose.title().to_owned(), lines, 60)
+        }
+    };
+    if lines.is_empty() {
         lines.push(Line::default());
-        lines.push(Line::from(Span::styled(
-            "Read-only: changes are made with the commands shown.",
-            Style::new().fg(MUTED),
-        )));
-        let popup = centered(area, 60, 11);
-        frame.render_widget(Clear, popup);
-        frame.render_widget(
-            Paragraph::new(lines).wrap(Wrap { trim: false }).block(
-                rounded()
-                    .border_style(Style::new().fg(ACCENT))
-                    .title(Span::styled(
-                        " Help ",
-                        Style::new().fg(ACCENT).add_modifier(Modifier::BOLD),
-                    ))
-                    .padding(ratatui::widgets::Padding::horizontal(1)),
-            ),
-            popup,
-        );
     }
+    let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    let popup = centered(area, width, height);
+    frame.render_widget(Clear, popup);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .block(window(&title)),
+        popup,
+    );
 }
 
 fn centered(area: Rect, width: u16, height: u16) -> Rect {
@@ -389,6 +757,7 @@ mod tests {
         Loaded {
             screen,
             body: Text::from(body.to_owned()),
+            facts: Facts::default(),
         }
     }
 
@@ -439,7 +808,7 @@ mod tests {
         app.on_key(key(KeyCode::Char('?')));
         let text = render(&app, 80, 20);
         assert!(text.contains(" Help "));
-        assert!(text.contains("Read-only"));
+        assert!(text.contains("rename this computer"));
         // Keys other than close or quit do nothing while help is open.
         assert!(app.on_key(key(KeyCode::Char('2'))).is_empty());
         app.on_key(key(KeyCode::Esc));
@@ -522,5 +891,190 @@ mod tests {
         app.on_key(key(KeyCode::Down));
         app.on_key(key(KeyCode::Char('2')));
         assert_eq!(app.scroll, 0);
+    }
+
+    fn node(byte: u8, label: &str, reachability: Reachability) -> NodeSummary {
+        NodeSummary {
+            id: blueroute_core::NodeId::from_bytes([byte; 16]),
+            name: DisplayName::new(label).unwrap(),
+            reachability,
+            reported: None,
+        }
+    }
+
+    fn network_loaded(in_network: bool, retry: bool) -> Loaded {
+        Loaded {
+            screen: Screen::Network,
+            body: Text::from("network"),
+            facts: Facts {
+                network: Some(NetworkFacts { in_network, retry }),
+                ..Facts::default()
+            },
+        }
+    }
+
+    fn devices_loaded(nodes: Vec<NodeSummary>) -> Loaded {
+        Loaded {
+            screen: Screen::Devices,
+            body: Text::from("devices"),
+            facts: Facts {
+                devices: Some(views::ordered_devices(nodes)),
+                fingerprint: Some("ef".repeat(32)),
+                ..Facts::default()
+            },
+        }
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for ch in text.chars() {
+            app.on_key(key(KeyCode::Char(ch)));
+        }
+    }
+
+    #[test]
+    fn leave_asks_first_then_runs_once_and_reports_how_it_ended() {
+        let mut app = App::default();
+        app.start();
+        app.on_loaded(network_loaded(true, false));
+        assert!(render(&app, 100, 24).contains("l leave"));
+        // Retry is not offered while the link is fine, and create is not offered in a network.
+        app.on_key(key(KeyCode::Char('t')));
+        app.on_key(key(KeyCode::Char('c')));
+        assert_eq!(app.take_action(), None);
+        assert!(app.overlay.is_none());
+
+        app.on_key(key(KeyCode::Char('l')));
+        assert!(render(&app, 100, 24).contains("Leave the network?"));
+        app.on_key(key(KeyCode::Char('n')));
+        assert_eq!(app.take_action(), None);
+        app.on_key(key(KeyCode::Char('l')));
+        app.on_key(key(KeyCode::Char('y')));
+        assert_eq!(app.take_action(), Some(Action::Leave));
+        let text = render(&app, 100, 24);
+        assert!(
+            text.contains("Leaving the network… a password window may open"),
+            "{text}"
+        );
+        // One request at a time.
+        app.on_key(key(KeyCode::Char('l')));
+        assert!(app.overlay.is_none() && app.take_action().is_none());
+
+        let reload = app.on_finished(Finished {
+            outcome: Err("Not allowed. Run: sudo blueroute network leave".to_owned()),
+        });
+        assert_eq!(reload, vec![Screen::Network]);
+        assert!(render(&app, 100, 24).contains("✗ Not allowed"));
+        app.on_key(key(KeyCode::Esc));
+        assert!(!render(&app, 100, 24).contains("Not allowed"));
+    }
+
+    #[test]
+    fn retry_runs_only_when_offered() {
+        let mut app = App::default();
+        app.on_loaded(network_loaded(true, true));
+        assert!(render(&app, 100, 24).contains("t retry"));
+        app.on_key(key(KeyCode::Char('t')));
+        assert_eq!(app.take_action(), Some(Action::Retry));
+    }
+
+    #[test]
+    fn start_a_network_takes_a_checked_name() {
+        let mut app = App::default();
+        app.on_loaded(network_loaded(false, false));
+        app.on_key(key(KeyCode::Char('l')));
+        assert!(app.overlay.is_none(), "nothing to leave");
+        app.on_key(key(KeyCode::Char('c')));
+        assert!(render(&app, 100, 24).contains("Start a network"));
+        // Typed letters go to the name, not to the views or quit.
+        app.on_key(key(KeyCode::Enter));
+        assert!(render(&app, 100, 24).contains("Type a name first"));
+        type_text(&mut app, "  Lab q2x");
+        app.on_key(key(KeyCode::Backspace));
+        assert!(!app.should_quit() && app.screen == Screen::Network);
+        assert!(render(&app, 100, 24).contains("Lab q2█"));
+        app.on_key(key(KeyCode::Enter));
+        assert_eq!(
+            app.take_action(),
+            Some(Action::Create(DisplayName::new("Lab q2").unwrap()))
+        );
+
+        // Esc cancels without a request; names stop at the length limit.
+        let mut app = App::default();
+        app.on_loaded(network_loaded(false, false));
+        app.on_key(key(KeyCode::Char('c')));
+        type_text(&mut app, &"x".repeat(80));
+        let Some(Overlay::Input { text, .. }) = &app.overlay else {
+            panic!("input closed");
+        };
+        assert_eq!(text.chars().count(), DisplayName::MAX_CHARS);
+        app.on_key(key(KeyCode::Esc));
+        assert!(app.overlay.is_none() && app.take_action().is_none());
+    }
+
+    #[test]
+    fn devices_are_selected_with_arrows_and_open_their_details() {
+        let mut app = App::default();
+        app.on_key(key(KeyCode::Char('2')));
+        app.on_loaded(devices_loaded(vec![
+            node(2, "droog3", Reachability::DirectLink),
+            node(1, "kawa", Reachability::Local),
+        ]));
+        let text = render(&app, 100, 24);
+        assert!(
+            text.contains("▸ ● kawa"),
+            "this computer first and selected: {text}"
+        );
+        assert!(text.contains("Enter details"));
+        app.on_key(key(KeyCode::Down));
+        app.on_key(key(KeyCode::Down));
+        assert!(
+            render(&app, 100, 24).contains("▸ ● droog3"),
+            "stops at the last row"
+        );
+        app.on_key(key(KeyCode::Enter));
+        let text = render(&app, 100, 24);
+        assert!(
+            text.contains(" Device ") && text.contains("Device ID"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("e rename   Esc close"),
+            "only this computer can be renamed"
+        );
+        app.on_key(key(KeyCode::Char('e')));
+        assert_eq!(app.overlay, Some(Overlay::Details));
+        app.on_key(key(KeyCode::Esc));
+
+        // A refresh keeps the same device selected even if the order changes.
+        app.on_loaded(devices_loaded(vec![
+            node(1, "kawa", Reachability::Local),
+            node(4, "another", Reachability::DirectLink),
+            node(2, "droog3", Reachability::DirectLink),
+        ]));
+        assert!(render(&app, 100, 24).contains("▸ ● droog3"));
+
+        // This computer's details show its key and rename it from there, prefilled.
+        app.on_key(key(KeyCode::Up));
+        app.on_key(key(KeyCode::Up));
+        app.on_key(key(KeyCode::Enter));
+        let text = render(&app, 120, 30);
+        assert!(
+            text.contains(&"ef".repeat(32)) && text.contains("e rename   Esc close"),
+            "{text}"
+        );
+        app.on_key(key(KeyCode::Char('e')));
+        assert!(render(&app, 100, 24).contains("kawa█"));
+        app.on_key(key(KeyCode::Backspace));
+        type_text(&mut app, "i");
+        app.on_key(key(KeyCode::Enter));
+        assert_eq!(
+            app.take_action(),
+            Some(Action::Rename(DisplayName::new("kawi").unwrap()))
+        );
+        let reload = app.on_finished(Finished {
+            outcome: Ok("Renamed to kawi".to_owned()),
+        });
+        assert_eq!(reload, vec![Screen::Devices, Screen::Network]);
+        assert!(render(&app, 100, 24).contains("✓ Renamed to kawi"));
     }
 }

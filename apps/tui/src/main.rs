@@ -1,13 +1,15 @@
-//! Full-screen, read-only terminal UI over the version-checked daemon client (P11).
+//! Full-screen terminal UI over the version-checked daemon client (P11).
 //!
-//! Three threads: the main thread owns the terminal and handles keys; a loader thread fetches
-//! views so a slow daemon never freezes input; a watcher thread holds a daemon event
-//! subscription (with bounded reconnect backoff) and only reports that something changed. The
-//! UI then re-reads the typed snapshot. No mutation is ever sent.
+//! The main thread owns the terminal and handles keys; a loader thread fetches views so a slow
+//! daemon never freezes input; a watcher thread holds a daemon event subscription (with bounded
+//! reconnect backoff) and only reports that something changed, after which the UI re-reads the
+//! typed snapshot. Each change the user asks for (see `actions`) runs on its own short-lived
+//! thread, one at a time, so a password window never blocks the screen.
 use std::io::{self, IsTerminal};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
+mod actions;
 mod app;
 mod diagnostics;
 mod views;
@@ -39,12 +41,22 @@ impl Screen {
 const UNEXPECTED: &str = "BlueRoute's service gave an unexpected answer";
 const UNEXPECTED_HELP: &str = "Update BlueRoute so the service and this program match.";
 
-async fn fetch_view(screen: Screen) -> Text<'static> {
+async fn fetch_view(screen: Screen) -> app::Loaded {
+    let (body, facts) = fetch(screen).await;
+    app::Loaded {
+        screen,
+        body,
+        facts,
+    }
+}
+
+async fn fetch(screen: Screen) -> (Text<'static>, app::Facts) {
+    let none = app::Facts::default();
     // Open a fresh version-checked client on each navigation/refresh. This
     // recovers after daemon restarts without replaying any privileged action.
     let client = match BlueRouteClient::connect().await {
         Ok(client) => client,
-        Err(error) => return views::offline(error.kind()),
+        Err(error) => return (views::failed(&error), none),
     };
     match screen {
         Screen::Network => match client.status().await {
@@ -62,21 +74,41 @@ async fn fetch_view(screen: Screen) -> Text<'static> {
                     Ok(Response::ClientLink(link)) => link,
                     _ => None,
                 };
-                views::network(&status, &networks, nodes.as_deref(), link.as_ref())
+                let facts = app::Facts {
+                    network: Some(views::network_facts(&status, link.as_ref())),
+                    ..app::Facts::default()
+                };
+                let body = views::network(&status, &networks, nodes.as_deref(), link.as_ref());
+                (body, facts)
             }
-            Err(error) => views::offline(error.kind()),
+            Err(error) => (views::failed(&error), none),
         },
         Screen::Devices => match client.request(&Command::ListNodes).await {
-            Ok(Response::Nodes(nodes)) => views::devices(&nodes),
-            Ok(_) => views::unexpected_or(UNEXPECTED, UNEXPECTED_HELP),
-            Err(error) => views::offline(error.kind()),
+            Ok(Response::Nodes(nodes)) => {
+                // Optional: without diagnostics the details only lack this computer's key.
+                let fingerprint = match client.request(&Command::GetDiagnostics).await {
+                    Ok(Response::Diagnostics(snapshot)) => snapshot.local_control_tls_spki_sha256,
+                    _ => None,
+                };
+                let ordered = views::ordered_devices(nodes);
+                let body = views::devices(&ordered, 0);
+                let facts = app::Facts {
+                    devices: Some(ordered),
+                    fingerprint,
+                    ..app::Facts::default()
+                };
+                (body, facts)
+            }
+            Ok(_) => (views::unexpected_or(UNEXPECTED, UNEXPECTED_HELP), none),
+            Err(error) => (views::failed(&error), none),
         },
         Screen::Diagnostics => match client.request(&Command::GetDiagnostics).await {
-            Ok(Response::Diagnostics(snapshot)) => {
-                views::diagnostics(&diagnostics::format_diagnostics(&snapshot))
-            }
-            Ok(_) => views::unexpected_or(UNEXPECTED, UNEXPECTED_HELP),
-            Err(error) => views::offline(error.kind()),
+            Ok(Response::Diagnostics(snapshot)) => (
+                views::diagnostics(&diagnostics::format_diagnostics(&snapshot)),
+                none,
+            ),
+            Ok(_) => (views::unexpected_or(UNEXPECTED, UNEXPECTED_HELP), none),
+            Err(error) => (views::failed(&error), none),
         },
     }
 }
@@ -88,8 +120,8 @@ fn spawn_loader(results: Sender<app::Loaded>) -> io::Result<Sender<Screen>> {
         .name("blueroute-tui-loader".to_owned())
         .spawn(move || {
             while let Ok(screen) = incoming.recv() {
-                let body = futures_lite::future::block_on(fetch_view(screen));
-                if results.send(app::Loaded { screen, body }).is_err() {
+                let loaded = futures_lite::future::block_on(fetch_view(screen));
+                if results.send(loaded).is_err() {
                     break;
                 }
             }
@@ -105,6 +137,7 @@ fn run(
 ) -> io::Result<()> {
     use ratatui::crossterm::event::{self, Event, KeyEventKind};
 
+    let (finished_sender, finished) = mpsc::channel();
     let mut state = app::App::default();
     for request in state.start() {
         let _ = requests.send(request);
@@ -116,6 +149,13 @@ fn run(
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     for request in state.on_key(key) {
                         let _ = requests.send(request);
+                    }
+                    if let Some(action) = state.take_action()
+                        && let Err(error) = actions::spawn(action, finished_sender.clone())
+                    {
+                        state.on_finished(actions::Finished {
+                            outcome: Err(format!("Could not start the request: {error}")),
+                        });
                     }
                 }
                 // Ratatui redraws at the new size on the next loop.
@@ -130,6 +170,11 @@ fn run(
         }
         while let Ok(result) = loaded.try_recv() {
             state.on_loaded(result);
+        }
+        while let Ok(result) = finished.try_recv() {
+            for request in state.on_finished(result) {
+                let _ = requests.send(request);
+            }
         }
     }
     Ok(())

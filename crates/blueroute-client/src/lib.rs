@@ -959,6 +959,21 @@ impl ClientError {
     }
 }
 
+impl ClientError {
+    /// The daemon's own explanation of a refused method call, if it gave one. It is untrusted
+    /// text for display only (escape it before printing); classify with [`Self::kind`].
+    pub fn remote_message(&self) -> Option<&str> {
+        match self {
+            Self::Bus(zbus::Error::MethodError(_, Some(message), _)) => Some(message.as_str()),
+            Self::Bus(zbus::Error::FDO(error)) => match error.as_ref() {
+                zbus::fdo::Error::Failed(message) => Some(message.as_str()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for ClientError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1003,6 +1018,16 @@ pub const PROJECT_NAME: &str = "BlueRoute";
 #[cfg(test)]
 mod error_class_tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_carries_the_daemons_message_for_display() {
+        let error = ClientError::Bus(zbus::Error::FDO(Box::new(zbus::fdo::Error::Failed(
+            "not in a network".to_owned(),
+        ))));
+        assert_eq!(error.remote_message(), Some("not in a network"));
+        assert_eq!(error.kind(), ClientErrorKind::Operational);
+        assert_eq!(ClientError::OwnerLost.remote_message(), None);
+    }
 
     // QR-QUEUE-07 / QUEUE-3: the receive-order rule at the decision point, which a real broker
     // cannot place deterministically on either side of the final reply. The real-broker tests in
