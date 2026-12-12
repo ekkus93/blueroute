@@ -63,11 +63,46 @@ pub trait ClientLeaveBackend: Send + Sync {
 ///
 /// `retained` is the exact link this process created, when it still has it; `hint` is the
 /// recorded host device path. Either names the host device to look at; neither is trusted alone.
+///
+/// This variant is lenient: it removes the owned state even when no link could be looked at. It
+/// is for callers that settle "unresolved" themselves (package removal, FU-04) and for host
+/// cleanup. A joined client's leave uses [`leave_client_observed`], which does not.
 pub async fn leave_observed(
     backend: &dyn ClientLeaveBackend,
     network: NetworkId,
     retained: Option<&PanAttachment>,
     hint: Option<&PeerHandle>,
+) -> Result<(), CoreError> {
+    teardown(backend, network, retained, hint, false).await
+}
+
+/// Leave of a joined client (BR-06). Like [`leave_observed`], but the ownership proof (the owned
+/// addresses and profiles) is deleted only once the attachment is conclusively known to be gone:
+/// observed absent on a host device BlueZ actually has, or disconnected and then observed gone.
+/// Anything else fails visibly and leaves everything in place for a retry:
+///
+/// * no host device is known (no retained link and no usable record),
+/// * BlueZ cannot be asked, or does not have the host device (a missing object is not "absent"),
+/// * a link to the host is live but cannot be proven to be this network's.
+pub async fn leave_client_observed(
+    backend: &dyn ClientLeaveBackend,
+    network: NetworkId,
+    retained: Option<&PanAttachment>,
+    hint: Option<&PeerHandle>,
+) -> Result<(), CoreError> {
+    teardown(backend, network, retained, hint, true).await
+}
+
+fn inconclusive(message: &'static str) -> CoreError {
+    CoreError::new(ErrorKind::PanFailure, message)
+}
+
+async fn teardown(
+    backend: &dyn ClientLeaveBackend,
+    network: NetworkId,
+    retained: Option<&PanAttachment>,
+    hint: Option<&PeerHandle>,
+    conclusive: bool,
 ) -> Result<(), CoreError> {
     let addresses: Vec<InterfaceAddress> = backend
         .owned_addresses(network)
@@ -85,20 +120,45 @@ pub async fn leave_observed(
     let host = retained
         .and_then(|link| link.peer.clone())
         .or_else(|| hint.cloned());
-    if let Some(host) = host
-        && let Some(live) = backend.observe_panu(host.clone()).await?
-        && live.role == PanRole::Panu
-        && live.peer.as_ref() == Some(&host)
-        && (retained.is_some_and(|expected| &live == expected) || owned.contains(&live.interface))
-    {
-        backend.disconnect_panu(live.clone()).await?;
-        // Keep the ownership proof until the link is observed gone (FU-04, REMOVE-2): a
-        // disconnect that did not take leaves everything in place for a retry.
-        if backend.observe_panu(host).await?.as_ref() == Some(&live) {
-            return Err(CoreError::new(
-                ErrorKind::PanFailure,
-                "the BlueRoute PANU link is still connected after disconnecting it",
-            ));
+    if conclusive && host.is_none() {
+        return Err(inconclusive(
+            "the joined host device is not known, so the BlueRoute PANU link cannot be checked; \
+             leave is not complete",
+        ));
+    }
+    if let Some(host) = host {
+        let live = backend.observe_panu(host.clone()).await?;
+        match live {
+            Some(live)
+                if live.role == PanRole::Panu
+                    && live.peer.as_ref() == Some(&host)
+                    && (retained.is_some_and(|expected| &live == expected)
+                        || owned.contains(&live.interface)) =>
+            {
+                backend.disconnect_panu(live.clone()).await?;
+                // Keep the ownership proof until the link is observed gone (FU-04, REMOVE-2): a
+                // disconnect that did not take leaves everything in place for a retry.
+                if backend.observe_panu(host).await?.as_ref() == Some(&live) {
+                    return Err(CoreError::new(
+                        ErrorKind::PanFailure,
+                        "the BlueRoute PANU link is still connected after disconnecting it",
+                    ));
+                }
+            }
+            Some(_) if conclusive => {
+                return Err(inconclusive(
+                    "a link to the joined host exists but is not provably this network's; \
+                     leave is not complete",
+                ));
+            }
+            // "No link observed" only counts if BlueZ has the host device at all.
+            None if conclusive && !backend.panu_device_present(host).await? => {
+                return Err(inconclusive(
+                    "BlueZ does not show the joined host device, so the BlueRoute PANU link \
+                     cannot be shown to be gone; leave is not complete",
+                ));
+            }
+            _ => {}
         }
     }
 
@@ -444,6 +504,14 @@ mod tests {
         calls: Vec<String>,
         fail_address_removal: bool,
         fail_client_disconnect: bool,
+        /// BlueZ has no object for the host device (renumbered path, no adapter).
+        host_device_missing: bool,
+        /// BlueZ cannot be asked at all.
+        bluez_unavailable: bool,
+    }
+
+    fn unavailable() -> CoreError {
+        CoreError::new(ErrorKind::BluezUnavailable, "injected BlueZ outage")
     }
 
     #[derive(Default)]
@@ -519,11 +587,23 @@ mod tests {
         }
 
         fn panu_device_present(&self, _peer: PeerHandle) -> BackendFuture<'_, bool> {
-            Box::pin(async { Ok(true) })
+            Box::pin(async move {
+                let state = self.0.lock().unwrap();
+                if state.bluez_unavailable {
+                    return Err(unavailable());
+                }
+                Ok(!state.host_device_missing)
+            })
         }
 
         fn observe_panu(&self, _peer: PeerHandle) -> BackendFuture<'_, Option<PanAttachment>> {
-            Box::pin(async move { Ok(self.0.lock().unwrap().panu.clone()) })
+            Box::pin(async move {
+                let state = self.0.lock().unwrap();
+                if state.bluez_unavailable {
+                    return Err(unavailable());
+                }
+                Ok(state.panu.clone())
+            })
         }
 
         fn disconnect_panu(&self, expected: PanAttachment) -> BackendFuture<'_, ()> {
@@ -699,6 +779,149 @@ mod tests {
         run(&fake, None, Some(&host())).unwrap();
         let state = fake.0.lock().unwrap();
         assert!(state.addresses.is_empty() && state.profiles.is_empty() && state.panu.is_none());
+    }
+
+    fn run_client(
+        fake: &Fake,
+        retained: Option<&PanAttachment>,
+        hint: Option<&PeerHandle>,
+    ) -> Result<(), CoreError> {
+        futures_lite::future::block_on(leave_client_observed(fake, net(), retained, hint))
+    }
+
+    /// Owned NetworkManager state (the ownership proof) for a client, with no link yet.
+    fn owned_client_state(state: &mut State) {
+        state.addresses.push(address(net(), "bnep0"));
+        state.profiles.push((net(), iface("bnep0")));
+        state.panu_profiles = vec![net()];
+    }
+
+    /// Nothing was deleted: the proof for a retry is all still there.
+    fn proof_retained(fake: &Fake) {
+        let state = fake.0.lock().unwrap();
+        assert_eq!(state.addresses, [address(net(), "bnep0")]);
+        assert_eq!(state.profiles, [(net(), iface("bnep0"))]);
+        assert_eq!(state.panu_profiles, vec![net()]);
+    }
+
+    #[test]
+    fn br_06_restart_with_no_handle_and_no_host_hint_fails_and_keeps_the_proof() {
+        // Missing or corrupt record both reach leave as "no hint".
+        let fake = Fake::with(|state| {
+            owned_client_state(state);
+            state.panu = Some(attachment("bnep0", PanRole::Panu, Some(host())));
+        });
+        let error = run_client(&fake, None, None).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PanFailure);
+        assert!(fake.calls().is_empty());
+        proof_retained(&fake);
+        assert!(fake.0.lock().unwrap().panu.is_some());
+        // The lenient leave (host cleanup, removal) is unchanged.
+        run(&fake, None, None).unwrap();
+    }
+
+    #[test]
+    fn br_06_a_retained_handle_names_the_host_without_any_record() {
+        let link = attachment("bnep0", PanRole::Panu, Some(host()));
+        let fake = Fake::with(|state| {
+            owned_client_state(state);
+            state.panu = Some(link.clone());
+        });
+        run_client(&fake, Some(&link), None).unwrap();
+        assert_eq!(fake.calls()[0], "disconnect bnep0");
+        assert!(fake.0.lock().unwrap().profiles.is_empty());
+    }
+
+    #[test]
+    fn br_06_a_stale_hint_that_bluez_does_not_have_is_not_proof_of_absence() {
+        let fake = Fake::with(|state| {
+            owned_client_state(state);
+            state.host_device_missing = true;
+        });
+        let error = run_client(&fake, None, Some(&host())).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PanFailure);
+        assert!(fake.calls().is_empty());
+        proof_retained(&fake);
+    }
+
+    #[test]
+    fn br_06_unavailable_bluez_fails_and_is_distinct_from_a_conclusive_absence() {
+        let fake = Fake::with(|state| {
+            owned_client_state(state);
+            state.bluez_unavailable = true;
+        });
+        let error = run_client(&fake, None, Some(&host())).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::BluezUnavailable);
+        assert!(fake.calls().is_empty());
+        proof_retained(&fake);
+        // Once BlueZ answers "present, no link", the very same state is conclusively absent.
+        fake.0.lock().unwrap().bluez_unavailable = false;
+        run_client(&fake, None, Some(&host())).unwrap();
+        assert!(fake.0.lock().unwrap().panu_profiles.is_empty());
+    }
+
+    #[test]
+    fn br_06_a_live_link_without_surviving_networkmanager_proof_is_not_declared_gone() {
+        // The profile and address are gone (partial NetworkManager state), so nothing proves the
+        // live link is ours: it is neither disconnected nor treated as absent.
+        let fake = Fake::with(|state| {
+            state.panu = Some(attachment("bnep0", PanRole::Panu, Some(host())));
+            state.panu_profiles = vec![net()];
+        });
+        let error = run_client(&fake, None, Some(&host())).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PanFailure);
+        assert!(fake.calls().is_empty());
+        assert!(fake.0.lock().unwrap().panu.is_some());
+        assert_eq!(fake.0.lock().unwrap().panu_profiles, vec![net()]);
+    }
+
+    #[test]
+    fn br_06_proven_absent_and_successfully_disconnected_both_complete_and_repeat_cleanly() {
+        // Proven absent: BlueZ has the host and shows no link.
+        let absent = Fake::with(owned_client_state);
+        run_client(&absent, None, Some(&host())).unwrap();
+        assert!(absent.0.lock().unwrap().panu_profiles.is_empty());
+        // Repeated leave finds nothing and still succeeds.
+        run_client(&absent, None, Some(&host())).unwrap();
+        // Disconnected then observed gone.
+        let connected = Fake::with(|state| {
+            owned_client_state(state);
+            state.panu = Some(attachment("bnep0", PanRole::Panu, Some(host())));
+        });
+        run_client(&connected, None, Some(&host())).unwrap();
+        assert_eq!(
+            connected.calls(),
+            [
+                "disconnect bnep0",
+                "remove_address bnep0",
+                "remove_profile bnep0",
+                "remove_panu_profile"
+            ]
+        );
+        run_client(&connected, None, Some(&host())).unwrap();
+    }
+
+    #[test]
+    fn br_06_after_a_partial_teardown_the_retry_still_needs_a_conclusive_observation() {
+        let fake = Fake::with(|state| {
+            owned_client_state(state);
+            state.panu = Some(attachment("bnep0", PanRole::Panu, Some(host())));
+            state.fail_address_removal = true;
+        });
+        run_client(&fake, None, Some(&host())).unwrap_err();
+        proof_retained(&fake);
+        assert!(fake.0.lock().unwrap().panu.is_none());
+        // BlueZ now cannot be asked: the link looks gone, but that is not an observation.
+        {
+            let mut state = fake.0.lock().unwrap();
+            state.fail_address_removal = false;
+            state.bluez_unavailable = true;
+        }
+        run_client(&fake, None, Some(&host())).unwrap_err();
+        proof_retained(&fake);
+        fake.0.lock().unwrap().bluez_unavailable = false;
+        run_client(&fake, None, Some(&host())).unwrap();
+        assert!(fake.0.lock().unwrap().panu_profiles.is_empty());
     }
 
     #[test]

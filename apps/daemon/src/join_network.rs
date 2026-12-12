@@ -18,7 +18,7 @@ use crate::current_network;
 use crate::{
     BluezPeerLocator, ClientRecord, ClientRecordStore, ControlSupervisors, JoinCommitAuthorization,
     JoinControlConfig, PeerLocator, PendingJoinOperations, PinnedControlTlsPeer, SystemClientLeave,
-    SystemClientRuntime, leave_observed, run_join_control,
+    SystemClientRuntime, leave_client_observed, run_join_control,
 };
 
 /// Links this process created, kept only as an optimization (leave and reconnect re-observe).
@@ -1165,7 +1165,7 @@ impl JoinRuntime for LinuxJoinRuntime {
                 .ok()
                 .and_then(|retained| retained.get(&network).cloned());
             let backend = SystemClientLeave::connect().await?;
-            leave_observed(&backend, network, retained.as_ref(), hint.as_ref()).await
+            leave_client_observed(&backend, network, retained.as_ref(), hint.as_ref()).await
         })
     }
 
