@@ -31,7 +31,8 @@ struct Fake {
     hold: bool,
     version_calls: Arc<AtomicUsize>,
     requests: Arc<AtomicUsize>,
-    own: Arc<OnceLock<Connection>>,
+    /// Never this fake's own connection: the object server holds the fake, so that would be a
+    /// reference cycle keeping the connection, and the daemon's name, alive after the test.
     successor: Arc<OnceLock<Connection>>,
     release: Arc<AtomicBool>,
 }
@@ -44,7 +45,6 @@ impl Fake {
             hold,
             version_calls: Arc::default(),
             requests: Arc::default(),
-            own: Arc::default(),
             successor: Arc::default(),
             release: Arc::default(),
         }
@@ -53,10 +53,9 @@ impl Fake {
 
 #[interface(name = "org.blueroute.Service1")]
 impl Fake {
-    async fn version(&self) -> (u16, u16) {
+    async fn version(&self, #[zbus(connection)] own: &Connection) -> (u16, u16) {
         let call = self.version_calls.fetch_add(1, Ordering::SeqCst) + 1;
         if self.handover == Some(call) {
-            let own = self.own.get().expect("own connection is set");
             own.release_name(DBUS_SERVICE_NAME).await.expect("release");
             // Without a successor the name simply has no owner any more.
             if let Some(successor) = self.successor.get() {
@@ -82,14 +81,11 @@ impl Fake {
 }
 
 async fn serve(fake: Fake, owns_name: bool) -> Result<Connection, Box<dyn Error>> {
-    let own = fake.own.clone();
     let mut builder = Builder::session()?;
     if owns_name {
         builder = builder.name(DBUS_SERVICE_NAME)?;
     }
-    let connection = builder.serve_at(DBUS_OBJECT_PATH, fake)?.build().await?;
-    let _ = own.set(connection.clone());
-    Ok(connection)
+    Ok(builder.serve_at(DBUS_OBJECT_PATH, fake)?.build().await?)
 }
 
 async fn emit(connection: &Connection, event: &Event) -> Result<(), Box<dyn Error>> {
@@ -99,6 +95,29 @@ async fn emit(connection: &Connection, event: &Event) -> Result<(), Box<dyn Erro
         .await?;
     Fake::event(interface.signal_emitter(), &encode_event(event)?).await?;
     Ok(())
+}
+
+/// Wait until no earlier test's fake still owns or queues for the daemon's name: a test's
+/// connections can outlive it for a moment, and the next test would then talk to that leftover.
+async fn name_is_free() -> Result<(), Box<dyn Error>> {
+    let bus = Connection::session().await?;
+    let dbus = fdo::DBusProxy::new(&bus).await?;
+    for _ in 0..500 {
+        let name = zbus::names::BusName::try_from(DBUS_SERVICE_NAME)?;
+        if !dbus.name_has_owner(name).await? {
+            return Ok(());
+        }
+        Timer::after(Duration::from_millis(10)).await;
+    }
+    Err("an earlier test's fake still owns the daemon's name after 5 s".into())
+}
+
+/// Close a test's daemon connections before the next test starts. Dropping is not enough: a
+/// fake's handler can still be running, and could hand the name over after the test is gone.
+async fn close(connections: impl IntoIterator<Item = Connection>) {
+    for connection in connections {
+        let _ = connection.close().await;
+    }
 }
 
 /// Sets its flag when dropped, so a held fake reply is released however a test ends.
@@ -120,6 +139,7 @@ fn fu_02_an_event_whose_owner_hands_over_during_its_version_check_is_not_deliver
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
+        name_is_free().await?;
         let a = Fake::new(Some(3), false);
         let successor = a.successor.clone();
         let b_conn = serve(Fake::new(None, false), false).await?;
@@ -139,7 +159,7 @@ fn fu_02_an_event_whose_owner_hands_over_during_its_version_check_is_not_deliver
             Some(Err(blueroute_client::ClientError::OwnerLost)) => {}
             other => panic!("A's obsolete event was not retired: {other:?}"),
         }
-        drop((a_conn, b_conn));
+        close([a_conn, b_conn]).await;
         Ok(())
     })
 }
@@ -152,6 +172,7 @@ fn fu_02_owner_loss_is_reported_while_the_events_version_reply_is_held()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
+        name_is_free().await?;
         let a = Fake::new(Some(3), true);
         let _release = ReleaseOnDrop(a.release.clone());
         let release = a.release.clone();
@@ -185,7 +206,7 @@ fn fu_02_owner_loss_is_reported_while_the_events_version_reply_is_held()
             !matches!(later, Some(Ok(_))),
             "a retired subscription delivered: {later:?}"
         );
-        drop((a_conn, b_conn));
+        close([a_conn, b_conn]).await;
         Ok(())
     })
 }
@@ -206,6 +227,7 @@ fn fu_02_an_incompatible_successor_after_an_event_time_handover_is_never_used()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
+        name_is_free().await?;
         let a = Fake::new(Some(3), false);
         let successor = a.successor.clone();
         let mut incompatible = Fake::new(None, false);
@@ -228,7 +250,7 @@ fn fu_02_an_incompatible_successor_after_an_event_time_handover_is_never_used()
             .await;
         assert!(refused.is_err(), "{refused:?}");
         assert_eq!(b_requests.load(Ordering::SeqCst), 0);
-        drop((a_conn, b_conn));
+        close([a_conn, b_conn]).await;
         Ok(())
     })
 }
@@ -241,6 +263,7 @@ fn fu_02_an_owner_leaving_with_no_successor_during_validation_is_reported()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
+        name_is_free().await?;
         let a = Fake::new(Some(3), true); // no successor; the reply is held
         let _release = ReleaseOnDrop(a.release.clone());
         let a_conn = serve(a, true).await?;
@@ -251,7 +274,7 @@ fn fu_02_an_owner_leaving_with_no_successor_during_validation_is_reported()
             within(Duration::from_secs(2), events.next_change()).await,
             Some(Err(blueroute_client::ClientError::OwnerLost))
         ));
-        drop(a_conn);
+        close([a_conn]).await;
         Ok(())
     })
 }
@@ -264,6 +287,7 @@ fn fu_02_an_interrupted_wait_loses_nothing_and_a_fresh_subscription_follows_b()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
+        name_is_free().await?;
         let a_conn = serve(Fake::new(None, false), true).await?;
         let b_conn = serve(Fake::new(None, false), false).await?;
         let client = BlueRouteClient::from_connection(Connection::session().await?).await?;
@@ -296,7 +320,7 @@ fn fu_02_an_interrupted_wait_loses_nothing_and_a_fresh_subscription_follows_b()
                 HealthLevel::Degraded
             ))))
         ));
-        drop((a_conn, b_conn));
+        close([a_conn, b_conn]).await;
         Ok(())
     })
 }
@@ -310,6 +334,7 @@ fn fu_02_the_shared_watcher_moves_to_b_after_an_event_time_handover() -> Result<
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
+        name_is_free().await?;
         // Watcher connect = Version 1, subscribe = 2, A's event check = 3.
         let a = Fake::new(Some(3), false);
         let successor = a.successor.clone();
@@ -370,7 +395,7 @@ fn fu_02_the_shared_watcher_moves_to_b_after_an_event_time_handover() -> Result<
             scenario,
         )
         .await?;
-        drop((a_conn, b_conn));
+        close([a_conn, b_conn]).await;
         Ok(())
     })
 }

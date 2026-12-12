@@ -47,7 +47,8 @@ struct Fake {
     act: Act,
     version_calls: Arc<AtomicUsize>,
     requests: Arc<AtomicUsize>,
-    own: Arc<OnceLock<Connection>>,
+    /// Never this fake's own connection: the object server holds the fake, so that would be a
+    /// reference cycle keeping the connection, and the daemon's name, alive after the test.
     successor: Arc<OnceLock<Connection>>,
 }
 
@@ -58,7 +59,6 @@ impl Fake {
             act,
             version_calls: Arc::default(),
             requests: Arc::default(),
-            own: Arc::default(),
             successor: Arc::default(),
         }
     }
@@ -66,11 +66,10 @@ impl Fake {
 
 #[interface(name = "org.blueroute.Service1")]
 impl Fake {
-    async fn version(&self) -> (u16, u16) {
+    async fn version(&self, #[zbus(connection)] own: &Connection) -> (u16, u16) {
         let call = self.version_calls.fetch_add(1, Ordering::SeqCst) + 1;
         match self.act {
             Act::HandOverOnVersion(on) if on == call => {
-                let own = self.own.get().expect("own connection is set");
                 let successor = self.successor.get().expect("successor connection is set");
                 own.release_name(DBUS_SERVICE_NAME).await.expect("release");
                 successor
@@ -79,8 +78,7 @@ impl Fake {
                     .expect("successor takes the name");
             }
             Act::VanishOnVersion(on) if on == call => {
-                let own = self.own.get().expect("own connection is set").clone();
-                let _ = own.close().await;
+                let _ = own.clone().close().await;
             }
             _ => {}
         }
@@ -106,14 +104,35 @@ async fn serve(
 ) -> Result<(Connection, Arc<AtomicUsize>, Arc<AtomicUsize>), Box<dyn Error>> {
     let requests = fake.requests.clone();
     let version_calls = fake.version_calls.clone();
-    let own = fake.own.clone();
     let mut builder = Builder::session()?;
     if owns_name {
         builder = builder.name(DBUS_SERVICE_NAME)?;
     }
     let connection = builder.serve_at(DBUS_OBJECT_PATH, fake)?.build().await?;
-    let _ = own.set(connection.clone());
     Ok((connection, requests, version_calls))
+}
+
+/// Wait until no earlier test's fake still owns the daemon's name: a test's connections can
+/// outlive it for a moment, and the next test would then talk to that leftover.
+async fn name_is_free() -> Result<(), Box<dyn Error>> {
+    let bus = Connection::session().await?;
+    let dbus = fdo::DBusProxy::new(&bus).await?;
+    for _ in 0..500 {
+        let name = zbus::names::BusName::try_from(DBUS_SERVICE_NAME)?;
+        if !dbus.name_has_owner(name).await? {
+            return Ok(());
+        }
+        Timer::after(Duration::from_millis(10)).await;
+    }
+    Err("an earlier test's fake still owns the daemon's name after 5 s".into())
+}
+
+/// Close a test's daemon connections before the next test starts. Dropping is not enough: a
+/// fake's handler can still be running, and could hand the name over after the test is gone.
+async fn close(connections: impl IntoIterator<Item = Connection>) {
+    for connection in connections {
+        let _ = connection.close().await;
+    }
 }
 
 fn create() -> Command {
@@ -139,6 +158,7 @@ fn cr_f8_incompatible_replacement_during_version_check_receives_no_command()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
+        name_is_free().await?;
         // Call 1 is the connect-time check; call 2 is the check right before the command.
         let a = Fake::new(COMPATIBLE, Act::HandOverOnVersion(2));
         let successor = a.successor.clone();
@@ -158,7 +178,7 @@ fn cr_f8_incompatible_replacement_during_version_check_receives_no_command()
         // that was validated, is allowed. It must not migrate to B.
         assert_eq!(a_requests.load(Ordering::SeqCst), 1);
         assert!(outcome.is_ok(), "{outcome:?}");
-        drop((a_conn, b_conn));
+        close([a_conn, b_conn]).await;
         Ok(())
     })
 }
@@ -171,6 +191,7 @@ fn cr_f8_after_a_compatible_replacement_the_next_command_goes_to_the_new_owner()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
+        name_is_free().await?;
         let (a_conn, a_requests, _) = serve(Fake::new(COMPATIBLE, Act::Nothing), true).await?;
         let (b_conn, b_requests, _) = serve(Fake::new(COMPATIBLE, Act::Nothing), false).await?;
         let client = BlueRouteClient::from_connection(Connection::session().await?).await?;
@@ -179,11 +200,12 @@ fn cr_f8_after_a_compatible_replacement_the_next_command_goes_to_the_new_owner()
 
         // A is fully replaced by a compatible B between operations.
         a_conn.release_name(DBUS_SERVICE_NAME).await?;
-        drop(a_conn);
+        close([a_conn]).await;
         b_conn.request_name(DBUS_SERVICE_NAME).await?;
         client.request(&create()).await?;
         assert_eq!(b_requests.load(Ordering::SeqCst), 1);
         assert_eq!(a_requests.load(Ordering::SeqCst), 1);
+        close([b_conn]).await;
         Ok(())
     })
 }
@@ -196,6 +218,7 @@ fn cr_f8_an_owner_vanishing_before_dispatch_fails_closed_and_reaches_no_one()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
+        name_is_free().await?;
         let a = Fake::new(COMPATIBLE, Act::VanishOnVersion(2));
         let (a_conn, a_requests, _) = serve(a, true).await?;
         let client = BlueRouteClient::from_connection(Connection::session().await?).await?;
@@ -203,7 +226,7 @@ fn cr_f8_an_owner_vanishing_before_dispatch_fails_closed_and_reaches_no_one()
         let error = outcome.expect_err("a vanished owner cannot accept the command");
         assert_eq!(error.kind(), ClientErrorKind::Unavailable, "{error}");
         assert_eq!(a_requests.load(Ordering::SeqCst), 0);
-        drop(a_conn);
+        close([a_conn]).await;
         Ok(())
     })
 }
@@ -215,6 +238,7 @@ fn cr_f8_a_lost_reply_is_reported_and_never_replayed() -> Result<(), Box<dyn Err
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
+        name_is_free().await?;
         let (a_conn, a_requests, _) =
             serve(Fake::new(COMPATIBLE, Act::NeverReplyOnRequest), true).await?;
         // A compatible successor is ready, so a blind retry would have somewhere to go.
@@ -247,7 +271,7 @@ fn cr_f8_a_lost_reply_is_reported_and_never_replayed() -> Result<(), Box<dyn Err
             0,
             "never replayed elsewhere"
         );
-        drop((a_conn, b_conn));
+        close([a_conn, b_conn]).await;
         Ok(())
     })
 }
@@ -259,6 +283,7 @@ fn cr_f8_a_subscription_never_delivers_a_replacement_owners_events() -> Result<(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
+        name_is_free().await?;
         let (a_conn, _, _) = serve(Fake::new(COMPATIBLE, Act::Nothing), true).await?;
         let (b_conn, _, _) = serve(Fake::new(COMPATIBLE, Act::Nothing), false).await?;
         let client = BlueRouteClient::from_connection(Connection::session().await?).await?;
@@ -285,7 +310,7 @@ fn cr_f8_a_subscription_never_delivers_a_replacement_owners_events() -> Result<(
             ),
             other => panic!("expected the subscription to end with OwnerLost, got {other:?}"),
         }
-        drop((a_conn, b_conn));
+        close([a_conn, b_conn]).await;
         Ok(())
     })
 }
@@ -297,6 +322,7 @@ fn cr_f2_an_owner_change_during_subscription_setup_is_not_missed() -> Result<(),
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
+        name_is_free().await?;
         // Call 1 is the connect-time check; call 2 is the check inside events(), after the
         // owner was resolved and before the subscription is returned. A hands over right there.
         let a = Fake::new(COMPATIBLE, Act::HandOverOnVersion(2));
@@ -317,7 +343,7 @@ fn cr_f2_an_owner_change_during_subscription_setup_is_not_missed() -> Result<(),
             Some(Err(blueroute_client::ClientError::OwnerLost)) => {}
             other => panic!("the handover during setup was missed: {other:?}"),
         }
-        drop((a_conn, b_conn));
+        close([a_conn, b_conn]).await;
         Ok(())
     })
 }
