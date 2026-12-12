@@ -111,10 +111,39 @@ pub async fn authorize_command(
     if result.0 {
         Ok(())
     } else {
-        Err(fdo::Error::AccessDenied(format!(
-            "authorization denied for BlueRoute operation {}",
-            command_operation(command)
+        Err(fdo::Error::AccessDenied(denial_message(
+            command, result.1, &result.2,
         )))
+    }
+}
+
+/// Why PolicyKit said no, in words a front end can show as they are (display only: clients
+/// classify by the error name). PolicyKit reports a closed password prompt as
+/// `polkit.dismissed`; a refusal that still needed a password means no prompt could be shown;
+/// any other refusal means this session may not make changes at all, which is what a remote
+/// desktop or SSH session gets under the shipped `allow_any=no` policy.
+fn denial_message(
+    command: &Command,
+    is_challenge: bool,
+    details: &HashMap<String, String>,
+) -> String {
+    let operation = command_operation(command);
+    if details.get("polkit.dismissed").map(String::as_str) == Some("true") {
+        format!(
+            "authorization dismissed for BlueRoute operation {operation}: the password prompt \
+             was closed, so nothing was changed"
+        )
+    } else if is_challenge {
+        format!(
+            "authorization denied for BlueRoute operation {operation}: an administrator \
+             password is needed, but no password prompt could be shown here"
+        )
+    } else {
+        format!(
+            "authorization denied for BlueRoute operation {operation}: this session may not \
+             make BlueRoute changes (remote desktop and SSH sessions may not); run it as an \
+             administrator instead"
+        )
     }
 }
 
@@ -130,6 +159,19 @@ mod tests {
     use blueroute_core::{DisplayName, NetworkId, NodeId};
 
     use super::*;
+
+    #[test]
+    fn a_refusal_says_whether_the_prompt_was_closed_missing_or_not_allowed() {
+        let mut dismissed = HashMap::new();
+        dismissed.insert("polkit.dismissed".to_owned(), "true".to_owned());
+        let text = denial_message(&Command::LeaveNetwork, true, &dismissed);
+        assert!(text.contains("leave_network") && text.contains("prompt was closed"));
+        let text = denial_message(&Command::LeaveNetwork, true, &HashMap::new());
+        assert!(text.contains("no password prompt could be shown"), "{text}");
+        let text = denial_message(&Command::RetryClientReconnect, false, &HashMap::new());
+        assert!(text.contains("remote desktop and SSH") && text.contains("administrator"));
+        assert!(text.starts_with("authorization denied for BlueRoute operation"));
+    }
 
     #[test]
     fn command_policy_is_explicit_for_every_current_operation() {

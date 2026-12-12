@@ -83,9 +83,11 @@ fn run(
                     if let Some(action) = state.take_action()
                         && let Err(error) = actions::spawn(action, finished_sender.clone())
                     {
-                        reload(state.on_finished(actions::Finished::failed(format!(
-                            "Could not start the request: {error}"
-                        ))));
+                        reload(state.on_finished(actions::Finished::failed(
+                            "Could not start the request",
+                            "The program could not start a worker thread",
+                            &error.to_string(),
+                        )));
                     }
                 }
                 // Ratatui redraws at the new size on the next loop.

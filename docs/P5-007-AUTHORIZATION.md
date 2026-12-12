@@ -2,7 +2,7 @@
 
 P5-007 defines the local privilege boundary between unprivileged BlueRoute front ends and the root-run `blueroute-daemon`.
 
-The architectural invariant is unchanged: **CLI, TUI, and desktop processes are not run as root**. They communicate with the system daemon over the versioned system D-Bus API. The daemon is the only process that owns privileged Linux networking state.
+The architectural invariant is unchanged: **CLI, TUI, and desktop processes are designed to run unprivileged and never raise their own privileges**. They communicate with the system daemon over the versioned system D-Bus API. The daemon is the only process that owns privileged Linux networking state.
 
 ## D-Bus boundary
 
@@ -68,6 +68,12 @@ The daemon passes PolicyKit's `AllowUserInteraction` flag because normal mutatio
 
 Malformed protocol payloads fail with `InvalidArgs` before authorization. This avoids prompting for data that cannot become a valid command.
 
+## Remote sessions (maintainer decision, 2026-12-11)
+
+The shipped policy is `allow_any=no`, `allow_inactive=auth_admin`, `allow_active=auth_admin_keep`. A remote desktop or SSH session, or a terminal started outside the desktop session, is neither active nor inactive at a local seat, so PolicyKit refuses its changes at once with no password window. That is intended and is not loosened. In those sessions the documented route is for an administrator to run the front end as root by hand (`sudo blueroute …` or `sudo blueroute-tui`): PolicyKit allows root, and the daemon still applies every other check. No front end does this itself.
+
+A refusal's `AccessDenied` message says which case happened, for display only (clients still classify by the error name): the password prompt was closed (`polkit.dismissed`), a password was needed but no prompt could be shown (a challenge with no agent), or this session may not make changes (any other refusal).
+
 ## Fail-closed behavior
 
 Mutating requests fail with D-Bus `AccessDenied` when:
@@ -80,7 +86,7 @@ Mutating requests fail with D-Bus `AccessDenied` when:
 There is deliberately **no** fallback that:
 
 - treats all local users as trusted;
-- runs a frontend with `sudo`;
+- runs a frontend with `sudo` on the user's behalf (an administrator may still start one as root by hand; see below);
 - shells out to `pkexec`/`sudo` from the daemon;
 - performs the mutation first and reports authorization afterward;
 - silently skips authorization when PolicyKit is unavailable.

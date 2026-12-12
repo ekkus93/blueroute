@@ -15,7 +15,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Tabs, Wrap};
 
 use crate::Screen;
-use crate::actions::{Action, Finished};
+use crate::actions::{Action, Finished, Problem};
 use crate::pages::{
     self, ACCENT, BAD, GOOD, MUTED, Page, PageContext, Target, WARN, device_details,
 };
@@ -70,6 +70,8 @@ impl Purpose {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Overlay {
     Help,
+    /// A request that did not happen, and why; it stays until closed.
+    Problem(Problem),
     Details(NodeId),
     ConfirmLeave,
     Input {
@@ -403,6 +405,10 @@ impl App {
     /// Handle a key while a window is open; returns the window to keep open, if any.
     fn on_overlay_key(&mut self, overlay: Overlay, key: KeyEvent) -> Option<Overlay> {
         match overlay {
+            Overlay::Problem(_) => match key.code {
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char(' ' | 'q') => None,
+                _ => Some(overlay),
+            },
             Overlay::Help | Overlay::Details(_) => match key.code {
                 KeyCode::Char('q') => {
                     self.quit = true;
@@ -503,7 +509,11 @@ impl App {
         }
         self.status = Some(match finished.outcome {
             Ok(text) => Status::Done(text),
-            Err(text) => Status::Failed(text),
+            Err(problem) => {
+                let line = format!("{}: {}", problem.heading, problem.title);
+                self.overlay = Some(Overlay::Problem(problem));
+                Status::Failed(line)
+            }
         });
         self.request()
     }
@@ -770,6 +780,24 @@ fn buttons(cancel: &str, confirm: Option<&str>) -> Line<'static> {
 
 fn draw_overlay(frame: &mut Frame, app: &App, overlay: &Overlay, area: Rect) {
     let (title, lines, width) = match overlay {
+        Overlay::Problem(problem) => {
+            let mut lines = vec![
+                Line::from(Span::styled(
+                    problem.title.clone(),
+                    Style::new().fg(BAD).add_modifier(Modifier::BOLD),
+                )),
+                Line::default(),
+            ];
+            lines.extend(
+                problem
+                    .help
+                    .split('\n')
+                    .map(|part| Line::from(part.to_owned())),
+            );
+            lines.push(Line::default());
+            lines.push(buttons("Close", None));
+            (format!(" {} ", problem.heading), lines, 72)
+        }
         Overlay::Help => {
             let mut lines: Vec<Line> = vec![Line::from(about(app.screen)), Line::default()];
             lines.extend(KEYS_HELP.iter().map(|(key, action)| {
@@ -952,9 +980,22 @@ mod tests {
         app.on_key(key(KeyCode::Char('l')));
         assert!(app.overlay.is_none() && app.take_action().is_none());
         app.on_finished(Finished::failed(
-            "Not allowed. Run: sudo blueroute network leave".to_owned(),
+            "Could not leave the network",
+            "Not allowed",
+            "Run the app as an administrator with `sudo blueroute-tui`.",
         ));
-        assert!(render(&app, 100, 24).contains("✗ Not allowed"));
+        // The reason stays in a window until it is closed, then in the status line.
+        let text = render(&app, 100, 24);
+        assert!(text.contains(" Could not leave the network "), "{text}");
+        assert!(text.contains("sudo blueroute-tui") && text.contains("[ Close ]"));
+        assert!(
+            !app.on_key(key(KeyCode::Char('2'))),
+            "the window takes the keys"
+        );
+        app.on_key(key(KeyCode::Enter));
+        let text = render(&app, 100, 24);
+        assert!(!text.contains("[ Close ]"));
+        assert!(text.contains("✗ Could not leave the network: Not allowed"));
         app.on_key(key(KeyCode::Esc));
         assert!(!render(&app, 100, 24).contains("Not allowed"));
     }

@@ -17,7 +17,7 @@ use blueroute_protocol::{Command, Response};
 use crate::diagnostics::safe_field;
 
 /// Longest daemon message shown in the status line.
-const MAX_REASON: usize = 120;
+const MAX_REASON: usize = 300;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Action {
@@ -30,18 +30,33 @@ pub(crate) enum Action {
     SaveBundle(PathBuf),
 }
 
-/// How a request ended, as one line for the status bar.
+/// Why a request did not happen: shown in a window that stays until it is closed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Problem {
+    /// What could not be done, for example "Could not leave the network".
+    pub(crate) heading: String,
+    /// Why, in a few words.
+    pub(crate) title: String,
+    /// What to do about it.
+    pub(crate) help: String,
+}
+
+/// How a request ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Finished {
-    pub(crate) outcome: Result<String, String>,
+    pub(crate) outcome: Result<String, Problem>,
     /// Where a support bundle was written.
     pub(crate) saved: Option<PathBuf>,
 }
 
 impl Finished {
-    pub(crate) fn failed(text: String) -> Self {
+    pub(crate) fn failed(heading: &str, title: &str, help: &str) -> Self {
         Self {
-            outcome: Err(text),
+            outcome: Err(Problem {
+                heading: heading.to_owned(),
+                title: title.to_owned(),
+                help: help.to_owned(),
+            }),
             saved: None,
         }
     }
@@ -103,27 +118,73 @@ impl Action {
         }
     }
 
-    fn failure(&self, kind: ClientErrorKind, reason: Option<String>) -> String {
+    /// What could not be done, as the heading of the problem window.
+    pub(crate) fn heading(&self) -> &'static str {
+        match self {
+            Self::Create(_) => "Could not start the network",
+            Self::Leave(_) => "Could not leave the network",
+            Self::Retry => "Could not try connecting again",
+            Self::Rename(_) => "Could not rename this computer",
+            Self::SaveBundle(_) => "Could not save the support bundle",
+        }
+    }
+
+    fn failure(&self, kind: ClientErrorKind, reason: Option<String>) -> Finished {
+        let heading = self.heading();
         match kind {
-            ClientErrorKind::Authorization => format!(
-                "Not allowed. Cancelled the password window? Try again. No window (e.g. over \
-                 SSH)? Run: {}",
-                self.shell()
+            ClientErrorKind::Authorization => {
+                // The daemon's words say whether the prompt was closed, could not be shown, or
+                // this session may not make changes; they are shown, never interpreted.
+                let said = reason.map_or_else(String::new, |reason| {
+                    format!("BlueRoute said: {reason}.\n\n")
+                });
+                Finished::failed(
+                    heading,
+                    "Not allowed",
+                    &format!(
+                        "{said}If you closed the password window, try again. In a remote desktop \
+                         or SSH session no password window can open: quit and run the app as an \
+                         administrator with `sudo blueroute-tui`, or make just this change with \
+                         `{}`.",
+                        self.shell()
+                    ),
+                )
+            }
+            ClientErrorKind::Unavailable => Finished::failed(
+                heading,
+                "BlueRoute's background service did not answer",
+                "Nothing was changed. Start the BlueRoute service, then try again.",
             ),
-            ClientErrorKind::Unavailable => {
-                "BlueRoute's background service did not answer; nothing was changed".to_owned()
-            }
-            ClientErrorKind::AddressConflict => "This network's addresses are already in use on \
-                                                 this computer, for example by a VPN"
-                .to_owned(),
-            ClientErrorKind::Unsupported => "This computer does not support that yet".to_owned(),
-            ClientErrorKind::PeerAuthentication => {
-                "The other computer could not be verified".to_owned()
-            }
-            ClientErrorKind::Operational => match reason {
-                Some(reason) => format!("Something went wrong: {reason}"),
-                None => "Something went wrong. Try again in a moment".to_owned(),
-            },
+            ClientErrorKind::AddressConflict => Finished::failed(
+                heading,
+                "This network's addresses are already in use on this computer",
+                "Another connection here, such as a VPN or a virtual machine network, uses the \
+                 same private address range. Disconnect or change that connection, then try \
+                 again. BlueRoute never changes connections it does not own.",
+            ),
+            ClientErrorKind::Unsupported => Finished::failed(
+                heading,
+                "This computer does not support that yet",
+                "Open the technical details on the Diagnose page to see what is missing.",
+            ),
+            ClientErrorKind::PeerAuthentication => Finished::failed(
+                heading,
+                "The other computer could not be verified",
+                "Its security key did not match the one recorded for it, or it has not accepted \
+                 this computer. Check the key on both computers, then try again.",
+            ),
+            ClientErrorKind::Operational => Finished::failed(
+                heading,
+                "Something went wrong",
+                &reason.map_or_else(
+                    || {
+                        "Try again in a moment. If it keeps happening, check the BlueRoute \
+                         service logs."
+                            .to_owned()
+                    },
+                    |reason| format!("BlueRoute said: {reason}."),
+                ),
+            ),
         }
     }
 }
@@ -143,7 +204,9 @@ async fn perform(action: &Action) -> Finished {
     if let Action::SaveBundle(folder) = action {
         let Ok(client) = client else {
             return Finished::failed(
-                "BlueRoute's background service did not answer; nothing was saved".to_owned(),
+                action.heading(),
+                "BlueRoute's background service did not answer",
+                "Nothing was saved. Start the BlueRoute service, then try again.",
             );
         };
         let bundle = collect_redacted(&client, "blueroute-tui", env!("CARGO_PKG_VERSION")).await;
@@ -153,14 +216,14 @@ async fn perform(action: &Action) -> Finished {
                 saved: Some(path),
             },
             Err(_) => Finished::failed(
-                "The support bundle could not be saved. Check that the folder exists and has \
-                 free space"
-                    .to_owned(),
+                action.heading(),
+                "The file could not be written",
+                "Check that your Downloads folder exists and has free space, then try again.",
             ),
         };
     }
     let Some(command) = action.command() else {
-        return Finished::failed("Nothing to do".to_owned());
+        return Finished::failed(action.heading(), "Nothing to do", "");
     };
     let result = match client {
         Ok(client) => client.request(&command).await,
@@ -171,8 +234,13 @@ async fn perform(action: &Action) -> Finished {
             outcome: Ok(action.done()),
             saved: None,
         },
-        Ok(_) => Finished::failed("BlueRoute's service gave an unexpected answer".to_owned()),
-        Err(error) => Finished::failed(action.failure(error.kind(), reason(&error))),
+        Ok(_) => Finished::failed(
+            action.heading(),
+            "BlueRoute's service gave an unexpected answer",
+            "The app and the background service may be different versions. Update both to the \
+             same version.",
+        ),
+        Err(error) => action.failure(error.kind(), reason(&error)),
     }
 }
 
@@ -215,8 +283,12 @@ mod tests {
         assert_eq!(Action::SaveBundle(PathBuf::from("/tmp")).command(), None);
     }
 
+    fn problem(finished: Finished) -> Problem {
+        finished.outcome.unwrap_err()
+    }
+
     #[test]
-    fn wording_matches_the_desktop_app_and_a_refusal_names_the_sudo_command() {
+    fn wording_matches_the_desktop_app_and_a_refusal_explains_what_to_do() {
         assert_eq!(
             Action::Create(named("Lab")).done(),
             "The network “Lab” was created."
@@ -226,18 +298,40 @@ mod tests {
             Action::Rename(named("kawa")).done(),
             "This computer is now “kawa”."
         );
-        let text = Action::Leave("Rig".to_owned()).failure(ClientErrorKind::Authorization, None);
-        assert!(text.contains("sudo blueroute network leave"), "{text}");
-        let text = Action::Rename(named("Bob's PC")).failure(ClientErrorKind::Authorization, None);
-        assert!(
-            text.contains("sudo blueroute node set-name 'Bobs PC'"),
-            "{text}"
+        let refused = problem(
+            Action::Leave("Rig".to_owned()).failure(
+                ClientErrorKind::Authorization,
+                Some(
+                    "authorization denied for BlueRoute operation leave_network: this session may \
+                  not make BlueRoute changes"
+                        .to_owned(),
+                ),
+            ),
         );
-        let text = Action::Retry.failure(
+        assert_eq!(refused.heading, "Could not leave the network");
+        assert_eq!(refused.title, "Not allowed");
+        assert!(
+            refused
+                .help
+                .contains("BlueRoute said: authorization denied"),
+            "{refused:?}"
+        );
+        assert!(refused.help.contains("sudo blueroute-tui"));
+        assert!(refused.help.contains("sudo blueroute network leave"));
+        let refused = problem(
+            Action::Rename(named("Bob's PC")).failure(ClientErrorKind::Authorization, None),
+        );
+        assert!(refused.help.starts_with("If you closed"), "{refused:?}");
+        assert!(
+            refused
+                .help
+                .contains("sudo blueroute node set-name 'Bobs PC'")
+        );
+        let failed = problem(Action::Retry.failure(
             ClientErrorKind::Operational,
             Some("not a joined client".to_owned()),
-        );
-        assert!(text.ends_with("not a joined client"));
+        ));
+        assert_eq!(failed.help, "BlueRoute said: not a joined client.");
         assert!(Action::Retry.progress().contains("password window"));
         assert!(
             !Action::SaveBundle(PathBuf::new())

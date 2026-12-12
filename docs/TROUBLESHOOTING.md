@@ -54,7 +54,13 @@ The joining computer's Bluetooth record of the host was made before the host sta
 
 ### Permission denied
 
-Mutating daemon operations require system authorization. Retry through the supported CLI so the PolicyKit authorization path can run. Read-only commands should not require elevated privileges. Do not run the CLI with `sudo` as a workaround; it can hide the authorization problem and does not replace daemon policy.
+Changes (start, leave, rename, retry and the rest) need system authorization through PolicyKit; reading status never does. The refusal says which of three things happened:
+
+- **"the password prompt was closed"**: you cancelled the password window. Try again.
+- **"no password prompt could be shown here"**: a password is needed but no password window is running for your session. Start one (most desktops do) or use the next route.
+- **"this session may not make BlueRoute changes"**: the shipped policy lets only a local, active desktop session ask for a password. Remote desktop (for example xrdp) and SSH sessions, and terminals started outside the desktop session, are refused straight away, with no window.
+
+In the last two cases, run the change as an administrator: `sudo blueroute …` for one command, or `sudo blueroute-tui` for the terminal app. Requests from root are allowed without a prompt and the daemon still applies all its other checks. Do not loosen the PolicyKit policy to let remote sessions make changes.
 
 ### The daemon is unavailable or reports unsupported capability
 
