@@ -5,7 +5,7 @@
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use blueroute_protocol::support_bundle::{SUPPORT_BUNDLE_FORMAT, redact};
@@ -97,6 +97,32 @@ pub fn write_new(path: &Path, bundle: &Value) -> io::Result<()> {
         .open(path)?;
     file.write_all(text.as_bytes())?;
     file.write_all(b"\n")
+}
+
+/// How many numbered names `save_new_in` tries before giving up.
+const SAVE_NAME_ATTEMPTS: u32 = 100;
+
+/// Write `bundle` to a new owner-only file in `directory`, named by `timestamped_file_name`. An
+/// existing file is never replaced; a number is added to the name instead. Returns the path.
+pub fn save_new_in(directory: &Path, bundle: &Value, now: SystemTime) -> io::Result<PathBuf> {
+    let name = timestamped_file_name(now);
+    let stem = name.trim_end_matches(".json");
+    for attempt in 1..=SAVE_NAME_ATTEMPTS {
+        let path = if attempt == 1 {
+            directory.join(&name)
+        } else {
+            directory.join(format!("{stem}-{attempt}.json"))
+        };
+        match write_new(&path, bundle) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "every support bundle name in this folder is taken",
+    ))
 }
 
 /// A file name that sorts by time, in UTC and saying so (a local clock may read differently):

@@ -1,8 +1,9 @@
-//! First-run capability explanation for the future desktop UI.
-//! The platform check never guesses that a missing observation is a working radio.
+//! First-run readiness shared by the desktop app and the TUI: what this computer needs before it
+//! can start or join a network. It never guesses that a missing observation is a working radio.
 use blueroute_core::{HealthLevel, NetworkBackend, NodeCapabilities};
-use blueroute_protocol::DaemonStatus;
 use serde::Serialize;
+
+use crate::DaemonStatus;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -140,8 +141,8 @@ impl PlatformCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ApiVersion;
     use blueroute_core::{CapabilitySource, NetworkId, NodeId, Sourced};
-    use blueroute_protocol::ApiVersion;
 
     fn status() -> DaemonStatus {
         DaemonStatus {

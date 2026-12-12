@@ -5,6 +5,7 @@ pub mod control_io;
 pub mod control_stream;
 pub mod handshake;
 pub mod peer_pin;
+pub mod platform_check;
 pub mod session;
 pub mod session_activity;
 pub mod session_stream;
