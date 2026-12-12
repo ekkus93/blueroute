@@ -61,7 +61,7 @@ pub(crate) struct Page {
 
 // --- badges and wording -------------------------------------------------------------------
 
-pub(crate) fn health_text(health: HealthLevel) -> &'static str {
+fn health_text(health: HealthLevel) -> &'static str {
     match health {
         HealthLevel::Healthy => "Working well",
         HealthLevel::Degraded => "Working, with problems",
@@ -78,7 +78,7 @@ fn health_color(health: HealthLevel) -> Color {
     }
 }
 
-pub(crate) fn reachability_text(reachability: Reachability) -> &'static str {
+fn reachability_text(reachability: Reachability) -> &'static str {
     match reachability {
         Reachability::Local => "This computer",
         Reachability::DirectLink => "Connected directly",
@@ -97,7 +97,7 @@ fn reachability_color(reachability: Reachability) -> Color {
 }
 
 /// "● Working well": a coloured dot and its words.
-pub(crate) fn badge(text: impl Into<String>, color: Color) -> Vec<Span<'static>> {
+fn badge(text: impl Into<String>, color: Color) -> Vec<Span<'static>> {
     vec![
         Span::styled("● ", Style::new().fg(color)),
         Span::styled(text.into(), Style::new().fg(color)),
@@ -567,17 +567,7 @@ fn network_page(builder: &mut Builder<'_>, snapshot: &Snapshot) {
         builder.card("Connection to the host", items);
     }
 
-    let mut items: Vec<Item> = match &snapshot.devices {
-        None => vec![Item::Text(vec![muted("Not reported")])],
-        Some(devices) if devices.is_empty() => {
-            vec![Item::Text(vec![muted("No other devices are shown yet.")])]
-        }
-        Some(devices) => devices
-            .iter()
-            .take(DEVICE_PREVIEW)
-            .map(device_row)
-            .collect(),
-    };
+    let mut items = device_items(snapshot, "No other devices are shown yet.", DEVICE_PREVIEW);
     items.push(Item::Blank);
     items.push(Item::Buttons(vec![(
         Some(Target::SeeAllDevices),
@@ -651,14 +641,17 @@ fn not_in_network(builder: &mut Builder<'_>, snapshot: &Snapshot) {
 }
 
 fn devices_page(builder: &mut Builder<'_>, snapshot: &Snapshot) {
-    let items = match &snapshot.devices {
-        None => vec![Item::Text(vec![muted("Not reported")])],
-        Some(devices) if devices.is_empty() => {
-            vec![Item::Text(vec![muted("No other devices yet")])]
-        }
-        Some(devices) => devices.iter().map(device_row).collect(),
-    };
+    let items = device_items(snapshot, "No other devices yet", usize::MAX);
     builder.card("Devices", items);
+}
+
+/// Up to `limit` device rows, or why there are none.
+fn device_items(snapshot: &Snapshot, empty: &'static str, limit: usize) -> Vec<Item> {
+    match &snapshot.devices {
+        None => vec![Item::Text(vec![muted("Not reported")])],
+        Some(devices) if devices.is_empty() => vec![Item::Text(vec![muted(empty)])],
+        Some(devices) => devices.iter().take(limit).map(device_row).collect(),
+    }
 }
 
 fn diagnose_page(builder: &mut Builder<'_>, context: &PageContext<'_>) {

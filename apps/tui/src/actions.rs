@@ -119,7 +119,7 @@ impl Action {
     }
 
     /// What could not be done, as the heading of the problem window.
-    pub(crate) fn heading(&self) -> &'static str {
+    fn heading(&self) -> &'static str {
         match self {
             Self::Create(_) => "Could not start the network",
             Self::Leave(_) => "Could not leave the network",

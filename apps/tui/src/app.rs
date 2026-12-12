@@ -86,7 +86,11 @@ enum Overlay {
 /// The line under the page: a request running, or how the last one ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Status {
-    Busy(String),
+    /// A request is running; `bundle` when it is saving a support bundle.
+    Busy {
+        text: String,
+        bundle: bool,
+    },
     Done(String),
     Failed(String),
 }
@@ -104,7 +108,6 @@ pub(crate) struct App {
     status: Option<Status>,
     /// A request the user confirmed, for the caller to start (see `take_action`).
     queued: Option<Action>,
-    saving_bundle: bool,
     saved_bundle: Option<String>,
     bundle_folder: Option<PathBuf>,
     quit: bool,
@@ -128,7 +131,6 @@ impl Default for App {
             expanded: BTreeSet::new(),
             status: None,
             queued: None,
-            saving_bundle: false,
             saved_bundle: None,
             bundle_folder: crate::actions::bundle_folder(),
             quit: false,
@@ -181,7 +183,7 @@ impl App {
                 lost_contact: self.link == Link::Disconnected,
                 focus,
                 expanded: &self.expanded,
-                saving_bundle: self.saving_bundle,
+                saving_bundle: self.saving_bundle(),
                 saved_bundle: self.saved_bundle.as_deref(),
             },
             columns,
@@ -383,10 +385,7 @@ impl App {
             }
             Target::SaveBundle => {
                 match self.bundle_folder.clone() {
-                    Some(folder) if self.idle() => {
-                        self.saving_bundle = true;
-                        self.start_action(Action::SaveBundle(folder));
-                    }
+                    Some(folder) if self.idle() => self.start_action(Action::SaveBundle(folder)),
                     Some(_) => {}
                     None => {
                         self.status = Some(Status::Failed(
@@ -485,13 +484,20 @@ impl App {
     }
 
     fn idle(&self) -> bool {
-        !matches!(self.status, Some(Status::Busy(_)))
+        !matches!(self.status, Some(Status::Busy { .. }))
+    }
+
+    fn saving_bundle(&self) -> bool {
+        matches!(self.status, Some(Status::Busy { bundle: true, .. }))
     }
 
     /// Queue a request unless one is already running.
     fn start_action(&mut self, action: Action) {
         if self.idle() {
-            self.status = Some(Status::Busy(action.progress()));
+            self.status = Some(Status::Busy {
+                text: action.progress(),
+                bundle: matches!(action, Action::SaveBundle(_)),
+            });
             self.queued = Some(action);
         }
     }
@@ -503,7 +509,6 @@ impl App {
 
     /// Show how a request ended and re-read what it may have changed.
     pub(crate) fn on_finished(&mut self, finished: Finished) -> bool {
-        self.saving_bundle = false;
         if let Some(path) = finished.saved {
             self.saved_bundle = Some(path.display().to_string());
         }
@@ -723,7 +728,7 @@ pub(crate) fn draw(frame: &mut Frame, app: &App) {
 
     if let Some(line) = &app.status {
         let (mark, color, text) = match line {
-            Status::Busy(text) => ("◌ ", ACCENT, text),
+            Status::Busy { text, .. } => ("◌ ", ACCENT, text),
             Status::Done(text) => ("✓ ", GOOD, text),
             Status::Failed(text) => ("✗ ", BAD, text),
         };

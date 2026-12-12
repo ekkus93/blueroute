@@ -75,34 +75,74 @@ impl ChangeStreams {
         Ok(Self { streams, kind })
     }
 
+    /// One delivered item as a message, or the error that means changes can no longer be seen.
+    fn notice(&self, next: Option<zbus::Result<Message>>) -> Result<Message, CoreError> {
+        match next {
+            Some(Ok(message)) => Ok(message),
+            Some(Err(error)) => Err(changes_error(
+                self.kind,
+                "failed to read a change notice",
+                error,
+            )),
+            None => Err(CoreError::new(
+                self.kind,
+                "a change notice subscription ended",
+            )),
+        }
+    }
+
+    /// Whether any notice was delivered since the last call. Never waits.
     fn take_changed(&mut self) -> Result<bool, CoreError> {
         let mut changed = false;
-        for stream in &mut self.streams {
-            while let Some(next) = future::block_on(future::poll_once(stream.next())) {
-                match next {
-                    Some(Ok(_)) => changed = true,
-                    Some(Err(error)) => {
-                        return Err(changes_error(
-                            self.kind,
-                            "failed to read a change notice",
-                            error,
-                        ));
-                    }
-                    None => {
-                        return Err(CoreError::new(
-                            self.kind,
-                            "a change notice subscription ended",
-                        ));
-                    }
-                }
+        for index in 0..self.streams.len() {
+            while let Some(next) = future::block_on(future::poll_once(self.streams[index].next())) {
+                self.notice(next)?;
+                changed = true;
             }
         }
         Ok(changed)
+    }
+
+    /// Wait for the next notice that `counts`.
+    async fn next_matching(&mut self, counts: fn(&Message) -> bool) -> Result<(), CoreError> {
+        loop {
+            let next = std::future::poll_fn(|cx| {
+                for stream in &mut self.streams {
+                    if let Poll::Ready(item) = Pin::new(stream).poll_next(cx) {
+                        return Poll::Ready(item);
+                    }
+                }
+                Poll::Pending
+            })
+            .await;
+            if counts(&self.notice(next)?) {
+                return Ok(());
+            }
+        }
     }
 }
 
 fn rule_error(kind: ErrorKind) -> impl Fn(zbus::Error) -> CoreError {
     move |error| changes_error(kind, "failed to build a change notice rule", error)
+}
+
+/// Signals on `interface` (and `member`, if given) sent by the current owner of `sender`; callers
+/// add argument filters before building.
+fn signal_rule(
+    sender: &'static str,
+    interface: &'static str,
+    member: Option<&'static str>,
+    kind: ErrorKind,
+) -> Result<zbus::match_rule::Builder<'static>, CoreError> {
+    let rule = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .sender(sender)
+        .and_then(|rule| rule.interface(interface))
+        .map_err(rule_error(kind))?;
+    match member {
+        Some(member) => rule.member(member).map_err(rule_error(kind)),
+        None => Ok(rule),
+    }
 }
 
 /// `PropertiesChanged` for `interface`, sent by the current owner of `sender`, optionally only
@@ -113,12 +153,8 @@ fn properties_changed(
     interface: &'static str,
     kind: ErrorKind,
 ) -> Result<MatchRule<'static>, CoreError> {
-    let mut rule = MatchRule::builder()
-        .msg_type(MessageType::Signal)
-        .sender(sender)
-        .and_then(|rule| rule.interface(PROPERTIES_INTERFACE))
-        .and_then(|rule| rule.member(PROPERTIES_CHANGED))
-        .and_then(|rule| rule.arg(0, interface))
+    let mut rule = signal_rule(sender, PROPERTIES_INTERFACE, Some(PROPERTIES_CHANGED), kind)?
+        .arg(0, interface)
         .map_err(rule_error(kind))?;
     if let Some(path) = path {
         rule = rule.path(path.to_owned()).map_err(rule_error(kind))?;
@@ -206,12 +242,8 @@ impl BluezLinkChanges {
         for member in ["InterfacesAdded", "InterfacesRemoved"] {
             for path in [device, adapter] {
                 rules.push(
-                    MatchRule::builder()
-                        .msg_type(MessageType::Signal)
-                        .sender(BLUEZ_SERVICE)
-                        .and_then(|rule| rule.interface(OBJECT_MANAGER))
-                        .and_then(|rule| rule.member(member))
-                        .and_then(|rule| rule.arg_path(0, path.to_owned()))
+                    signal_rule(BLUEZ_SERVICE, OBJECT_MANAGER, Some(member), Self::KIND)?
+                        .arg_path(0, path.to_owned())
                         .map_err(rule_error(Self::KIND))?
                         .build(),
                 );
@@ -233,14 +265,7 @@ impl BluezLinkChanges {
 fn network_manager_rules(kind: ErrorKind) -> Result<Vec<MatchRule<'static>>, CoreError> {
     let mut rules = Vec::new();
     for interface in NM_PROFILE_INTERFACES {
-        rules.push(
-            MatchRule::builder()
-                .msg_type(MessageType::Signal)
-                .sender(NM_SERVICE)
-                .and_then(|rule| rule.interface(interface))
-                .map_err(rule_error(kind))?
-                .build(),
-        );
+        rules.push(signal_rule(NM_SERVICE, interface, None, kind)?.build());
     }
     for interface in NM_ACTIVE_STATE_INTERFACES {
         rules.push(properties_changed(NM_SERVICE, None, interface, kind)?);
@@ -281,9 +306,7 @@ fn is_adapter_path(path: &str) -> bool {
 /// name changing owner), NetworkManager's profiles, devices, addresses and active connections,
 /// and BlueZ's adapters (power, appearing, going away). Signals about remote Bluetooth devices,
 /// such as headphones or scan results, do not count.
-pub struct HostChanges {
-    streams: Vec<MessageStream>,
-}
+pub struct HostChanges(ChangeStreams);
 
 impl HostChanges {
     const KIND: ErrorKind = ErrorKind::Internal;
@@ -298,14 +321,15 @@ impl HostChanges {
         let mut rules = Vec::new();
         for service in [BLUEZ_SERVICE, NM_SERVICE] {
             rules.push(
-                MatchRule::builder()
-                    .msg_type(MessageType::Signal)
-                    .sender(BUS_SERVICE)
-                    .and_then(|rule| rule.interface(BUS_SERVICE))
-                    .and_then(|rule| rule.member(NAME_OWNER_CHANGED))
-                    .and_then(|rule| rule.arg(0, service))
-                    .map_err(rule_error(Self::KIND))?
-                    .build(),
+                signal_rule(
+                    BUS_SERVICE,
+                    BUS_SERVICE,
+                    Some(NAME_OWNER_CHANGED),
+                    Self::KIND,
+                )?
+                .arg(0, service)
+                .map_err(rule_error(Self::KIND))?
+                .build(),
             );
         }
         rules.extend(network_manager_rules(Self::KIND)?);
@@ -317,78 +341,23 @@ impl HostChanges {
         )?);
         for member in ["InterfacesAdded", "InterfacesRemoved"] {
             rules.push(
-                MatchRule::builder()
-                    .msg_type(MessageType::Signal)
-                    .sender(BLUEZ_SERVICE)
-                    .and_then(|rule| rule.interface(OBJECT_MANAGER))
-                    .and_then(|rule| rule.member(member))
-                    .map_err(rule_error(Self::KIND))?
-                    .build(),
+                signal_rule(BLUEZ_SERVICE, OBJECT_MANAGER, Some(member), Self::KIND)?.build(),
             );
         }
-        Ok(Self {
-            streams: ChangeStreams::subscribe(connection, rules, Self::KIND)
-                .await?
-                .streams,
-        })
+        Ok(Self(
+            ChangeStreams::subscribe(connection, rules, Self::KIND).await?,
+        ))
     }
 
     /// Wait for the next change that counts. An error means the subscription ended, so changes
     /// can no longer be seen.
     pub async fn next_change(&mut self) -> Result<(), CoreError> {
-        loop {
-            let next = std::future::poll_fn(|cx| {
-                for stream in &mut self.streams {
-                    if let Poll::Ready(item) = Pin::new(stream).poll_next(cx) {
-                        return Poll::Ready(item);
-                    }
-                }
-                Poll::Pending
-            })
-            .await;
-            match next {
-                Some(Ok(message)) if host_change_counts(&message) => return Ok(()),
-                Some(Ok(_)) => {}
-                Some(Err(error)) => {
-                    return Err(changes_error(
-                        Self::KIND,
-                        "failed to read a change notice",
-                        error,
-                    ));
-                }
-                None => {
-                    return Err(CoreError::new(
-                        Self::KIND,
-                        "a change notice subscription ended",
-                    ));
-                }
-            }
-        }
+        self.0.next_matching(host_change_counts).await
     }
 
     /// Drop every notice already delivered, after one check has been asked for. Never waits.
     pub fn drain(&mut self) -> Result<(), CoreError> {
-        for stream in &mut self.streams {
-            while let Some(next) = future::block_on(future::poll_once(stream.next())) {
-                match next {
-                    Some(Ok(_)) => {}
-                    Some(Err(error)) => {
-                        return Err(changes_error(
-                            Self::KIND,
-                            "failed to read a change notice",
-                            error,
-                        ));
-                    }
-                    None => {
-                        return Err(CoreError::new(
-                            Self::KIND,
-                            "a change notice subscription ended",
-                        ));
-                    }
-                }
-            }
-        }
-        Ok(())
+        self.0.take_changed().map(drop)
     }
 }
 

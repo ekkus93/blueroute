@@ -46,9 +46,8 @@ fn spawn_loader(results: Sender<snapshot::View>) -> io::Result<Sender<()>> {
     std::thread::Builder::new()
         .name("blueroute-tui-loader".to_owned())
         .spawn(move || {
+            // `App` keeps at most one read in flight, so each request gets its own read.
             while incoming.recv().is_ok() {
-                // Requests that piled up during a read are answered by one fresh read.
-                while incoming.try_recv().is_ok() {}
                 let view = futures_lite::future::block_on(snapshot::fetch());
                 if results.send(view).is_err() {
                     break;
@@ -90,8 +89,7 @@ fn run(
                         )));
                     }
                 }
-                // Ratatui redraws at the new size on the next loop.
-                Event::Resize(_, _) => {}
+                // A resize needs nothing: the next loop redraws at the new size.
                 _ => {}
             }
         }

@@ -220,7 +220,7 @@ fn health_for_support(
 mod tests {
     use super::*;
 
-    /// Notices in bursts: each inner list arrives together, then the source waits for the next.
+    /// Notices in bursts: each count arrives together, then the source waits for the next.
     struct Bursts {
         bursts: std::collections::VecDeque<usize>,
         pending: usize,

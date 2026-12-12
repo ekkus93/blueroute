@@ -8,6 +8,7 @@ use blueroute_protocol::{
     ClientLinkState, Command, DaemonStatus, DiagnosticSnapshot, NetworkSummary, NodeSummary,
     Response,
 };
+use futures_lite::future::zip;
 
 /// At most this many devices are kept and listed.
 pub(crate) const MAX_DEVICES: usize = 32;
@@ -126,19 +127,31 @@ pub(crate) async fn fetch() -> View {
         Ok(status) => status,
         Err(error) => return View::Failed(Failure::from_error(&error)),
     };
-    let networks = match client.request(&Command::ListNetworks).await {
+    // Independent reads, sent together; each checks the daemon's owner on its own.
+    let ((networks, devices), (link, diagnostics)) = zip(
+        zip(
+            client.request(&Command::ListNetworks),
+            client.request(&Command::ListNodes),
+        ),
+        zip(
+            client.request(&Command::GetClientLink),
+            client.request(&Command::GetDiagnostics),
+        ),
+    )
+    .await;
+    let networks = match networks {
         Ok(Response::Networks(networks)) => networks,
         _ => Vec::new(),
     };
-    let devices = match client.request(&Command::ListNodes).await {
+    let devices = match devices {
         Ok(Response::Nodes(nodes)) => Some(ordered(nodes)),
         _ => None,
     };
-    let link = match client.request(&Command::GetClientLink).await {
+    let link = match link {
         Ok(Response::ClientLink(link)) => link,
         _ => None,
     };
-    let diagnostics = match client.request(&Command::GetDiagnostics).await {
+    let diagnostics = match diagnostics {
         Ok(Response::Diagnostics(snapshot)) => Some(*snapshot),
         _ => None,
     };
