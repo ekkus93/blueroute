@@ -1,0 +1,111 @@
+# BR review fixes — hardware evidence, 2026-12-12 (two-machine rig)
+
+**Result:** the three leave paths changed by the December review fixes **PASSED** on real
+hardware: an ordinary joined-client leave (BR-06), a host leave with a joined client attached
+(BR-02's bridge recheck and the accepted whole-device disconnect), and a joined-client leave after
+the host device was removed from the client's BlueZ (the 2026-12-12 maintainer decision on BR-06).
+Nothing outside BlueRoute's own state changed on either machine.
+
+This is evidence for **this pair of adapters only** (CLAUDE.md: never generalize one adapter's
+result). It does not open production join. Host names and Bluetooth addresses are replaced with
+roles below; NetworkIds are kept. Same rig and roles as
+[P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md).
+
+## Build
+
+Both machines ran `d800003` (CI run 48966390729 passed on that commit): the daemon built with
+`cargo build --release --locked -p blueroute-daemon --features experimental-join`, and the CLI and
+TUI with `cargo build --release --locked -p blueroute -p blueroute-tui`, installed over the
+existing package. API 1.10. The PolicyKit policy is the shipped one (`org.blueroute.modify`
+`allow_any=auth_admin`).
+
+| File | SHA-256 |
+| --- | --- |
+| `blueroute-daemon` (experimental-join) | `47d06b8cba5e97c4bb25250bb1313cb4d69ca157433aec8649b67f687808942b` |
+| `blueroute` | `4644100b01b3fbcf6865b704bce5c695516fa39c4907b3d147fae9d337d2c641` |
+| `blueroute-tui` | `c8103b7bafcf868b05891c98691a921545bec68a51d020f4cf8a91a34d9d9e79` |
+
+## Environment
+
+| | Host (H) | Client (C) |
+| --- | --- | --- |
+| OS | Debian 13 (trixie) | Debian 13 (trixie) |
+| Kernel | 6.12.118+deb13-amd64 | 6.12.69+deb13-amd64 |
+| BlueZ | 5.82-1.1 | 5.82-1.1 |
+| NetworkManager | 1.52.1-1 | 1.52.1-1 |
+| Controller | Intel AX200 USB `8087:0029`, `btusb` | Intel USB `8087:0a2a`, `btusb` |
+| Session | remote desktop (xrdp), with a PolicyKit agent | commands run with `sudo` over SSH |
+| Other Bluetooth state | three paired devices; a headset connected throughout | only H |
+
+Traffic was bound to the PAN interface (`ping -I`); the machines' wired link and Wi-Fi were never
+used for it or changed. H's network: `RigT`, NetworkId `60cb37fb60e76e1f45fd1d39ead28f10`, bridge
+`brb-60cb37fb`, 10.201.251.1/24. C's link came up as a renamed BNEP interface with 10.201.251.2/24.
+Each join was preceded on C by `peer set-join-host` with H's NodeId and SPKI fingerprint (the pair
+confirmed in the 2026-12-11 runs); H enrolled C's key with `peer enroll`. A completed leave clears
+the recorded join host, so the second join recorded it again (by design).
+
+A read-only inventory of both machines (BlueZ objects, paired devices, NetworkManager profiles,
+links, addresses, routes, rules, forwarding) was taken before the tests, while joined, and after.
+
+## Test 3 — ordinary joined-client leave (BR-06): PASSED
+
+C joined (4.9 s), 5/5 pings to H over the PAN (about 34 ms), then `sudo blueroute network leave`
+on C: exit 0 in 0.8 s.
+
+- C: `Network: None`, Healthy; the PAN interface and its address are gone; BlueRoute's PANU
+  profile `blueroute-panu-60cb37fb` is deleted; NetworkManager's own Bluetooth profile for H and
+  the pairing with H are kept; BlueZ shows `Network1.Connected=false`.
+- H: the bridge port went away; the network stayed up and Healthy.
+
+## Test 1 — host leave with a joined client (BR-02): PASSED
+
+C joined again (3/3 pings). On H, `blueroute network leave` was run **as the desktop user, without
+sudo**; PolicyKit asked for the administrator password through the session's agent, and the leave
+printed `Left BlueRoute network`.
+
+- H: `Network: None`, Healthy; no bridge, no BNEP link, no 10.201 address, no BlueRoute profile.
+  The full inventory after the leave is **identical** to the one taken before the tests, including
+  all three pairings and the connected headset.
+- C: its PAN interface was disconnected. It kept `Member` and started its bounded reconnect
+  (`Health: Reconnecting`, "attempt 2 failed; trying again in 4 s"), as specified for a host that
+  goes away. The two machines still showed a BlueZ device connection, made by C's reconnect
+  attempts.
+
+The leave passed the new re-observation of the bridge's ownership before disconnecting C. The
+whole-device disconnect (accepted 2026-12-12) did not affect H's headset.
+
+## Test 2 — leave after the host device is removed (BR-06 decision): PASSED
+
+With C still a member and reconnecting, H's device was removed from C's BlueZ
+(`bluetoothctl remove`; the device object disappeared). Then `sudo blueroute network leave` on C:
+exit 0 in 0.26 s, `Network: None`, Healthy, no PAN interface, no address, no BlueRoute profile.
+Before the 2026-12-12 decision this leave was refused for good.
+
+Two observations, both checked against C's NetworkManager journal:
+
+- C's daemon deleted `blueroute-panu-60cb37fb` about 2 s **before** the leave started, right after
+  the device removal. That was the in-flight reconnect attempt rolling back its own profile when
+  the device vanished (`connect_managed_panu`'s cleanup). The profile is BlueRoute's own.
+- NetworkManager's own Bluetooth profile for H also disappeared. It has no file under
+  `/etc/NetworkManager/system-connections`: NetworkManager generates it in memory for a paired
+  device and drops it when the device is removed. There is no `connection-delete` audit entry for
+  it, so BlueRoute did not delete it.
+
+## Not covered
+
+- **BR-03** (advertisement retry after NAP repair): its physical check (adapter replug on the host,
+  then discovery from the other machine) was not run. The exact failure it fixes cannot be forced on
+  real hardware; it is covered by the software tests.
+- **BR-02's third-device case** (a host leave leaves an unrelated PANU link to a third device alone)
+  needs a third machine (CR-QUALIFY-06/08).
+- **BR-01** (TUI trailing refresh) and **BR-04** (support-bundle redaction) need no hardware; their
+  software tests are the evidence.
+- After test 2 the two machines are no longer paired with each other; H still holds the old
+  pairing. Re-pairing is needed before the next rig test.
+
+## Observation for later
+
+When a host leaves, its joined clients are not told: C kept retrying the link, which with the
+current schedule (25 attempts, delays from 2 s up to 60 s) lasts about 30 minutes before it gives up
+and keeps `Member` with a manual retry. A "network closed" message from the host would let clients
+stop at once. This is a possible improvement, not a defect.

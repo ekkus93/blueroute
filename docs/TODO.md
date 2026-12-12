@@ -1105,6 +1105,8 @@ IN PROGRESS and all three physical/end-to-end criteria remain unchecked.**
 
 **Software partial (2026-10-15):** Local-host leave is available as `blueroute network leave`. It fails closed when durable membership exists but the daemon cannot confirm an active owned host runtime; restart recovery and client-side leave remain open. A failed runtime teardown keeps durable membership unchanged, and a failed membership write attempts to restore the host runtime. Trust is retained and peer member flags are cleared only after successful host cleanup.
 
+**Rig evidence (2026-12-12, `d800003`, experimental-join build, one adapter pair):** an ordinary joined-client leave, a host leave with a joined client attached (run by the desktop user through PolicyKit's password prompt) and a joined-client leave after the host device was removed from the client's BlueZ all passed, with no change outside BlueRoute's own state on either machine ([evidence](BR-RIG-EVIDENCE-2026-12-12.md)). The third-device preservation case and the production gate remain open, so the boxes stay as they are.
+
 **Acceptance**
 
 - Leave is idempotent and leaves no stale data-plane state.
