@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 
 use blueroute_core::{CoreError, ErrorKind, NetworkId};
 use blueroute_linux::{
-    BackendFuture, BluezBackend, InterfaceAddress, IpNetworkBackend, KernelBnep,
+    BackendFuture, BluetoothBackend, BluezBackend, InterfaceAddress, IpNetworkBackend, KernelBnep,
     NetworkInterfaceHandle, NetworkManagerBackend, NetworkStateBackend, PanAttachment, PanRole,
     PeerHandle, bridged_clients, end_client_sessions,
 };
@@ -44,8 +44,14 @@ pub trait ClientLeaveBackend: Send + Sync {
         interface: NetworkInterfaceHandle,
     ) -> BackendFuture<'_, ()>;
     fn observe_panu(&self, peer: PeerHandle) -> BackendFuture<'_, Option<PanAttachment>>;
-    /// Whether the host device is present, so that "no link observed" is conclusive.
+    /// Whether BlueZ has the host device object. Missing means the device was removed (unpaired)
+    /// or its adapter is gone; a joined client's leave takes that as the link being gone.
     fn panu_device_present(&self, peer: PeerHandle) -> BackendFuture<'_, bool>;
+    /// Whether BlueZ lists any Bluetooth adapter. With none, nothing can be connected. The default
+    /// answers "yes", which keeps a leave that needs this answer strict.
+    fn bluetooth_adapter_present(&self) -> BackendFuture<'_, bool> {
+        Box::pin(async { Ok(true) })
+    }
     /// Disconnect only if the live attachment still equals `expected`.
     fn disconnect_panu(&self, expected: PanAttachment) -> BackendFuture<'_, ()>;
     /// Disconnect the clients bridged into `interface` when it is a bridge (RIG-02); a no-op for
@@ -78,11 +84,14 @@ pub async fn leave_observed(
 
 /// Leave of a joined client (BR-06). Like [`leave_observed`], but the ownership proof (the owned
 /// addresses and profiles) is deleted only once the attachment is conclusively known to be gone:
-/// observed absent on a host device BlueZ actually has, or disconnected and then observed gone.
+/// observed absent, disconnected and then observed gone, or impossible because BlueZ has no
+/// object for the host device (it was unpaired or its adapter is gone) or no adapter at all
+/// (maintainer decision, 2026-12-12). Even a stale device path is safe there: deleting this
+/// network's PANU profile makes NetworkManager take down a link it still had active.
 /// Anything else fails visibly and leaves everything in place for a retry:
 ///
-/// * no host device is known (no retained link and no usable record),
-/// * BlueZ cannot be asked, or does not have the host device (a missing object is not "absent"),
+/// * no host device is known (no retained link and no usable record) while an adapter is present,
+/// * BlueZ cannot be asked,
 /// * a link to the host is live but cannot be proven to be this network's.
 pub async fn leave_client_observed(
     backend: &dyn ClientLeaveBackend,
@@ -120,7 +129,7 @@ async fn teardown(
     let host = retained
         .and_then(|link| link.peer.clone())
         .or_else(|| hint.cloned());
-    if conclusive && host.is_none() {
+    if conclusive && host.is_none() && backend.bluetooth_adapter_present().await? {
         return Err(inconclusive(
             "the joined host device is not known, so the BlueRoute PANU link cannot be checked; \
              leave is not complete",
@@ -151,13 +160,8 @@ async fn teardown(
                      leave is not complete",
                 ));
             }
-            // "No link observed" only counts if BlueZ has the host device at all.
-            None if conclusive && !backend.panu_device_present(host).await? => {
-                return Err(inconclusive(
-                    "BlueZ does not show the joined host device, so the BlueRoute PANU link \
-                     cannot be shown to be gone; leave is not complete",
-                ));
-            }
+            // No link observed, or no device object (unpaired, adapter gone): nothing to
+            // disconnect. Either way the link is gone (decision 2026-12-12).
             _ => {}
         }
     }
@@ -434,6 +438,10 @@ impl ClientLeaveBackend for SystemClientLeave {
         Box::pin(async move { self.bluez()?.panu_device_present(&peer).await })
     }
 
+    fn bluetooth_adapter_present(&self) -> BackendFuture<'_, bool> {
+        Box::pin(async move { Ok(!self.bluez()?.adapters().await?.is_empty()) })
+    }
+
     fn disconnect_panu(&self, expected: PanAttachment) -> BackendFuture<'_, ()> {
         Box::pin(async move { self.bluez()?.disconnect_matching_panu(&expected).await })
     }
@@ -504,8 +512,10 @@ mod tests {
         calls: Vec<String>,
         fail_address_removal: bool,
         fail_client_disconnect: bool,
-        /// BlueZ has no object for the host device (renumbered path, no adapter).
+        /// BlueZ has no object for the host device (unpaired, adapter gone).
         host_device_missing: bool,
+        /// BlueZ lists no adapter at all.
+        no_adapter: bool,
         /// BlueZ cannot be asked at all.
         bluez_unavailable: bool,
     }
@@ -593,6 +603,16 @@ mod tests {
                     return Err(unavailable());
                 }
                 Ok(!state.host_device_missing)
+            })
+        }
+
+        fn bluetooth_adapter_present(&self) -> BackendFuture<'_, bool> {
+            Box::pin(async move {
+                let state = self.0.lock().unwrap();
+                if state.bluez_unavailable {
+                    return Err(unavailable());
+                }
+                Ok(!state.no_adapter)
             })
         }
 
@@ -833,15 +853,35 @@ mod tests {
     }
 
     #[test]
-    fn br_06_a_stale_hint_that_bluez_does_not_have_is_not_proof_of_absence() {
+    fn an_unpaired_host_or_a_missing_adapter_counts_as_the_link_being_gone() {
+        // BlueZ has no object for the recorded host device: it was unpaired or its adapter is
+        // gone, so nothing can be connected to it and leave completes (decision 2026-12-12).
         let fake = Fake::with(|state| {
             owned_client_state(state);
             state.host_device_missing = true;
         });
-        let error = run_client(&fake, None, Some(&host())).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::PanFailure);
-        assert!(fake.calls().is_empty());
-        proof_retained(&fake);
+        run_client(&fake, None, Some(&host())).unwrap();
+        assert!(
+            !fake
+                .calls()
+                .iter()
+                .any(|call| call.starts_with("disconnect"))
+        );
+        let state = fake.0.lock().unwrap();
+        assert!(state.addresses.is_empty() && state.profiles.is_empty());
+        assert!(state.panu_profiles.is_empty());
+    }
+
+    #[test]
+    fn with_no_host_record_and_no_adapter_at_all_leave_completes() {
+        let fake = Fake::with(|state| {
+            owned_client_state(state);
+            state.no_adapter = true;
+        });
+        run_client(&fake, None, None).unwrap();
+        let state = fake.0.lock().unwrap();
+        assert!(state.addresses.is_empty() && state.profiles.is_empty());
+        assert!(state.panu_profiles.is_empty());
     }
 
     #[test]

@@ -173,8 +173,9 @@ impl BluezBackend {
     }
 
     /// Whether BlueZ currently has the device object (with its Network1 interface) at `peer`.
-    /// A missing object makes a PANU observation inconclusive rather than proof of absence: a
-    /// stale or renumbered path, or a controller BlueZ does not see, could still carry the link.
+    /// A missing object means the device was removed (unpaired) or its adapter is gone, or the
+    /// path is stale. Callers decide what that proves: package removal keeps it inconclusive; a
+    /// joined client's leave takes it as the link being gone (decision 2026-12-12).
     pub async fn panu_device_present(&self, peer: &PeerHandle) -> Result<bool, CoreError> {
         let proxy = network_proxy(&self.connection, peer).await?;
         match proxy.get_property::<bool>(CONNECTED_PROPERTY).await {
