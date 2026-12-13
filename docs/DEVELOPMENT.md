@@ -62,6 +62,18 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+`cargo test --workspace` includes the documentation check in `tools/doc-check`
+(`blueroute-doc-check`, CCR-R3-06). It fails on a broken local link or `#fragment` in the tracked
+Markdown, a table row with the wrong number of cells, a repeated or missing original task ID in
+`TODO.md` and `TODO_CONSOLIDATED.md`, and, in the consolidated remediation and follow-up
+registers, a repeated task ID, a requirement without exactly one owner row, a scenario or owner
+naming an unknown task, a parent state that disagrees with its tasks, or an evidence row that
+disagrees with its parent. To list every finding at once:
+
+```bash
+cargo run -p blueroute-doc-check --locked
+```
+
 Formatting problems can be fixed with:
 
 ```bash
@@ -136,6 +148,7 @@ Real PAN/BNEP behavior, controller connection limits, throughput, range, suspend
 - `apps/cli`: command-line client.
 - `apps/tui`: terminal UI.
 - `apps/desktop`: desktop/Tauri application boundary.
+- `tools/doc-check`: documentation consistency check, run by `cargo test` (not shipped).
 - `docs/`: product, architecture, development, and test evidence.
 
 Every crate is implemented; [SPEC.md](SPEC.md) ("Current implementation status and boundaries") says what each one does and what is still incomplete. New functionality goes behind these boundaries.

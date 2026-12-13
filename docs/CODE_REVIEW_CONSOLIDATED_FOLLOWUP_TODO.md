@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3-01 to CCR-R3-05 done 2026-12-13; CCR-R3 (rest), integration, validation and closeout open  
+**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3-01 to CCR-R3-06 done 2026-12-13; CCR-R3 (rest), integration, validation and closeout open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -148,7 +148,7 @@ behavior retain their existing distinct effects without widening protocol or fro
 - [x] **CCR-R3-05** Align SPEC invariant 14, C-02 design, protocol/threat model, summaries,
   original/remediation TODO notes and frontend guides with the final durable-closure and
   notification contract. Date amendments, preserve historical runs and identify proposals as proposals.
-- [ ] **CCR-R3-06** Store the complete comparison evidence and reviewed baseline/candidate
+- [x] **CCR-R3-06** Store the complete comparison evidence and reviewed baseline/candidate
   mappings in versioned documentation. Check file/fragment links, Markdown table column counts,
   unique task IDs, requirement/scenario coverage and completion consistency with repeatable checks.
 - [ ] **CCR-R3-07** Re-evaluate earlier C-02-02/03/06, C-03-02/05/06/07 and CCR-CLOSEOUT
@@ -307,7 +307,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
 | CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back; the CCR-R1-08 three-reader matrix over 64 durable states ([journal](#ccr-r1-08-older-readers-against-every-durable-state-2026-12-13)) fails on the CCR-R1-04 code | Software only, with simulated older readers (`af56171`, `b5d7b41`); no installed downgrade | None for CCR-R1. Private-broker integration (CCF-INTEGRATION-02) and installed-package qualification (CCF-VALIDATE-03) remain |
 | CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
-| CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)); closure contract aligned across the C-02 design, SPEC summary, threat model, TODO and remediation notes and the user guide, with dated amendments; the 11 consolidated status differences, the BR-04 boxes and the handed-on stale wording applied (CCR-R3-05, [journal](#ccr-r3-05-closure-contract-and-summaries-aligned-2026-12-13)) | Document checks | No new observation; existing installed and rig records compared | CCR-R3-06, -07 and parent acceptance |
+| CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)); closure contract aligned across the C-02 design, SPEC summary, threat model, TODO and remediation notes and the user guide, with dated amendments; the 11 consolidated status differences, the BR-04 boxes and the handed-on stale wording applied (CCR-R3-05, [journal](#ccr-r3-05-closure-contract-and-summaries-aligned-2026-12-13)); comparison evidence and the baseline/candidate map stored, and a kept documentation check (`tools/doc-check`) run by `cargo test --workspace` (CCR-R3-06, [journal](#ccr-r3-06-stored-evidence-and-a-repeatable-documentation-check-2026-12-13)) | Document checks; `blueroute-doc-check` (9 unit tests with failing cases, repository test: 164 files, 0 findings) | No new observation; existing installed and rig records compared | CCR-R3-07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
 | CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
 | CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
@@ -421,7 +421,9 @@ fails, `(notified, failed) = (0, 1)`, the client is not terminal). Both pass and
   task with its source line, status line and consolidated row, and each of its 634 checkboxes
   (202 open), 27 unboxed bullets, 186 acceptance clauses and 78 dated evidence paragraphs, with
   the verdict pending for CCR-R3-03. It was generated by a local helper (`tmp/ccf/inventory.py`,
-  not kept); CCR-R3-06 decides on a kept, repeatable check.
+  not kept); CCR-R3-06 decides on a kept, repeatable check. *(Decided 2026-12-13, CCR-R3-06:
+  the kept check is the Rust `tools/doc-check`; the inventory itself stays a dated record, and
+  its verdicts are in the CCR-R3-03 comparison.)*
 - Part A/B comparison scope for CCR-R3-04: [procedure](CR-QUALIFY-PROCEDURE.md) steps A0 to A5,
   B1 and B2 with checks QA-A-01 to QA-A-09 and CR-QUALIFY-01 to -08; records
   [Part A](CR-QUALIFY-A-EVIDENCE-2026-11-17.md), [Part A rerun](CR-QUALIFY-A-EVIDENCE-2026-11-17-RERUN.md),
@@ -1250,3 +1252,77 @@ text (CCR-R2-02/03).
 
 **Checks.** The local link and anchor check, Markdown table cell counts, and the privacy grep over
 the diff and over all of `docs/` passed.
+
+### CCR-R3-06: stored evidence and a repeatable documentation check (2026-12-13)
+
+**Source.** `bf7b213` plus this change. Requirements CF-DOC-01 and CF-DOC-06.
+
+**Comparison evidence in the repository.**
+- Original tasks:
+  - the [inventory](CCF-ORIGINAL-TASK-INVENTORY.md) (CCF-BASE-04);
+  - the [comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md), with all 925 items verdicted and
+    155 tasks.
+- Part A/B: the [comparison](CCR-R3-04-PART-AB-COMPARISON.md).
+- Closure contract: the CCR-R3-05 journal above.
+
+The temporary audit inputs (reviewer tables and merge helpers under the git-ignored `tmp/`) are
+fully represented in those documents and are not needed to read them.
+
+**Baseline and candidate map.**
+
+| Role | Revision | CI run |
+| --- | --- | --- |
+| Earlier consolidated review baseline | `050cb4a` | Recorded in the earlier register |
+| Earlier reconciliation and work start | `af56171` | Recorded in the earlier register |
+| Earlier CCR-VALIDATE candidate, also on the rig's client machine | `6151bd1` | Recorded in the earlier evidence |
+| Rig repair and rediscovery repeat | `b227d5e` | Recorded in the earlier evidence |
+| This follow-up's reviewed source | `b5d7b41` | Status line above |
+| CCF-BASE baseline with reproductions | `b1dd4f9` | 49101591881 passed |
+| CCR-R1-01 to -08 | `e41ea6a`, `4dea047`, `a09c2fb`, `a36df71`, `26a595c`, `301b045`, `b61759b`, `8dc44d1` | 49110828434, 49145470960, 49146709169, 49148283871, 49149372132, 49150328341, 49152227812, 49153989441, all passed |
+| CCR-R2-01 to -04 | `7c6a61e`, `07fafdd`, `7794a30`, `520d129` | 49155103255, 49156631718, 49158688729, 49159741825, all passed |
+| CCR-R3-01 to -05 | `5b975db`, `0539429`, `9adccc4`, `f5ec5b6`, `bf7b213` | 49161706747, 49162822822, 49164475468, 49165720132, 49166793470, all passed |
+
+No combined candidate has been qualified yet. That is CCF-VALIDATE, and it must name one revision
+containing every fix above.
+
+**Repeatable check.** `tools/doc-check` (`blueroute-doc-check`) uses the standard library only and
+is not shipped. Its test `repository_documentation_is_consistent` runs in
+`cargo test --workspace --locked`, so CI runs it on every push. It checks:
+- every local link and `#fragment` in the tracked Markdown (root guides, `docs/`, crate READMEs;
+  164 files), using GitHub's heading slugs and `<a id>`;
+- every Markdown table row has its header's cell count, with escaped `\|` allowed;
+- `TODO.md` task headings are unique, overview rows name known tasks once, and
+  `TODO_CONSOLIDATED.md` has exactly one row for each of the 155 tasks;
+- in both the consolidated remediation register and this one:
+  - task IDs are unique, and every register row has a state cell;
+  - every task has a parent row, and every parent has tasks;
+  - a parent that is `[x]` has every task `[x]`, and a parent that is `[ ]` has none started;
+  - each parent has exactly one current evidence row, which is "Pending" exactly when the
+    parent is `[ ]`;
+  - every SPEC requirement is owned by exactly one row, and every owner or scenario row names
+    only known tasks, with "A through B" expanded.
+
+Why Rust: it runs in the required checks with no new toolchain, and leaves the Python policy
+unchanged. The earlier local helpers (`links2.py`, the table snippet) are superseded and not
+kept. The unsafe-code CI guard now also scans `tools/`.
+
+**Found and fixed by the first run.**
+- `P6-009-CLIENT-RECONCILIATION.md`: a link to a tracker heading that has since been renamed.
+- `CODE_REVIEW_FOLLOWUP_EVIDENCE.md` and `CODE_REVIEW_REMEDIATION_EVIDENCE.md`: two tables had
+  `|` inside code, which split their cells. It is now escaped; the text is unchanged.
+
+**Negative controls.** Each rule has a unit test with a failing document:
+- a broken file and a broken anchor;
+- an uneven table;
+- a duplicate and a missing summary row, and a repeated heading;
+- a parent `[x]` with an open task, and a parent `[ ]` with a done task;
+- a filled-in or a pending evidence row against its parent's state;
+- a requirement with no owner, and one owned twice;
+- an unknown task, a repeated task, and a missing state cell.
+
+Before the fixes above, the repository test failed with exactly those 3 findings.
+
+**Checks.** The local suite of 28 steps (formatting, locked check, strict clippy, workspace tests
+and every private-bus suite in `CLAUDE.md`) passed 27. Clippy failed on two collapsible `if`s in
+the new crate, which were fixed, and clippy then passed. The new crate's 9 unit tests and its
+repository test passed, with 164 files and 0 findings.

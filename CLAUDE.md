@@ -13,6 +13,10 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+`cargo test --workspace` includes `tools/doc-check`, which fails on broken doc links or anchors,
+uneven Markdown tables and inconsistent task registers; `cargo run -p blueroute-doc-check --locked`
+lists every finding (CCR-R3-06).
+
 Integration tests are `#[ignore]` and need a private bus. Run each as:
 
 ```

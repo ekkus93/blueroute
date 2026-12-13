@@ -44,7 +44,7 @@ jobs:
         run: |
           # The workspace denies unsafe_code; only bnep.rs may allow it, for its two ioctl calls.
           found="$(grep -rn --include='*.rs' -E 'allow\(unsafe_code\)|unsafe_code *= *"allow"' \
-            crates apps | grep -v '^crates/blueroute-linux/src/bnep.rs:' || true)"
+            crates apps tools | grep -v '^crates/blueroute-linux/src/bnep.rs:' || true)"
           if [ -n "$found" ]; then echo "$found"; exit 1; fi
           test "$(grep -c 'allow(unsafe_code)' crates/blueroute-linux/src/bnep.rs)" -eq 2
 

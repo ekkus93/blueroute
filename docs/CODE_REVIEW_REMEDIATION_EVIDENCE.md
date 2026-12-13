@@ -392,7 +392,7 @@ CI with the GitHub CLI and records run IDs.
 | F2 | owner change does not end a subscription | desktop `watch_integration`, TUI watcher, shared `watcher` (3 of 6) and `owner_watch` fail |
 | F3 | baseline overwrite in `add_segment`/`add_link` | 7 of 12 `cr_f3` tests fail, including the forwarding consumer |
 | F4 | operations ignore new observations | 4 of 5 `cr_f4` tests fail |
-| F5 | `prerm` cleanup with `|| true` | lifecycle test fails ("prerm remove must fail when cleanup fails") |
+| F5 | `prerm` cleanup with `\|\| true` | lifecycle test fails ("prerm remove must fail when cleanup fails") |
 | F6 | baseline `useDaemon` (CR-F6 record) | 4 of 8 hook tests fail |
 | F8 | baseline client (CR-F8 record) | 2 of 5 `owner_race` tests fail |
 

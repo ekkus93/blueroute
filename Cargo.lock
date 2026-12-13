@@ -469,6 +469,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "blueroute-doc-check"
+version = "0.1.0"
+
+[[package]]
 name = "blueroute-linux"
 version = "0.1.0"
 dependencies = [
