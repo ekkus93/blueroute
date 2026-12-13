@@ -444,6 +444,11 @@ environmental condition has a named affected requirement and qualification task.
 - [ ] **CCR-QUALIFY-04** Verify affected install/upgrade/remove/purge cases against the new
   candidate and retained durable intent. Carry the separate unrelated third-device PANU check
   forward until equipment and acceptance evidence exist.
+  Partial (2026-12-12): installed upgrade, removal with a pending closure, abort on an unreadable
+  closing record, reinstall finishing the closure, purge and restore pass on C
+  ([record](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-qualify-04-installed-package-checks-on-the-client-machine-c-2026-12-12));
+  a status defect found there is fixed in `6151bd1` and rechecked. Not yet run on H; the
+  third-device PANU check stays with BR-02.
 - [ ] **CCR-QUALIFY-05** Link results and unrun variants into original acceptance records.
   Preserve earlier successful observations at their original revisions. Record software
   completion separately if a required physical variant is deferred.
@@ -534,6 +539,6 @@ results go in the evidence record named at the top; each row links to its sectio
 | C-02 | `d1544f6`, `8512c66` (software, 2026-12-12) | `closure_tests` (13): 3 regressions failed on the old ordering, 7 of 13 fail with it restored, all pass with the fix; CI run 48986977966 passed. Open: no dedicated write-failure or slow-reader fixture; a client admitted in the same worker iteration as `begin_closing` can miss the message (ordinary loss); desktop has no diagnostics line for the closing network; tests stand in for the worker's endpoint check | Successful committed leave passed on the rig, H and C on `8512c66` ([record](BR-RIG-EVIDENCE-2026-12-12.md#c-01-and-c-02-build-on-the-rig)); failed-teardown rerun pending (CCR-QUALIFY-03) | Private-bus test `33a99d3` (CCR-INTEGRATION-02 done). C-02-04/-07 gaps closed in `857235f`. Open: qualification |
 | C-03 | `c8ec46b` and the C-03-06 commit (2026-12-12) | C-03-01 to -07 done: closure vocabulary table, 0 broken links, 154/154 IDs, two status rows corrected, policy and TUI wording fixed | Preserve scoped earlier records | None |
 | CCR-INTEGRATION | `3e578b9`, `8512c66`, `33a99d3` | -01 to -04 done: restored defects detected for the stated reason; retained regressions mapped; every ignored suite in CI | Applicable scenarios in CCR-QUALIFY | Boundary and regression acceptance |
-| CCR-VALIDATE | `5d89b3b`, CI `49071194211` (2026-12-12) | All candidate checks pass; package hashes recorded | Applicable scenarios in CCR-QUALIFY | Removal of a pending closure changed afterwards; the rig build is revalidated |
+| CCR-VALIDATE | `5d89b3b`, CI `49071194211`; rig candidate `6151bd1` (2026-12-12) | All candidate checks pass; package hashes recorded | Applicable scenarios in CCR-QUALIFY | Removal of a pending closure changed afterwards; the rig build is revalidated |
 | CCR-QUALIFY | Pending | Software evidence referenced separately | Pending designated system/rig results | Recorded original and new qualification |
 | CCR-CLOSEOUT | Pending | Requirement and finding reconciliation | Record remaining original gates | Final review |

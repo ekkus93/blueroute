@@ -256,6 +256,29 @@ and `startup_keeps_an_unfinished_closure_or_a_restored_host_current`. Without th
 first test fails with the network still current (`left: Some(...)`, `right: None`), as on C.
 The removal and reinstall steps are repeated on the fixed build.
 
+**Rerun on `6151bd1`** (package SHA-256
+`69144e6f371e273999a8c37cc871c74312c8fbfd3b35729ddecbbcfbaec4fc47`, daemon `f94a0373…4254`, the
+CCR-VALIDATE build below). After an upgrade from `d0299ed`, the state checksums were unchanged. A
+new network was created and the crash-after-commit state written. `dpkg -r` succeeded
+(`networks 29, failed 0, unresolved_roles 0, remaining_owned_resources 0`), with NetworkManager
+and interfaces at the baseline. After reinstalling, the daemon finished the closure at startup
+(`not-member`, record empty) and status reported `current_network: null`, Healthy. The original
+state was then restored, so C runs `6151bd1`, idle, with its own NodeId and peer key.
+
+### CCR-VALIDATE on `6151bd1` (the rig candidate)
+
+Same steps as for `5d89b3b`, clean tree, all passed (CI run `49075100586` green on the same SHA): 1096 workspace tests, 478 experimental-join
+tests, all 26 private-bus steps (P6-011 included), P6-006 tooling, frontend, both packages (17
+assets embedded), extracted scripts, and the isolated upgrade/remove/purge.
+
+```text
+69144e6f371e273999a8c37cc871c74312c8fbfd3b35729ddecbbcfbaec4fc47  blueroute_0.1.0_amd64.deb
+43740a5899e5e7a04b1349b2a6db15c5d792b704cc4612e7c1d191284f2ecb65  blueroute-desktop_0.1.0_amd64.deb
+f94a03735e98c439f0472c3e8f3e458022e42dad58129eec6ee6af23cfd44254  blueroute-daemon
+a3b777c95ce4c9f308d0cfdbe8a80bb7aff2518c646dcdc6b1c342050dd1f5f8  blueroute
+0890412c98d3aa3ccfa9fd09fe5b95d536d9957c2e7d42908c5d8efd68a06d95  blueroute-tui
+```
+
 ## Regression-sensitivity outputs
 
 Each check below restored a reviewed defect or removed a guarded behaviour, ran the named tests,
