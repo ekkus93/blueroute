@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted 2026-12-13; all corrective acceptance open  
+**Status** · CCF-BASE accepted and CCR-R1-01 done 2026-12-13; all corrective acceptance open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -38,7 +38,7 @@ or acceptance item.
 | Task | Required outcome | Dependencies | State |
 | --- | --- | --- | --- |
 | CCF-BASE | Reproducible baseline, inventories and sensitive reproductions | Current source and accepted guidance | [x] |
-| CCR-R1 | Durable closure prevents older-reader Host restoration | CCF-BASE; documented transaction protocol | [ ] |
+| CCR-R1 | Durable closure prevents older-reader Host restoration | CCF-BASE; documented transaction protocol | [-] |
 | CCR-R2 | Public outcomes accurately distinguish closure and notification | CCF-BASE; final transaction outcome vocabulary | [ ] |
 | CCR-R3 | Current registers and complete comparison evidence agree | CCF-BASE; final CCR-R1/R2 behavior for closeout | [ ] |
 | CCF-INTEGRATION | Actual service/store/client/older-reader boundaries verified | Relevant CCR-R1/R2 implementation | [ ] |
@@ -73,7 +73,7 @@ comparison, source SHA and fixture scope. Every subsequent task has an identifie
 
 ## CCR-R1 — Make downgrade safety durable
 
-- [ ] **CCR-R1-01** Specify the transaction and durable-state table under CF-DOWN-02. Cover
+- [x] **CCR-R1-01** Specify the transaction and durable-state table under CF-DOWN-02. Cover
   preparation, older-reader guard, commit, notification, teardown, final save, record retirement,
   cancellation and every restart/write boundary. Reconcile SPEC invariant 14 and the C-02 design.
   Prove how the chosen protocol preserves v3 compatibility, or explicitly resolve any proposed change.
@@ -305,7 +305,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | Work | Candidate / correction | Sensitive regression or comparison | Validation / qualification | Remaining acceptance |
 | --- | --- | --- | --- | --- |
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
-| CCR-R1 | Pending | Pending | Pending | CCR-R1-01 through -08 and parent acceptance |
+| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); no code yet | Pending | Pending | CCR-R1-02 through -08 and parent acceptance |
 | CCR-R2 | Pending | Pending | Pending | CCR-R2-01 through -04 and parent acceptance |
 | CCR-R3 | Pending | Pending | Pending | CCR-R3-01 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
@@ -432,3 +432,40 @@ fails, `(notified, failed) = (0, 1)`, the client is not terminal). Both pass and
 The original physical gates keep their owners: production join (P6-004, P6-008), third device
 (BR-02), range loss (P6-010) and replacement adapter (P13-004). No installed or physical step
 was part of CCF-BASE.
+
+### CCR-R1-01: transaction and durable-state table (2026-12-13)
+
+**Source.** `b1dd4f9`, clean apart from untracked local agent files. Documentation only; no code
+or test changed.
+
+**Result.** The [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) selects the protocol the
+specification's design direction describes: a scoped preparation record
+(`closing-host/leave-prepared-v1`), then the v3 role `none` as a checked older-reader guard, then
+the unchanged `closing-host-v1` commit, with the announcement only after that commit write
+returned success. It gives each step's failure handling and outcome (Done, Pending, two kinds of
+refusal, and an unconfirmed commit decided later from disk), recovery rules for every
+combination of the three records (sections 5.1 to 5.4), the package-removal classes (section 6),
+and a state table with the action of this design, of a C-02 daemon and of a pre-C-02 daemon at
+each write boundary, including writes that replaced the file and then reported an error
+(section 7).
+
+**Reader facts checked against history.** Every revision from `6b2acd9` (v3 and the role) to
+`8512c66^` that changes `single_star.rs` (14 of them) restores at startup only a `Member` whose
+role is `host`, and those with a maintenance tick (from `db41609`) reassert only role `host`. The
+`af56171` leave refuses an unknown role. Removal from `0106e3a` on leaves `Member`/`none` without
+a matching record untouched and fails; before `0106e3a` it cleans such a network as host-only.
+Removal writes no state outside its tests. The control worker admits by membership state and
+current network, not by role, so the guard write does not affect connected clients. Both stores
+write a temporary file, `fsync`, rename and `fsync` the directory.
+
+**Compatibility decision (CF-DOWN-05).** No schema or policy change: v3 membership and
+`closing-host-v1` stay byte for byte, the guard is a value every v3 reader already refuses, and
+the new record is ignored by older readers in the ways section 7 shows to be safe. Two recovery
+rows deliberately change `b5d7b41` behaviour (a closing record naming a `client` row, or a network
+with no row, now fails closed instead of running teardown or clearing the record). The remaining
+older-reader limit is that an interrupted preparation needs this version to roll it back; an
+older daemon refuses it without hosting.
+
+**Reconciled.** SPEC invariant 14 carries a dated amendment marked selected and not yet
+implemented; the [C-02 design](C-02-HOST-CLOSURE-DESIGN.md) carries a dated amendment and a note
+at §3.11. The CCR-R1 parent stays open until CCR-R1-02 to -08 and its acceptance hold.

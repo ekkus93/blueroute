@@ -6,6 +6,13 @@ every question below; they are recorded in
 A later decision the same day settled package removal (D3): removal finishes a pending closure's
 cleanup for the network the closing record names ([CR-F5](CR-F5-REMOVAL-CLEANUP.md)).
 
+**Amendment (2026-12-13, CCR-R1):** the role write that A3 relies on (§3.11) was best effort and
+came after the commit, so a failed write or a crash between the two left an older daemon able to
+restore the host. The [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) moves that write before
+the commit, checks it, adds a preparation record so a failure before the commit can be rolled
+back, and defines recovery for every durable state. It is selected; implementation is pending.
+The text below is unchanged.
+
 Status: DECIDED 2026-12-12 (option A, above) and implemented (`d1544f6`, `8512c66`, later fixes in
 the remediation register). It was written as a proposal for maintainer decision (CLOSE-02); the text
 below is kept as proposed. Task: C-02-01 in
@@ -340,6 +347,7 @@ restore decisions. For B and C a crash anywhere after announce restores the host
   records with an intent present and absent, a truncated or oversized intent, an intent for a
   different network than membership, and an interrupted write. Downgrade: an older daemon ignores
   the sidecar and, with membership still `Host`, would restore the host; mitigated by A3.
+  (2026-12-13: A3 as implemented was best effort; see the CCR-R1 design.)
 - A2: v4 format, migration `3 -> 4` through the existing ordered steps
   (`membership_store.rs:182-210`), interrupted-migration test, a documented downgrade refusal.
 - B: none. C: none.
