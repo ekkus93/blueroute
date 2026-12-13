@@ -974,3 +974,159 @@ fn a_client_originated_network_closed_ends_only_its_own_session() {
     harness.connect_client();
     assert!(!harness.peers.hosted().is_empty());
 }
+
+/// Approves every PolicyKit check, so the private-bus test reaches the service's dispatch.
+struct ApproveAll;
+
+#[zbus::interface(name = "org.freedesktop.PolicyKit1.Authority")]
+impl ApproveAll {
+    fn check_authorization(
+        &self,
+        _subject: (
+            String,
+            std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+        ),
+        _action_id: &str,
+        _details: std::collections::HashMap<String, String>,
+        _flags: u32,
+        _cancellation_id: &str,
+    ) -> (bool, bool, std::collections::HashMap<String, String>) {
+        (true, false, std::collections::HashMap::new())
+    }
+}
+
+/// One `Request` over the bus. A refusal comes back as its D-Bus error name and message.
+async fn bus_request(
+    proxy: &zbus::Proxy<'_>,
+    command: &Command,
+) -> Result<String, (String, String)> {
+    let payload = blueroute_protocol::encode_command(command).unwrap();
+    proxy
+        .call::<_, _, String>("Request", &(payload,))
+        .await
+        .map_err(|error| match error {
+            zbus::Error::MethodError(name, message, _) => {
+                (name.to_string(), message.unwrap_or_default())
+            }
+            other => panic!("Request failed below the method layer: {other}"),
+        })
+}
+
+async fn bus_status(proxy: &zbus::Proxy<'_>) -> DaemonStatus {
+    let payload: String = proxy.call("Status", &()).await.unwrap();
+    match blueroute_protocol::decode_response(&payload).unwrap() {
+        blueroute_protocol::Response::Status(status) => status,
+        other => panic!("Status returned {other:?}"),
+    }
+}
+
+async fn bus_diagnostics(proxy: &zbus::Proxy<'_>) -> blueroute_protocol::DiagnosticSnapshot {
+    let payload = bus_request(proxy, &Command::GetDiagnostics).await.unwrap();
+    match blueroute_protocol::decode_response(&payload).unwrap() {
+        blueroute_protocol::Response::Diagnostics(diagnostics) => *diagnostics,
+        other => panic!("GetDiagnostics returned {other:?}"),
+    }
+}
+
+// C-02-06 and CCR-INTEGRATION-02: the failed and the committed leave, reached the way a front end
+// reaches them: an authorized `Request` over a private D-Bus broker into the real service, with
+// the real client session on the other side. Front ends see only what crosses the bus: the
+// D-Bus error name (mapped by `blueroute-client` to `ClientErrorKind::LeaveCleanupPending`, CLI
+// exit 6), `Status` and the `closing_network` diagnostics. One test, because each phase owns the
+// same well-known bus names.
+#[test]
+#[ignore = "requires an isolated D-Bus session; CI runs this under dbus-run-session"]
+fn failed_and_committed_host_leaves_reach_front_ends_over_dbus_as_the_client_sees_them() {
+    use blueroute_protocol::{DBUS_INTERFACE_NAME, DBUS_OBJECT_PATH, DBUS_SERVICE_NAME};
+
+    let harness = Harness::with_client();
+    futures_lite::future::block_on(async {
+        let _authority = zbus::connection::Builder::session()
+            .unwrap()
+            .name("org.freedesktop.PolicyKit1")
+            .unwrap()
+            .serve_at("/org/freedesktop/PolicyKit1/Authority", ApproveAll)
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+        let _server = zbus::connection::Builder::session()
+            .unwrap()
+            .name(DBUS_SERVICE_NAME)
+            .unwrap()
+            .serve_at(DBUS_OBJECT_PATH, harness.service.clone())
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+        let caller = zbus::Connection::session().await.unwrap();
+        let proxy = zbus::Proxy::new(
+            &caller,
+            DBUS_SERVICE_NAME,
+            DBUS_OBJECT_PATH,
+            DBUS_INTERFACE_NAME,
+        )
+        .await
+        .unwrap();
+
+        // 1. Refused before the commit (ownership check): an ordinary failure, nothing closed.
+        *harness.runtime.0.refuse_prepare.lock().unwrap() = Some(CoreError::new(
+            ErrorKind::InvalidState,
+            "refusing to stop a BlueRoute star owned by another network",
+        ));
+        let (name, _) = bus_request(&proxy, &Command::LeaveNetwork)
+            .await
+            .unwrap_err();
+        assert_ne!(name, blueroute_protocol::LEAVE_CLEANUP_PENDING_ERROR);
+        assert_client_unaffected(&harness);
+        assert!(harness.hosting() && harness.restorable_host());
+        assert!(harness.intent_on_disk().is_none());
+        let status = bus_status(&proxy).await;
+        assert_eq!(status.current_network, Some(network()));
+        assert_eq!(status.health, HealthLevel::Healthy);
+        assert_eq!(bus_diagnostics(&proxy).await.closing_network, None);
+        *harness.runtime.0.refuse_prepare.lock().unwrap() = None;
+
+        // 2. Committed, then the teardown fails: the typed pending outcome, and the client agrees.
+        *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+        let (name, message) = bus_request(&proxy, &Command::LeaveNetwork)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            name,
+            blueroute_protocol::LEAVE_CLEANUP_PENDING_ERROR,
+            "{message}"
+        );
+        assert!(harness.wait_client_terminal(5));
+        assert!(!harness.restorable_host());
+        assert!(harness.intent_on_disk().is_some());
+        let status = bus_status(&proxy).await;
+        assert_eq!(status.current_network, Some(network()));
+        assert_eq!(status.health, HealthLevel::Degraded);
+        let closing = bus_diagnostics(&proxy).await.closing_network.unwrap();
+        assert_eq!(closing.network, network());
+        assert!(
+            closing
+                .last_error
+                .as_deref()
+                .is_some_and(|text| text.contains("fake stop failure"))
+        );
+        // Starting another network over the bus is refused while the closure is pending.
+        let create = Command::CreateNetwork {
+            name: DisplayName::new("Other").unwrap(),
+        };
+        assert!(bus_request(&proxy, &create).await.is_err());
+
+        // 3. The cause is fixed and the same leave finishes it; nothing hosted it again.
+        *harness.runtime.0.fail_stop.lock().unwrap() = None;
+        bus_request(&proxy, &Command::LeaveNetwork).await.unwrap();
+        let status = bus_status(&proxy).await;
+        assert_eq!(status.current_network, None);
+        assert_eq!(status.health, HealthLevel::Healthy);
+        assert_eq!(bus_diagnostics(&proxy).await.closing_network, None);
+        assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+        assert!(harness.intent_on_disk().is_none());
+        assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
+        assert!(harness.client_is_terminal());
+    });
+}
