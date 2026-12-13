@@ -2514,3 +2514,327 @@ fn a_record_clear_that_landed_before_its_error_is_rewritten_and_finished_by_the_
     assert_eq!(harness.runtime.0.reasserts.load(Ordering::SeqCst), 0);
     assert_eq!(harness.older_daemon_restores(), (0, 0));
 }
+
+// CCR-R1-08: the readers of section 2 of the CCR-R1 design, run against every durable
+// combination: the closing record, the preparation and this network's membership row. The older
+// readers are the simulated `af56171` (pre-C-02) and `b5d7b41` (C-02) restore logic in
+// `single_star/`; neither runs the older binary. Each reader starts and then ticks, as fresh
+// daemons in turn, over its own copy of the state.
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Record {
+    Absent,
+    ThisNetwork,
+    OtherNetwork,
+    Unreadable,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Row {
+    Host,
+    RoleNone,
+    Client,
+    NotMember,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Reader {
+    PreC02,
+    C02,
+    Current,
+}
+
+/// What one reader did over one durable state.
+#[derive(Debug)]
+struct Outcome {
+    starts: usize,
+    reasserts: usize,
+    stops: usize,
+    /// The state after it: (closing record bytes, preparation bytes, membership row).
+    closing_after: Option<Vec<u8>>,
+    prepared_after: Option<Vec<u8>>,
+    row_after: (MembershipState, Option<MembershipRole>),
+}
+
+impl Outcome {
+    fn hosted(&self) -> bool {
+        self.starts + self.reasserts > 0
+    }
+}
+
+const OTHER: [u8; 16] = [5; 16];
+
+fn seed_state(
+    base: &std::path::Path,
+    dir: &std::path::Path,
+    closing: Record,
+    prepared: Record,
+    row: Row,
+) {
+    copy_dir(base, dir);
+    let store = NetworkMembershipStore::new(dir.join("memberships-v1"));
+    let mut registry = store.load().unwrap();
+    let membership = registry.network_mut(&network()).unwrap();
+    (membership.state, membership.role) = match row {
+        Row::Host => (MembershipState::Member, Some(MembershipRole::Host)),
+        Row::RoleNone => (MembershipState::Member, None),
+        Row::Client => (MembershipState::Member, Some(MembershipRole::Client)),
+        Row::NotMember => (MembershipState::NotMember, None),
+    };
+    store.save(&registry).unwrap();
+    let records_dir = dir.join(crate::closing::CLOSING_DIRECTORY);
+    let records = crate::closing::ClosingStore::new(&records_dir);
+    let target = |record| match record {
+        Record::ThisNetwork => Some(network()),
+        Record::OtherNetwork => Some(NetworkId::from_bytes(OTHER)),
+        Record::Absent | Record::Unreadable => None,
+    };
+    let unreadable = |name: &str| {
+        let path = records_dir.join(name);
+        std::fs::write(&path, b"BLUEROUTE_FUTURE_RECORD_V9\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    records.save(None).unwrap();
+    records.save_prepared(None).unwrap();
+    match (closing, target(closing)) {
+        (Record::Unreadable, _) => unreadable("closing-host-v1"),
+        (_, Some(id)) => records
+            .save(Some(&crate::closing::ClosingIntent::new(id)))
+            .unwrap(),
+        _ => {}
+    }
+    match (prepared, target(prepared)) {
+        (Record::Unreadable, _) => unreadable("leave-prepared-v1"),
+        (_, Some(id)) => records
+            .save_prepared(Some(&crate::closing::PreparedLeave::new(id)))
+            .unwrap(),
+        _ => {}
+    }
+}
+
+fn run_reader(harness: &Harness, reader: Reader, dir: &std::path::Path) -> Outcome {
+    use crate::single_star::{af56171_restore, b5d7b41_restore};
+    let (mut starts, mut reasserts, mut stops) = (0, 0, 0);
+    for tick in [false, true] {
+        let (operations, runtime) = harness.restart_in(dir);
+        let _ = match (reader, tick) {
+            (Reader::PreC02, false) => {
+                futures_lite::future::block_on(af56171_restore::reconcile_on_startup(&*operations))
+            }
+            (Reader::PreC02, true) => {
+                futures_lite::future::block_on(af56171_restore::reconcile_running(&*operations))
+                    .map(drop)
+            }
+            (Reader::C02, false) => {
+                futures_lite::future::block_on(b5d7b41_restore::reconcile_on_startup(&*operations))
+            }
+            (Reader::C02, true) => {
+                futures_lite::future::block_on(b5d7b41_restore::reconcile_running(&*operations))
+                    .map(drop)
+            }
+            (Reader::Current, false) => {
+                futures_lite::future::block_on(operations.reconcile_on_startup())
+            }
+            (Reader::Current, true) => {
+                futures_lite::future::block_on(operations.reconcile_running()).map(drop)
+            }
+        };
+        starts += runtime.0.starts.load(Ordering::SeqCst);
+        reasserts += runtime.0.reasserts.load(Ordering::SeqCst);
+        stops += runtime.0.stops.load(Ordering::SeqCst);
+    }
+    let records_dir = dir.join(crate::closing::CLOSING_DIRECTORY);
+    let registry = NetworkMembershipStore::new(dir.join("memberships-v1"))
+        .load()
+        .unwrap();
+    let membership = registry.network(&network()).unwrap();
+    Outcome {
+        starts,
+        reasserts,
+        stops,
+        closing_after: std::fs::read(records_dir.join("closing-host-v1")).ok(),
+        prepared_after: std::fs::read(records_dir.join("leave-prepared-v1")).ok(),
+        row_after: (membership.state, membership.role),
+    }
+}
+
+/// The record directory of one reader's copy in the matrix.
+fn dir_records(root: &std::path::Path, index: usize, reader: Reader) -> PathBuf {
+    root.join(format!("{index}-{reader:?}"))
+        .join(crate::closing::CLOSING_DIRECTORY)
+}
+
+/// Whether a record file holds a record (not just the header that means none).
+fn holds_record(bytes: &Option<Vec<u8>>) -> bool {
+    bytes
+        .as_ref()
+        .is_some_and(|bytes| bytes.iter().filter(|byte| **byte == b'\n').count() > 1)
+}
+
+#[test]
+fn every_durable_combination_is_safe_for_every_reader() {
+    use Record::{Absent, OtherNetwork, ThisNetwork, Unreadable};
+    use Row::{Client, Host, NotMember, RoleNone};
+    let harness = Harness::without_worker();
+    let root = tempfile::Builder::new()
+        .prefix("blueroute-ccr-r1-08-")
+        .tempdir()
+        .unwrap();
+    let records = [Absent, ThisNetwork, OtherNetwork, Unreadable];
+    let mut index = 0;
+    let mut rows_checked = 0;
+    for closing in records {
+        for prepared in records {
+            for row in [Host, RoleNone, Client, NotMember] {
+                let state = format!("C={closing:?} P={prepared:?} M={row:?}");
+                let base = root.path().join(format!("{index}-base"));
+                seed_state(&harness.host_dir, &base, closing, prepared, row);
+                let outcome = |reader: Reader| {
+                    let dir = root.path().join(format!("{index}-{reader:?}"));
+                    copy_dir(&base, &dir);
+                    run_reader(&harness, reader, &dir)
+                };
+                let pre = outcome(Reader::PreC02);
+                let c02 = outcome(Reader::C02);
+                let current = outcome(Reader::Current);
+                index += 1;
+                let all = [(&pre, "pre-C-02"), (&c02, "C-02"), (&current, "current")];
+
+                // A closure this design calls committed (a closing record for this network,
+                // beside the guard or a completed leave) is hosted by no reader.
+                if closing == ThisNetwork && matches!(row, RoleNone | NotMember) {
+                    for (outcome, name) in all {
+                        assert!(!outcome.hosted(), "{state}: {name} hosted: {outcome:?}");
+                    }
+                }
+                // The current daemon never hosts beside a closing record for this network, or
+                // beside an unreadable record, and never starts hosting a client network.
+                if closing == ThisNetwork
+                    || closing == Unreadable
+                    || prepared == Unreadable
+                    || row == Client
+                {
+                    assert!(!current.hosted(), "{state}: current hosted: {current:?}");
+                }
+                // It never runs host teardown on a client row or a network it has no row for.
+                if row == Client || closing == OtherNetwork {
+                    assert_eq!(current.stops, 0, "{state}: current tore down: {current:?}");
+                }
+                // An unreadable record, a closing record for another network or a client network
+                // is kept byte for byte by the current daemon.
+                let base_records = base.join(crate::closing::CLOSING_DIRECTORY);
+                let finishable = closing == ThisNetwork && row != Client;
+                if (closing == Unreadable || prepared == Unreadable || closing == OtherNetwork)
+                    && !finishable
+                    || (closing == ThisNetwork && row == Client)
+                {
+                    assert_eq!(
+                        current.closing_after,
+                        std::fs::read(base_records.join("closing-host-v1")).ok(),
+                        "{state}: current changed the closing record"
+                    );
+                }
+                // Beside an unreadable preparation a committed closure is still finished as far
+                // as clearing the records, then stops there: the closing record is kept (with the
+                // attempt recorded) and still names this network.
+                if finishable && prepared == Unreadable {
+                    let kept = crate::closing::ClosingStore::new(dir_records(
+                        root.path(),
+                        index - 1,
+                        Reader::Current,
+                    ))
+                    .load()
+                    .unwrap();
+                    assert_eq!(
+                        kept.map(|intent| intent.network),
+                        Some(network()),
+                        "{state}"
+                    );
+                }
+                if prepared == Unreadable {
+                    assert_eq!(
+                        current.prepared_after,
+                        std::fs::read(base_records.join("leave-prepared-v1")).ok(),
+                        "{state}: current changed the unreadable preparation"
+                    );
+                }
+                // Uncommitted recovery: a preparation for this network with no closing record is
+                // rolled back to hosting, and retired, when the row is host or none.
+                if closing == Absent && prepared == ThisNetwork && matches!(row, Host | RoleNone) {
+                    assert!(current.hosted(), "{state}: not rolled back: {current:?}");
+                    assert_eq!(
+                        current.row_after,
+                        (MembershipState::Member, Some(MembershipRole::Host)),
+                        "{state}"
+                    );
+                    assert!(!holds_record(&current.prepared_after), "{state}");
+                }
+                // A preparation never grants host authority by itself: for another network it is
+                // retired without hosting anything that the membership does not already say.
+                if closing == Absent && prepared == OtherNetwork {
+                    assert_eq!(current.hosted(), row == Host, "{state}: {current:?}");
+                    assert!(!holds_record(&current.prepared_after), "{state}");
+                }
+
+                // The rows of the design's state table (section 7), exactly: whether each reader
+                // hosts, in the order pre-C-02, C-02, current.
+                let expected = match (closing, prepared, row) {
+                    (Absent, Absent, Host) => Some(("B0", [true, true, true])),
+                    (Absent, ThisNetwork, Host) => Some(("B1/R", [true, true, true])),
+                    (Absent, ThisNetwork, RoleNone) => Some(("B2", [false, false, true])),
+                    (ThisNetwork, ThisNetwork, RoleNone) => Some(("B3", [false, false, false])),
+                    (ThisNetwork, Absent, RoleNone) => Some(("B3c", [false, false, false])),
+                    (ThisNetwork, ThisNetwork, NotMember) => Some(("B5", [false, false, false])),
+                    (ThisNetwork, Absent, NotMember) => Some(("B6", [false, false, false])),
+                    (Absent, Absent, NotMember) => Some(("B7", [false, false, false])),
+                    // The legacy unsafe state: only the pre-C-02 reader hosts it, and the current
+                    // daemon repairs it (checked below).
+                    (ThisNetwork, Absent, Host) => Some(("L", [true, false, false])),
+                    _ => None,
+                };
+                if let Some((name, hosts)) = expected {
+                    let got = [pre.hosted(), c02.hosted(), current.hosted()];
+                    assert_eq!(
+                        got, hosts,
+                        "row {name} ({state}): {pre:?} {c02:?} {current:?}"
+                    );
+                    rows_checked += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(index, 64);
+    assert_eq!(rows_checked, 9);
+}
+
+/// After the current daemon has run over the legacy state L once, even with teardown still
+/// failing, no reader hosts the network: the repair makes the downgrade safe.
+#[test]
+fn after_the_current_daemon_repairs_the_legacy_state_no_reader_hosts_it() {
+    let harness = Harness::without_worker();
+    let root = tempfile::Builder::new()
+        .prefix("blueroute-ccr-r1-08-l-")
+        .tempdir()
+        .unwrap();
+    let base = root.path().join("base");
+    seed_state(
+        &harness.host_dir,
+        &base,
+        Record::ThisNetwork,
+        Record::Absent,
+        Row::Host,
+    );
+    let (operations, runtime) = harness.restart_in(&base);
+    *runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    let error = futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::LeaveCleanupPending, "{error}");
+    for reader in [Reader::PreC02, Reader::C02, Reader::Current] {
+        let dir = root.path().join(format!("{reader:?}"));
+        copy_dir(&base, &dir);
+        let outcome = run_reader(&harness, reader, &dir);
+        assert!(
+            !outcome.hosted(),
+            "{reader:?} hosted the repaired state: {outcome:?}"
+        );
+    }
+}

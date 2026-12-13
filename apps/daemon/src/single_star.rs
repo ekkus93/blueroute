@@ -2191,6 +2191,8 @@ mod repair_bus_tests;
 
 #[cfg(test)]
 pub(crate) mod af56171_restore;
+#[cfg(test)]
+pub(crate) mod b5d7b41_restore;
 
 #[cfg(test)]
 mod tests {

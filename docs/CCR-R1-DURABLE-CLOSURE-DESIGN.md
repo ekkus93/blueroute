@@ -6,7 +6,8 @@ record, step 1 with outcomes R1 and R2, section 5.2 and section 5.4 for P. CCR-R
 2026-12-13: the additive diagnostics field `unresolved_leave`, health, gates and cancellation.
 CCR-R1-05 implemented 2026-12-13: section 5.1 in full and daemon-level tests for section 5.4.
 CCR-R1-06 implemented 2026-12-13: section 6. CCR-R1-07 done 2026-12-13: the crash and fault
-matrix over the production stores. Older-reader evidence is CCR-R1-08. It
+matrix over the production stores. CCR-R1-08 done 2026-12-13: both older readers and the current
+daemon run against every durable combination. It
 changes no schema and no accepted policy, so the follow-up's rule lets it proceed without a new
 maintainer decision  
 **Baseline** · `b1dd4f9` (reviewed source `b5d7b41` plus the CCF-BASE reproductions)  
@@ -37,7 +38,7 @@ ordering makes it fail). The C-02 design already named this risk
 | Reader | Revisions | What it reads | Restore rule |
 | --- | --- | --- | --- |
 | Pre-C-02 v3 daemon | `6b2acd9` (v3 and the role, 2026-11-09) up to `8512c66^`; the simulated reader is `af56171` | v3 membership only | Startup restores only `Member` with role `host` (`require_host_role`, all 14 revisions that change `single_star.rs` in that range); the tick, where present (`db41609` on), reasserts only role `host` |
-| C-02 daemon | `8512c66` to `b5d7b41` | v3 membership and `closing-host-v1` | A valid record is finished, never restored; otherwise as above |
+| C-02 daemon | `8512c66` to `b5d7b41`; the simulated reader is `b5d7b41` | v3 membership and `closing-host-v1` | A valid record is finished, never restored; otherwise as above |
 | This design | CCR-R1-03 on | v3 membership, `closing-host-v1`, and the new `leave-prepared-v1` | Section 5 |
 | Package removal | the same three generations, run by `prerm remove` | as their daemon | Section 6 |
 
@@ -226,7 +227,7 @@ interrupted preparation (B2, B2x) needs this version to roll it back.
 | CF-DOWN-06 | 5.1, 5.4, row L | CCR-R1-05: legacy repair, invalid and mismatched records |
 | CF-DOWN-07 | 6 | CCR-R1-06 and CCF-VALIDATE-03 |
 | CF-DOWN-08 | 4, 7 | CCR-R1-07: production stores, real pinned client, faults at P, guard, C, `NotMember`, clearing P and C, and the rename-then-error case |
-| CF-DOWN-09 | 2, 7 | CCR-R1-08: `single_star/af56171_restore.rs` run against every row of section 7 |
+| CF-DOWN-09 | 2, 7 | CCR-R1-08: `single_star/af56171_restore.rs` and `single_star/b5d7b41_restore.rs` run against every row of section 7 |
 
 The rename-then-error outcome is injected by a test hook in the stores (or a directory whose
 `fsync` fails) rather than by guessing; CCR-R1-07 chooses the hook, which stays test-only.

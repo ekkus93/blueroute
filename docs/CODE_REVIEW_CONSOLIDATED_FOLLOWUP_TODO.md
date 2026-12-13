@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted, CCR-R1-01 to CCR-R1-07 done 2026-12-13; all corrective acceptance open  
+**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2, CCR-R3, integration, validation and closeout open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -38,7 +38,7 @@ or acceptance item.
 | Task | Required outcome | Dependencies | State |
 | --- | --- | --- | --- |
 | CCF-BASE | Reproducible baseline, inventories and sensitive reproductions | Current source and accepted guidance | [x] |
-| CCR-R1 | Durable closure prevents older-reader Host restoration | CCF-BASE; documented transaction protocol | [-] |
+| CCR-R1 | Durable closure prevents older-reader Host restoration | CCF-BASE; documented transaction protocol | [x] |
 | CCR-R2 | Public outcomes accurately distinguish closure and notification | CCF-BASE; final transaction outcome vocabulary | [ ] |
 | CCR-R3 | Current registers and complete comparison evidence agree | CCF-BASE; final CCR-R1/R2 behavior for closeout | [ ] |
 | CCF-INTEGRATION | Actual service/store/client/older-reader boundaries verified | Relevant CCR-R1/R2 implementation | [ ] |
@@ -99,7 +99,7 @@ comparison, source SHA and fixture scope. Every subsequent task has an identifie
   commit failure, final save failure, record-clear failure, rename/sync ambiguity and crash/cancel
   boundaries. Assert files, client outcome, runtime starts/stops, ownership and public snapshots.
   Demonstrate failure of the key regression under the reviewed ordering.
-- [ ] **CCR-R1-08** Exercise the actual earlier restore logic against all relevant durable
+- [x] **CCR-R1-08** Exercise the actual earlier restore logic against all relevant durable
   combinations, including legacy unsafe state and interruption between writes. Record source
   SHA and fixture limitations; assert zero older/current Host starts after safe commit. Test
   uncommitted recovery and wrong-network/client records as well as the terminal-client case.
@@ -305,7 +305,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | Work | Candidate / correction | Sensitive regression or comparison | Validation / qualification | Remaining acceptance |
 | --- | --- | --- | --- | --- |
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
-| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back | Software only | CCR-R1-08 and parent acceptance |
+| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back; the CCR-R1-08 three-reader matrix over 64 durable states ([journal](#ccr-r1-08-older-readers-against-every-durable-state-2026-12-13)) fails on the CCR-R1-04 code | Software only, with simulated older readers (`af56171`, `b5d7b41`); no installed downgrade | None for CCR-R1. Private-broker integration (CCF-INTEGRATION-02) and installed-package qualification (CCF-VALIDATE-03) remain |
 | CCR-R2 | Pending | Pending | Pending | CCR-R2-01 through -04 and parent acceptance |
 | CCR-R3 | Pending | Pending | Pending | CCR-R3-01 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
@@ -743,5 +743,85 @@ tests fail. They include three crash-matrix scenarios, each failing with "after 
 `b1dd4f9` itself (the `b5d7b41` ordering) that expectation was recorded failing in the
 [CCF-BASE journal](#ccf-base-baseline-and-reproductions-2026-12-13). It was not rebuilt from a
 separate worktree here, because the disk is 98% full.
+
+**Checks.** `tmp/fullcheck.sh` plus the five private-bus tests it omits: all 33 steps passed.
+
+### CCR-R1-08: older readers against every durable state (2026-12-13)
+
+**Source.** `b61759b` plus this change; tests and a test-only fixture only. Requirement
+CF-DOWN-05 and CF-DOWN-09; design sections 2, 7 and 8.
+
+**Readers.**
+- **Pre-C-02** (`af56171`): `single_star/af56171_restore.rs`, from CCF-BASE.
+- **C-02** (`b5d7b41`, new): `single_star/b5d7b41_restore.rs`. It lifts `finish_closing` (lines
+  998-1046), `reconcile_on_startup` (1346-1372) and `reconcile_running` (1374-1415) from
+  `git show b5d7b41:apps/daemon/src/single_star.rs` as free functions. Every helper they call
+  (`cleanup_pending`, `show_closing`, `announcer`, `current_capabilities`, `current_network`,
+  `require_host_role`, `ensure_nap_capability`, `bridge_name`, `local_star_address`,
+  `lock_error`) was compared and is byte-identical at `b5d7b41` and here. The `closing-host-v1`
+  format and the membership store are unchanged since `b5d7b41`; the preparation record is never
+  read by that code, as at `b5d7b41`.
+- **Current daemon.**
+
+**Limits.** Neither fixture runs the older binary, its D-Bus service, its control worker, its
+leave or its maintainer scripts. These are simulated older readers, not an installed downgrade.
+Older removal programs are covered by analysis only (CCR-R1-06).
+
+**Matrix** (`every_durable_combination_is_safe_for_every_reader`). It covers every combination
+of:
+- closing record: absent, this network, another network, unreadable;
+- preparation record: the same four;
+- this network's row: `Member`/`host`, `Member`/none, `Member`/`client`, `NotMember`.
+
+That is 64 states, built with the production stores. Each reader starts and then ticks, as fresh
+daemons in turn, on its own copy, and the test checks host starts, reasserts, teardowns, the
+records and the row. Safety rules over all 64 states:
+- A closing record for this network beside role none or `NotMember`, which is every committed
+  state this design writes, is hosted by no reader.
+- The current daemon never hosts beside a closing record for this network or an unreadable
+  record, and never hosts a client network.
+- It never tears down a client row or a network without a row.
+- It keeps unreadable records, closing records for another network and client-network records
+  byte for byte. The one exception: beside an unreadable preparation, a committed closure is
+  finished up to clearing the records, then the closing record is kept (with the attempt
+  recorded) and still names the network.
+- A preparation for this network without a closing record is rolled back to `Member`/`host`,
+  hosted and retired when the row is host or none.
+- A preparation for another network is retired and grants nothing.
+
+**Exact state-table rows** (section 7). Whether each reader hosts, in the order pre-C-02, C-02,
+current, all as the design says:
+
+| Row | Pre-C-02 | C-02 | Current |
+| --- | --- | --- | --- |
+| B0 | yes | yes | yes |
+| B1/R | yes | yes | yes |
+| B2 | no | no | yes |
+| B3 | no | no | no |
+| B3c | no | no | no |
+| B5 | no | no | no |
+| B6 | no | no | no |
+| B7 | no | no | no |
+| L | yes | no | no |
+
+Row L is the documented limit, a state only the earlier C-02 code writes.
+`after_the_current_daemon_repairs_the_legacy_state_no_reader_hosts_it` shows one current startup
+with teardown still failing makes all three readers refuse it. Interruption between writes with
+a real terminal client is the CCR-R1-07 crash matrix (pre-C-02 reader and current daemon).
+
+**Negative control.** With `single_star.rs` at `a36df71` (CCR-R1-04), the matrix fails at
+`C=ThisNetwork P=Absent M=Client`: the current daemon tore down a client network (one
+`stop_host`).
+
+**Parent.** CCR-R1 is accepted on software evidence:
+- Every committed state is refused by both simulated older readers and the current daemon
+  (CCR-R1-03, -07, -08).
+- A failure before the commit is recoverable and announces nothing (CCR-R1-02, -03, -07).
+- Restart, tick, retry and removal keep proof and safety (CCR-R1-04 to -06).
+- The real-client regression failed on the reviewed ordering (CCF-BASE) and passes now, and the
+  crash matrix fails again when that ordering is put back (CCR-R1-07).
+
+Installed-package and downgrade qualification (CCF-VALIDATE-03) and private-broker integration
+(CCF-INTEGRATION-02) are not claimed here.
 
 **Checks.** `tmp/fullcheck.sh` plus the five private-bus tests it omits: all 33 steps passed.
