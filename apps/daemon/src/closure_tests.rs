@@ -1276,3 +1276,73 @@ fn a_running_check_during_a_leave_leaves_the_host_alone() {
     assert!(!harness.hosting());
     assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
 }
+
+/// Status as the daemon builds it at startup: the current network read from the store before
+/// startup reconciliation runs.
+fn startup_status(harness: &Harness) -> DaemonStatus {
+    DaemonStatus {
+        api_version: ApiVersion::CURRENT,
+        local_node: Some(NodeId::from_bytes([8; 16])),
+        current_network: crate::current_network(&harness.store.load().unwrap()).unwrap(),
+        health: HealthLevel::Healthy,
+        capabilities: harness.capabilities.clone(),
+    }
+}
+
+// Found on the rig (CCR-QUALIFY-04): a restart that finishes a committed host leave kept
+// reporting that network as current, because status was read before startup finished it and
+// the tick clears only a closure it saw pending.
+#[test]
+fn a_restart_that_finishes_a_closure_no_longer_reports_that_network() {
+    let harness = Harness::host_only();
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    assert!(is_pending(&harness.leave().unwrap_err()));
+    let mut status = startup_status(&harness);
+    assert_eq!(status.current_network, Some(network()));
+    let (operations, _runtime) = harness.restart();
+    let reconciled = futures_lite::future::block_on(crate::reconcile_startup(
+        operations.as_ref(),
+        &harness.store,
+        &mut status,
+    ));
+    assert!(reconciled);
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert_eq!(status.current_network, None);
+    assert_eq!(status.health, HealthLevel::Healthy);
+    let service = DaemonService::with_network_operations(status, operations.clone());
+    service.sync_closure();
+    assert_eq!(service.status_snapshot().unwrap().current_network, None);
+}
+
+// A closure that still cannot finish at startup stays current and degraded until the tick
+// finishes it; a restored host stays current.
+#[test]
+fn startup_keeps_an_unfinished_closure_or_a_restored_host_current() {
+    let harness = Harness::host_only();
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    assert!(is_pending(&harness.leave().unwrap_err()));
+    let mut status = startup_status(&harness);
+    let (operations, runtime) = harness.restart();
+    *runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    let reconciled = futures_lite::future::block_on(crate::reconcile_startup(
+        operations.as_ref(),
+        &harness.store,
+        &mut status,
+    ));
+    assert!(!reconciled);
+    assert_eq!(status.current_network, Some(network()));
+    assert_eq!(status.health, HealthLevel::Degraded);
+    assert!(operations.closing_status().is_some());
+
+    let harness = Harness::host_only();
+    let mut status = startup_status(&harness);
+    let (operations, runtime) = harness.restart();
+    assert!(futures_lite::future::block_on(crate::reconcile_startup(
+        operations.as_ref(),
+        &harness.store,
+        &mut status,
+    )));
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(status.current_network, Some(network()));
+    assert_eq!(status.health, HealthLevel::Healthy);
+}

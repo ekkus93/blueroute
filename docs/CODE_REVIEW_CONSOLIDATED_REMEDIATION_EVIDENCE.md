@@ -229,6 +229,33 @@ reinstalled daemon finishes the closure (owned state already gone), saves `NotMe
 it, and purge deletes it with the rest of the state. This change postdates the `5d89b3b` package
 hashes above, so CCR-QUALIFY installs the later build recorded with it.
 
+## CCR-QUALIFY-04 installed package checks on the client machine (C), 2026-12-12
+
+Debian 13.3, kernel 6.12.69, package `blueroute_0.1.0_amd64.deb` from `d0299ed` (SHA-256
+`4f65445b0d83e35170ae84c8c6c8f2aac0a1a878fabf113670c1cc95740b43a1`, daemon binary
+`4819f7d3…4b42`, both matching the CCR-VALIDATE build). Before the run, C's state directory was
+archived (root-only) and the NetworkManager connection list and interface list were recorded as
+the baseline. The wired control link and Wi-Fi stayed up throughout. NetworkManager and BlueZ were
+never restarted, and C's pairing with H was not touched.
+
+| Step | Result |
+| --- | --- |
+| Upgrade over the earlier `0.1.0` build (`dpkg -i`) | Unpacked over 0.1.0. The service restarted onto the `d0299ed` binary. `node-id`, `memberships-v1` and the peer key were unchanged (checksums). Status Healthy. |
+| Pending host closure, then `dpkg -r` | A real network was created (its owned bridge profile and bridge up), the daemon stopped, and the state a crash just after the commit leaves was written: membership `member`/`none` and a closing record naming the network. Removal succeeded: `networks 29, failed 0, unresolved_roles 0, remaining_owned_resources 0`. The NetworkManager connections and interfaces matched the baseline exactly. State, including the closing record, was kept. |
+| Reinstall (`dpkg -i`) | The daemon finished the closure at startup: membership `not-member`, closing record empty, removal marker gone, NetworkManager unchanged. **Defect found:** status still reported the finished network as current (see below). |
+| Unreadable closing record, then `dpkg -r` | A second network was created, the same pending state written with an invalid record. Removal failed (`PersistenceError`, "invalid closing network identity"), dpkg kept the package installed, `postinst abort-remove` restarted the service and cleared the marker, and nothing was touched. The daemon ran Degraded with `startup_reconciliation` failed. After the record was made valid and only `blueroute.service` restarted, the closure finished and NetworkManager and the interfaces were back at the baseline (status showed the same defect). |
+| Purge (`dpkg -P`) | Removal succeeded (`networks 30`, nothing left), the package and its files were removed and `/var/lib/blueroute` deleted. NetworkManager unchanged, wired and Wi-Fi connected. |
+| Restore | The archived state put back, then `d0299ed` installed: the original NodeId, the peer key, idle, Healthy, NetworkManager and interfaces at the baseline. |
+
+**Defect: status after a closure finished at startup.** `main.rs` read the current network from the
+store before `reconcile_on_startup`. Startup finished the closure, but status kept naming the
+network, because `sync_closure` clears only a closure it saw pending. Fixed by
+`reconcile_startup` (single_star.rs), which runs the startup reconciliation and then reads the
+current network again. Tests: `a_restart_that_finishes_a_closure_no_longer_reports_that_network`
+and `startup_keeps_an_unfinished_closure_or_a_restored_host_current`. Without the re-read, the
+first test fails with the network still current (`left: Some(...)`, `right: None`), as on C.
+The removal and reinstall steps are repeated on the fixed build.
+
 ## Regression-sensitivity outputs
 
 Each check below restored a reviewed defect or removed a guarded behaviour, ran the named tests,

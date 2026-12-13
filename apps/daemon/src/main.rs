@@ -11,7 +11,7 @@ use blueroute_daemon::{
     PeerPinStore, PendingHostCommitAuthorization, PendingJoinOperations, PendingJoinStore,
     ReconnectPolicy, RemovalPaths, SingleStarNetworkOperations, SystemClientLeave,
     TransactionalJoinNetworkOperations, acquire_instance_lock, cleanup_failure_text,
-    cleanup_outcome, current_network, removal_pending, run_removal_cleanup,
+    cleanup_outcome, current_network, reconcile_startup, removal_pending, run_removal_cleanup,
     spawn_daemon_control_worker_with_peers, spawn_daemon_runtime_worker, spawn_state_publisher,
     system_diagnostics_from_report, watch_host_changes,
 };
@@ -209,31 +209,19 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .and_then(|network| membership_registry.network(&network))
         .is_some_and(|membership| membership.role == Some(MembershipRole::Client));
     let network_operations = Arc::new(SingleStarNetworkOperations::new(
-        NetworkMembershipStore::new(membership_path),
+        NetworkMembershipStore::new(membership_path.clone()),
         config.clone(),
         capabilities.clone(),
     ));
     // A host leave tells its connected clients through the control worker (P7-006, C-02).
     network_operations.announce_through(control_peers.clone());
-    let startup_reconciled = if joined_client {
-        true
-    } else if let Err(error) = network_operations.reconcile_on_startup().await {
-        if status.health == HealthLevel::Healthy {
-            status.health = HealthLevel::Degraded;
-        }
-        eprintln!(
-            "{}",
-            serde_json::json!({
-                "component": "daemon_runtime",
-                "event": "startup_reconciliation",
-                "outcome": "failed",
-                "failure_class": format!("{:?}", error.kind()),
-            })
-        );
-        false
-    } else {
-        true
-    };
+    let startup_reconciled = joined_client
+        || reconcile_startup(
+            network_operations.as_ref(),
+            &NetworkMembershipStore::new(membership_path),
+            &mut status,
+        )
+        .await;
     let system_diagnostics = system_diagnostics_from_report(&capability_report);
     let worker_network_operations: Arc<dyn NetworkOperations> = network_operations.clone();
     let host_check: Arc<dyn NetworkOperations> = network_operations.clone();

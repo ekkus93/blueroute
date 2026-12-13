@@ -129,6 +129,7 @@ pub use runtime_health::{
 pub use single_star::{
     LinuxStarHostRuntime, NetworkIdGenerator, NetworkOperationFuture, NetworkOperations,
     SingleStarNetworkOperations, StarHostRuntime, SystemNetworkIdGenerator, current_network,
+    reconcile_startup,
 };
 pub use state_publisher::{
     NETWORK_RECHECK, SAMPLE_DEADLINE, STATE_RECHECK, STOP_POLL, StatePublisher,

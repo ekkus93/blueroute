@@ -1616,6 +1616,41 @@ fn owned_interface_diagnostics(
         .collect()
 }
 
+/// The daemon's startup reconciliation (P6-009, C-02), then the current network read again from
+/// the store. Startup may change what is current: it finishes a committed host leave left by a
+/// crash or a cut-short cleanup, which makes that network `NotMember`. The status read before
+/// reconciliation would otherwise keep naming it, because the maintenance tick clears only a
+/// closure it saw pending. A failed reconciliation degrades health; if the store cannot be read
+/// again, the earlier value stays. Returns whether reconciliation succeeded.
+pub async fn reconcile_startup(
+    operations: &dyn NetworkOperations,
+    store: &NetworkMembershipStore,
+    status: &mut blueroute_protocol::DaemonStatus,
+) -> bool {
+    let reconciled = match operations.reconcile_on_startup().await {
+        Ok(()) => true,
+        Err(error) => {
+            if status.health == blueroute_core::HealthLevel::Healthy {
+                status.health = blueroute_core::HealthLevel::Degraded;
+            }
+            eprintln!(
+                "{}",
+                serde_json::json!({
+                    "component": "daemon_runtime",
+                    "event": "startup_reconciliation",
+                    "outcome": "failed",
+                    "failure_class": format!("{:?}", error.kind()),
+                })
+            );
+            false
+        }
+    };
+    if let Ok(current) = store.load().and_then(|registry| current_network(&registry)) {
+        status.current_network = current;
+    }
+    reconciled
+}
+
 pub fn current_network(registry: &MembershipRegistry) -> Result<Option<NetworkId>, CoreError> {
     let mut members = registry
         .networks()
