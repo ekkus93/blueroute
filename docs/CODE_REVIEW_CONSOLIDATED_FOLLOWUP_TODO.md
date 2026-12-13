@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3-01 to CCR-R3-03 done 2026-12-13; CCR-R3 (rest), integration, validation and closeout open  
+**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3-01 to CCR-R3-04 done 2026-12-13; CCR-R3 (rest), integration, validation and closeout open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -141,7 +141,7 @@ behavior retain their existing distinct effects without widening protocol or fro
   and acceptance clause with the consolidated cross-reference. Preserve hierarchy, IDs, source
   states/locations, separate verdicts, evidence and gaps in a repository-maintained comparison.
   Include P6-011/P7-006 and current P6-012; count reconciliation is supplemental to leaf inspection.
-- [ ] **CCR-R3-04** Complete the full relevant Part A/B row and acceptance comparison, including
+- [x] **CCR-R3-04** Complete the full relevant Part A/B row and acceptance comparison, including
   package wording and local/remote/no-agent guidance. Distinguish document agreement from actual
   installed/physical observation. Retain every unevidenced original condition with an owner;
   explicitly resolve any prior deferral instead of silently calling it completed.
@@ -307,7 +307,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
 | CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back; the CCR-R1-08 three-reader matrix over 64 durable states ([journal](#ccr-r1-08-older-readers-against-every-durable-state-2026-12-13)) fails on the CCR-R1-04 code | Software only, with simulated older readers (`af56171`, `b5d7b41`); no installed downgrade | None for CCR-R1. Private-broker integration (CCF-INTEGRATION-02) and installed-package qualification (CCF-VALIDATE-03) remain |
 | CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
-| CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)) | Document checks | Not applicable | CCR-R3-04 through -07 and parent acceptance |
+| CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)) | Document checks | No new observation; existing installed and rig records compared | CCR-R3-05 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
 | CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
 | CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
@@ -1138,3 +1138,57 @@ adapter pair, dated 2026-12-13). The register now has 155 task rows, matching `T
 
 **Checks.** The merge coverage check (925 of 925 items, 155 of 155 tasks), the local link and
 anchor check, Markdown table cell counts and the privacy grep passed.
+
+### CCR-R3-04: Part A/B comparison (2026-12-13)
+
+**Source.** `9adccc4` plus this change; documentation only. Requirement CF-DOC-04. Result:
+[CCR-R3-04-PART-AB-COMPARISON.md](CCR-R3-04-PART-AB-COMPARISON.md).
+
+**Compared.**
+- Every check of procedure steps A0 to A5, B1 and B2 (29 rows), against the Part A records
+  (`3cc06a7` failed and superseded; `fc93e98` passed), the Part B record, the rig record and the
+  CCR-QUALIFY-04 installed checks at `6151bd1`. Each row gives its layer and candidate.
+- CR-QUALIFY-01 to -08.
+- Part A findings QA-A-01 to -10.
+- Six summaries: the procedure status line, the remediation TODO, the hardware tracker and three
+  in `TODO_CONSOLIDATED.md`.
+- Both packages' descriptions and the manifest.
+- The local, remote and no-agent authorization guidance in P5-007, the user and troubleshooting
+  guides and the three front ends.
+
+Document agreement and installed or physical observation are separate columns or tables
+throughout. No new observation was made.
+
+**Findings.**
+- **Never observed.** Two conditions handed on earlier were never observed anywhere, and are now
+  open with owners instead of implied done:
+  - the "unknown active role" removal with `bluetoothd` running (QA-A-07), owned by CR-QUALIFY;
+  - the no-agent refusal, a dismissed prompt and "asked every time" in a remote session on an
+    installed system, owned by BR-05 and P5-007. Root over SSH and one prompted change in an
+    xrdp session were observed, at `d800003`.
+- **Not rerun on Part A.** Removal changes after Part A's candidate are listed with the later
+  evidence for each. CCR-R1-06 (`301b045`) has no installed run. The installed rerun on the
+  combined candidate belongs to CCF-VALIDATE-03 and the consolidated "requalify" item.
+- **Scoped.** The B2 desktop observation used a release build, not the installed package, and is
+  scoped as such.
+- **Still open.** The third-device check stays open (BR-02, CR-QUALIFY-06/08).
+
+**Corrected in this change.**
+- `USER_GUIDE.md`'s troubleshooting table told users "do not substitute `sudo blueroute`",
+  contradicting P5-007, the troubleshooting guide and every front end. It now points at the
+  refusal's own advice.
+- The procedure's status line predated B1's joined half and B2; a dated note is added and the old
+  text kept.
+- Three committed documents (the Part B record, the remediation TODO and `TODO.md`) still named
+  the rig machines; they now use roles. The privacy grep is now extended to scan all of `docs/`,
+  not only each change's diff.
+
+**Deferrals resolved.**
+- C-03-06 item 4 (the Part A/B row comparison): completed as a document comparison.
+- C-03-06 item 3 (the installed authorization recheck): completed in part; the rest is open as
+  above.
+- QA-A-07: the joined-client case is covered by Part B; the unknown-role case is open.
+- QA-A-10: kept under P6-009.
+
+**Checks.** The local link and anchor check, Markdown table cell counts, and the privacy grep
+over the diff and over all of `docs/` passed.

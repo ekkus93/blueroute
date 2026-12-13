@@ -173,7 +173,7 @@ host", the PAN interface on H carried 10.201.122.2/24 from the owned profile
 - [x] **Foreign state:** H's addresses, routes, rules, links and `ip_forward` match the snapshot
   taken before the join, and the pairing with C is kept. The other differences are expected
   (`dpkg` state, service state, the state directory) or not BlueRoute's: BlueZ cached C's GATT
-  services after the connection, and NetworkManager's own in-memory "kawa Network" profile for the
+  services after the connection, and NetworkManager's own in-memory "<C's host name> Network" profile for the
   paired device appeared after pairing and vanished when `bluetoothd` stopped. NetworkManager's
   audit log shows no D-Bus add or delete of that profile; every BlueRoute add and delete is listed
   there.

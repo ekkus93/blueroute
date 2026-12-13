@@ -1,6 +1,9 @@
 # CR-QUALIFY: Installed-System and Physical Cleanup Qualification
 
 Status: **procedure ready; Part A PASSED (2026-11-17 rerun, `fc93e98`), Part B IN PROGRESS (B1 host teardown PASSED 2026-12-11 after RIG-02)**
+(2026-12-13, CCR-R3-04: B1's joined-client half and B2 also passed on 2026-12-11, and installed checks
+on the rig's client machine followed at `6151bd1` on 2026-12-12; only B1's third-device check
+remains. See the [Part A/B comparison](CCR-R3-04-PART-AB-COMPARISON.md).)
 (revised 2026-11-13 by FU-06: Part A no longer needs an adapter, and a seeded joined client must
 fail honestly; revised 2026-11-14 by
 LC-QUALIFY-01: an active membership with an unknown role must fail too, and recover only once

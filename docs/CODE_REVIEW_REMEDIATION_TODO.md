@@ -440,7 +440,7 @@ link loss found eight more defects, all fixed and verified on the rig; see
   second, and every connection is still accepted only through fresh ownership observations.
   Rig A/B, hosting idle, 60 s each, two rounds: control thread 67 → 36 and 63 → 35 ticks, daemon
   2.40 → 1.50 % and 2.20 → 1.40 %; the listener closed 0.7 s after a leave (about 1 s before) and a
-  connection was still picked up in 67 ms. Readings vary about twofold between runs on droog3, so
+  connection was still picked up in 67 ms. Readings vary about twofold between runs on the rig host (H), so
   the earlier "1.7 % against 1.0 %" was within that noise, not a regression. (A first version that
   rechecked every 5 s with no membership read was faster still but left the listener up to 5 s
   after a leave; the existing worker tests caught it.)
@@ -458,7 +458,7 @@ Code review of the 2026-12-11 commits (`29d94c9~1..447ae4f`), findings checked a
   client attached for good).
 - [x] **RV-02:** Host teardown disconnects every client through BlueZ before ending any kernel
   session, tries every client even when one fails, and keeps the kernel session of a client BlueZ
-  could not drop, so a retry finds it. Rechecked on the rig: a plain client of droog3 dropped on
+  could not drop, so a retry finds it. Rechecked on the rig: a plain client of the rig host (H) dropped on
   both ends 2.75 s after `network leave`, with nothing left behind.
 - [x] **RV-03:** A client that leaves by itself during host teardown no longer aborts it; its
   vanished session counts as gone and the other clients are still disconnected.

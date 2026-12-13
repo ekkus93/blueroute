@@ -143,7 +143,7 @@ blueroute --json status
 | Cannot host | Inspect NAP capability; a PANU-only computer may eventually join but cannot necessarily host. |
 | Daemon unavailable | `systemctl status blueroute.service` and `sudo journalctl -b -u blueroute.service`. |
 | Status "Working, with problems" after Bluetooth or NetworkManager restarted | Wait about 15 seconds: a hosting computer checks itself and sets its network up again. If it stays degraded, check that both services are running. |
-| Permission denied | Use the CLI's normal PolicyKit path; do not substitute `sudo blueroute`. |
+| Permission denied | The refusal says why and what to do: try again and enter the password, or where no password window can open (for example over SSH) run the one `sudo blueroute …` command it shows. See *Permission denied* in the [troubleshooting guide](TROUBLESHOOTING.md#permission-denied). |
 | Visible network but join fails | Production join is disabled; discovery does not authenticate. |
 | Address conflict | Inspect `blueroute diagnostics show` and `ip -4 route`; preserve unrelated routes. |
 | Hosted network refuses leave | Preserve persistent state and collect logs; unknown ownership fails closed. |
