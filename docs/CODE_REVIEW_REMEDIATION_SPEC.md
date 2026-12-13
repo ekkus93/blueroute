@@ -42,7 +42,7 @@ are traceability links, not permission to complete or reclassify their unrelated
   gate and the independently confirmed identity, pin, TLS, and exporter requirements.
 - Keep Internet sharing disabled. Do not implement gateway, live routing, topology orchestration,
   GUI Join, or the rest of P1–P19 as incidental remediation work.
-- Preserve the read-only TUI product decision. Its original action-workflow acceptance remains
+- Preserve the read-only TUI product decision (superseded for create, leave, retry and rename by the 2026-12-11 maintainer decision in [P11-003](TODO.md#p11-003--implement-networks-screen); admitting or removing a peer key stays a shell command). Its original action-workflow acceptance remains
   separately unresolved and must be described accurately.
 - Retain existing component hardware evidence at its recorded scope and revision. New software
   evidence does not qualify Bluetooth, controller limits, multi-hop behavior, or a v1 release.
@@ -64,7 +64,7 @@ are traceability links, not permission to complete or reclassify their unrelated
    name, address, or Bluetooth device alone never grants ownership.
 7. Failed graph operations leave the previous valid graph intact. Failed cleanup preserves
    enough evidence for a safe retry.
-8. Core remains free of D-Bus/backend types; unsafe Rust remains forbidden; lint rules remain
+8. Core remains free of D-Bus/backend types; unsafe Rust remains denied except the two BNEP `ioctl` calls in `bnep.rs` (RIG-02; see `CONTRIBUTING.md`, corrected 2026-12-12); lint rules remain
    enabled. Production networking continues to use typed system APIs rather than shell tools.
 9. Software regression tests must run without physical Bluetooth and must not alter live host
    services or networking. Privileged qualification uses a deliberately isolated test system.
@@ -313,7 +313,7 @@ TLS/enrollment/runtime summaries without declaring gated outbound joining physic
 **DOC-3:** Update current summaries in SPEC, the original TODO, threat model, support/hardware
 tracker, and user/administrator/development/packaging documents where affected. Preserve stable
 original task IDs and historical evidence; label superseded status prose instead of rewriting
-past results as new evidence. Distinguish the real read-only TUI from obsolete placeholder notes.
+past results as new evidence. Distinguish the real read-only TUI (superseded for create, leave, retry and rename by the 2026-12-11 maintainer decision in [P11-003](TODO.md#p11-003--implement-networks-screen); admitting or removing a peer key stays a shell command) from obsolete placeholder notes.
 
 **DOC-4:** Keep one clear current-status authority. Link this remediation backlog to original
 tasks when implementation begins, without copying another competing P0–P19 status table. A

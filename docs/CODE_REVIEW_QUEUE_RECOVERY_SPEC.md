@@ -28,7 +28,7 @@ about but not directly exercised. Cover that boundary while repairing queue prog
 - Keep owner-bound Version/Request destinations, compatibility rules, typed errors, terminal
   retirement, mutation no-replay, authorization, authenticated identities, pins and revocation.
 - Keep privileged networking in daemon/Linux adapters and shared clients. Frontends retain narrow
-  payload-free notifications; TUI stays read-only. Production join stays closed and sharing off.
+  payload-free notifications; TUI stays read-only (superseded for create, leave, retry and rename by the 2026-12-11 maintainer decision in [P11-003](TODO.md#p11-003--implement-networks-screen); admitting or removing a peer key stays a shell command). Production join stays closed and sharing off.
 - Preserve API 1.7, membership schema v3, explicit cleanup classes, ownership proof retention,
   instance locking, writer quiescence, foreign-resource preservation and the cleanup run bound.
 - Do not add a role-editing API, new durable cleanup journal, wire epoch field, or routing/NAT/

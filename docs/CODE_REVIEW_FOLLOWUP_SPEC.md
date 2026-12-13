@@ -33,7 +33,7 @@ and versioned evidence, without depending on the review's temporary `/tmp` artif
   logic or broader privileges to CLI, TUI, desktop, or React hooks.
 - Preserve unique-owner command delivery, mutation no-replay rules, authorization, authenticated
   NodeId/NetworkId checks, pins, revocation, rollback, and foreign-resource ownership boundaries.
-- Keep production join closed, Internet sharing disabled, and the TUI read-only. Do not implement
+- Keep production join closed, Internet sharing disabled, and the TUI read-only (superseded for create, leave, retry and rename by the 2026-12-11 maintainer decision in [P11-003](TODO.md#p11-003--implement-networks-screen); admitting or removing a peer key stays a shell command). Do not implement
   future forwarding, NAT, firewall, or routing orchestration to satisfy this backlog.
 - Preserve the additive API 1.7 StateChanged compatibility contract and membership schema v3.
   Any necessary protocol/storage change requires an explicit compatibility/migration decision.

@@ -27,7 +27,7 @@ evidence; acceptance must not depend on temporary review programs or logs under 
 - Preserve owner-bound command delivery, compatibility checks, mutation no-replay, typed errors,
   bounded reconnect backoff, authorization, authenticated identity, pins, revocation, and rollback.
 - Keep Bluetooth/networking policy in daemon/Linux adapters and shared client code. Frontends
-  retain narrow payload-free notifications; TUI remains read-only.
+  retain narrow payload-free notifications; TUI remains read-only (superseded for create, leave, retry and rename by the 2026-12-11 maintainer decision in [P11-003](TODO.md#p11-003--implement-networks-screen); admitting or removing a peer key stays a shell command).
 - Keep production join closed and Internet sharing disabled. Do not add forwarding, routing,
   NAT, firewall, or general administrative mutation features to solve these defects.
 - Preserve API 1.7 and membership schema v3 unless a separately justified compatibility decision

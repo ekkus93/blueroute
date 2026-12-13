@@ -28,7 +28,7 @@ findings RLC-01/02 [CODE_REVIEW_QUEUE_RECOVERY_TODO.md](CODE_REVIEW_QUEUE_RECOVE
 - Run software work independently of deferred equipment. Preserve installed-system/physical
   gates and distinguish software completion from full qualification. Do not run qualification
   against ordinary host services, package state, or Bluetooth hardware as part of unit testing.
-- Keep production join closed, sharing disabled, TUI read-only, and security/API/schema
+- Keep production join closed, sharing disabled, TUI read-only (superseded for create, leave, retry and rename by the 2026-12-11 maintainer decision in [P11-003](TODO.md#p11-003--implement-networks-screen); admitting or removing a peer key stays a shell command), and security/API/schema
   invariants intact. Use pinned toolchains and repository contribution instructions.
 
 ## Maintainer decisions (2026-11-13)

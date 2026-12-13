@@ -33,3 +33,5 @@ A platform may be technically compatible before it is formally supported.
 ## Architectural discipline
 
 Front ends must not implement their own Bluetooth or routing logic. Hardware-specific behavior belongs behind capability and Linux adapter boundaries. Changes that intentionally alter an invariant in `docs/SPEC.md` should update the specification before or with the implementation.
+
+Unsafe Rust is denied workspace-wide (`unsafe_code = "deny"`). The one exception is the two BNEP `ioctl` calls in `crates/blueroute-linux/src/bnep.rs` (RIG-02), each with `#[allow(unsafe_code)]` and a `SAFETY` comment; CI fails on any other `allow(unsafe_code)` and on a third one in that file. Do not add others.

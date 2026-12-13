@@ -14,7 +14,7 @@
 - Software-only completion cannot close a task with required installed-system or physical
   acceptance. Use **SOFTWARE COMPLETE / HARDWARE DEFERRED** and retain its open gate.
 - Original incomplete features remain outside this work unless necessary to fix one of F1–F8.
-  Do not open production join, enable Internet sharing, or turn the read-only TUI into a mutator.
+  Do not open production join, enable Internet sharing, or turn the read-only TUI into a mutator (superseded for create, leave, retry and rename by the 2026-12-11 maintainer decision in [P11-003](TODO.md#p11-003--implement-networks-screen); admitting or removing a peer key stays a shell command).
 
 ## Task register and dependencies
 
@@ -263,7 +263,7 @@ cannot interfere with current view/link/loading behavior.
   original TODO, threat model, hardware/support tracker, and relevant operational guides.
 - [x] **CR-F7-04:** Describe owner/version/event guarantees, capability freshness, graph update
   semantics, and remove/upgrade/purge behavior after their implementations are accepted.
-- [x] **CR-F7-05:** Preserve historical evidence, stable original task IDs, the read-only TUI
+- [x] **CR-F7-05:** Preserve historical evidence, stable original task IDs, the read-only TUI (superseded for create, leave, retry and rename by the 2026-12-11 maintainer decision in [P11-003](TODO.md#p11-003--implement-networks-screen); admitting or removing a peer key stays a shell command)
   decision, closed Join, absent live routing, and disabled sharing boundaries.
 - [x] **CR-F7-06:** Link original affected tasks to remediation evidence without closing their
   unrelated product/hardware criteria; mark superseded summaries clearly.
