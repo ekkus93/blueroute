@@ -2053,3 +2053,198 @@ fn a_leave_cancelled_before_its_commit_writes_nothing() {
     harness.leave().unwrap();
     assert!(harness.wait_client_terminal(5));
 }
+
+// CCR-R1-05: a commit record beside membership that an earlier daemon, a crash or an
+// administrator left in another shape. The legacy unsafe state is guarded before anything else;
+// a record the membership cannot explain, or cannot be read, is kept and nothing is changed.
+
+/// The closing record path, for raw writes and byte-for-byte checks.
+fn closing_record_path(harness: &Harness) -> PathBuf {
+    harness
+        .host_dir
+        .join(crate::closing::CLOSING_DIRECTORY)
+        .join("closing-host-v1")
+}
+
+/// A committed leave whose teardown failed: the commit and the guard are on disk.
+fn committed_and_pending(harness: &Harness) {
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    assert!(is_pending(&harness.leave().unwrap_err()));
+    *harness.runtime.0.fail_stop.lock().unwrap() = None;
+}
+
+/// State L of the design: what `b5d7b41` left when its role write after the commit failed.
+#[test]
+fn a_legacy_closing_record_beside_a_host_role_is_guarded_before_anything_else() {
+    let harness = Harness::with_client();
+    committed_and_pending(&harness);
+    harness.set_role(Some(MembershipRole::Host));
+    // The defect this state carries: the older daemon would host it.
+    assert_eq!(harness.older_daemon_restores(), (1, 1));
+    // Startup writes the guard first, even though teardown still fails.
+    let (operations, runtime) = harness.restart();
+    *runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    let error = futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::LeaveCleanupPending, "{error}");
+    assert_eq!(harness.role(), None);
+    assert!(harness.intent_on_disk().is_some());
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.older_daemon_restores(), (0, 0));
+    // A later start finishes it.
+    let (operations, runtime) = harness.restart();
+    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(harness.intent_on_disk().is_none());
+}
+
+/// If the guard cannot be written, nothing else happens: no teardown, no restore, and the
+/// closure is reported pending with the error, never as safe.
+#[test]
+fn a_legacy_record_whose_guard_cannot_be_written_stays_pending_and_says_why() {
+    let harness = Harness::with_client();
+    committed_and_pending(&harness);
+    harness.set_role(Some(MembershipRole::Host));
+    let (operations, runtime) = harness.restart();
+    std::fs::set_permissions(&harness.host_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let error = futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap_err();
+    harness.repair_membership_save();
+    assert_eq!(error.kind(), ErrorKind::LeaveCleanupPending, "{error}");
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.0.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.role(), Some(MembershipRole::Host));
+    let closing = operations.closing_status().unwrap();
+    assert!(closing.last_error.is_some(), "{closing:?}");
+    // One failed attempt from the leave that left it, one for the guard.
+    assert!(
+        harness
+            .intent_on_disk()
+            .is_some_and(|intent| intent.attempts == 2)
+    );
+    futures_lite::future::block_on(operations.leave_network()).unwrap();
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+}
+
+/// A commit record naming a network this node joined as a client: no host teardown, nothing
+/// rewritten, every path refuses, and status says why.
+#[test]
+fn a_closing_record_for_a_client_network_is_kept_and_nothing_is_torn_down() {
+    let harness = Harness::host_only();
+    committed_and_pending(&harness);
+    harness.set_role(Some(MembershipRole::Client));
+    let before = std::fs::read(closing_record_path(&harness)).unwrap();
+    let (operations, runtime) = harness.restart();
+    let error = futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidState, "{error}");
+    assert!(futures_lite::future::block_on(operations.reconcile_running()).is_err());
+    assert!(futures_lite::future::block_on(operations.leave_network()).is_err());
+    assert_eq!(runtime.0.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.0.reasserts.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.role(), Some(MembershipRole::Client));
+    assert_eq!(harness.membership_state(), Some(MembershipState::Member));
+    assert_eq!(
+        std::fs::read(closing_record_path(&harness)).unwrap(),
+        before
+    );
+    let closing = operations.closing_status().unwrap();
+    assert!(
+        closing
+            .last_error
+            .as_deref()
+            .is_some_and(|text| text.contains("joined as a client")),
+        "{closing:?}"
+    );
+}
+
+/// A commit record naming a network with no membership row: kept, and the current network is
+/// not restored while the record is unexplained.
+#[test]
+fn a_closing_record_for_an_unknown_network_is_kept_and_nothing_is_restored() {
+    let harness = Harness::host_only();
+    harness
+        .closing_store()
+        .save(Some(&crate::closing::ClosingIntent::new(
+            NetworkId::from_bytes([5; 16]),
+        )))
+        .unwrap();
+    let before = std::fs::read(closing_record_path(&harness)).unwrap();
+    let (operations, runtime) = harness.restart();
+    let error = futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap_err();
+    assert!(error.message().contains("no membership"), "{error}");
+    assert!(futures_lite::future::block_on(operations.reconcile_running()).is_err());
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.0.reasserts.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.0.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        std::fs::read(closing_record_path(&harness)).unwrap(),
+        before
+    );
+    assert_eq!(harness.role(), Some(MembershipRole::Host));
+}
+
+/// A commit record for a network already left, while a later network is current: the record is
+/// all that remains of a finished leave, so it is cleared and the current network restored.
+#[test]
+fn a_closing_record_for_a_completed_leave_is_cleared_and_the_current_network_restored() {
+    let harness = Harness::host_only();
+    harness.leave().unwrap();
+    let later = futures_lite::future::block_on(
+        harness
+            .operations
+            .create_network(DisplayName::new("Next").unwrap()),
+    )
+    .unwrap();
+    assert_eq!(later, NetworkId::from_bytes(LATER));
+    harness
+        .closing_store()
+        .save(Some(&crate::closing::ClosingIntent::new(network())))
+        .unwrap();
+    let (operations, runtime) = harness.restart();
+    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
+    assert!(harness.intent_on_disk().is_none());
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(runtime.0.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+}
+
+/// Malformed, truncated, oversized, future-version and zero-network commit records: every path
+/// refuses, nothing is started or torn down, the file is kept byte for byte, and diagnostics say
+/// it cannot be read.
+#[test]
+fn unreadable_closing_records_fail_closed_and_are_kept() {
+    let harness = Harness::host_only();
+    let path = closing_record_path(&harness);
+    let id = network();
+    for body in [
+        b"BLUEROUTE_CLOS".to_vec(),
+        format!("BLUEROUTE_CLOSING_HOST_V1\n{id}\t1").into_bytes(),
+        format!("BLUEROUTE_CLOSING_HOST_V2\n{id}\t1\t0\t\n").into_bytes(),
+        format!(
+            "BLUEROUTE_CLOSING_HOST_V1\n{}\t1\t0\t\n",
+            NetworkId::from_bytes([0; 16])
+        )
+        .into_bytes(),
+        format!(
+            "BLUEROUTE_CLOSING_HOST_V1\n{id}\t1\t0\t{}\n",
+            "x".repeat(2000)
+        )
+        .into_bytes(),
+        b"\xff\xfe".to_vec(),
+    ] {
+        std::fs::write(&path, &body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let (operations, runtime) = harness.restart();
+        assert!(futures_lite::future::block_on(operations.reconcile_on_startup()).is_err());
+        assert!(futures_lite::future::block_on(operations.reconcile_running()).is_err());
+        assert!(futures_lite::future::block_on(operations.leave_network()).is_err());
+        assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0, "{body:?}");
+        assert_eq!(runtime.0.reasserts.load(Ordering::SeqCst), 0, "{body:?}");
+        assert_eq!(runtime.0.stops.load(Ordering::SeqCst), 0, "{body:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), body);
+        let unresolved = operations.unresolved_leave().unwrap();
+        assert!(unresolved.reason.contains("closing record cannot be read"));
+        assert_eq!(harness.role(), Some(MembershipRole::Host));
+    }
+}

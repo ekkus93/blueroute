@@ -4,7 +4,8 @@
 record, step 1 with outcomes R1 and R2, section 5.2 and section 5.4 for P. CCR-R1-03 implemented
 2026-12-13: steps 2 and 3 in that order, every result checked, outcome U. CCR-R1-04 implemented
 2026-12-13: the additive diagnostics field `unresolved_leave`, health, gates and cancellation.
-CCR-R1-05 and CCR-R1-06 pending. It
+CCR-R1-05 implemented 2026-12-13: section 5.1 in full and daemon-level tests for section 5.4.
+CCR-R1-06 pending. It
 changes no schema and no accepted policy, so the follow-up's rule lets it proceed without a new
 maintainer decision  
 **Baseline** · `b1dd4f9` (reviewed source `b5d7b41` plus the CCF-BASE reproductions)  

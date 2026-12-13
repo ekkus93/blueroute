@@ -1126,6 +1126,17 @@ where
         }))
     }
 
+    /// A commit record the membership cannot explain: keep it, change nothing and refuse, rather
+    /// than run host teardown on a network this node cannot prove it hosted, or drop the record
+    /// and restore another network. Status shows why; the record on disk is not rewritten.
+    fn closing_unexplained(&self, intent: &ClosingIntent, what: &str) -> CoreError {
+        let reason = format!("the closing record {what}; BlueRoute keeps it and changes nothing");
+        let mut shown = intent.clone();
+        shown.last_error = Some(reason.clone());
+        self.show_closing(Some(&shown));
+        CoreError::new(ErrorKind::InvalidState, reason)
+    }
+
     /// Finish a committed closure: stop the host (idempotent, owned state only), record the
     /// membership as left, then clear the intent. Never starts hosting. The caller holds the
     /// transition guard.
@@ -1135,9 +1146,35 @@ where
             Ok(registry) => registry,
             Err(error) => return Err(self.cleanup_pending(&mut intent, error)),
         };
-        let active = registry
+        // What the membership says about the network the record names decides what finishing
+        // may do (CCR-R1 design, section 5.1).
+        let recorded = registry
             .network(&network)
-            .is_some_and(|membership| membership.state == MembershipState::Member);
+            .map(|membership| (membership.state, membership.role));
+        let active = match recorded {
+            None => {
+                return Err(self.closing_unexplained(
+                    &intent,
+                    "names a network this node has no membership for",
+                ));
+            }
+            Some((MembershipState::Member, Some(MembershipRole::Client))) => {
+                return Err(self
+                    .closing_unexplained(&intent, "names a network this node joined as a client"));
+            }
+            // The unsafe state an earlier C-02 daemon could leave: committed, but the role still
+            // says host, so a daemon from before C-02 would restore it. Write the guard before
+            // anything else; until it is durable the closure is reported pending, never safe.
+            Some((MembershipState::Member, Some(MembershipRole::Host))) => {
+                if let Err(error) = self.save_role(&mut registry, network, None) {
+                    return Err(self.cleanup_pending(&mut intent, error));
+                }
+                true
+            }
+            Some((MembershipState::Member, None)) => true,
+            // Already left: only the records remain to clear.
+            Some(_) => false,
+        };
         if active {
             let steps = async {
                 let bridge = bridge_name(network)?;
@@ -1544,9 +1581,11 @@ where
     fn reconcile_on_startup(&self) -> NetworkOperationFuture<'_, ()> {
         Box::pin(async move {
             let _transition = TransitionGuard::claim(&self.creating)?;
-            // A committed closure is finished, never restored as a host (C-02).
+            // A committed closure is finished, never restored as a host (C-02). Once it is
+            // finished its network is no longer current, so the restore below can only start a
+            // network the membership still names, such as one created after that leave.
             if let Some(intent) = self.closing.load()? {
-                return self.finish_closing(intent).await;
+                self.finish_closing(intent).await?;
             }
             // An uncommitted leave is rolled back first; one that cannot be is never hosted.
             let unretired = self.resolve_preparation()?;

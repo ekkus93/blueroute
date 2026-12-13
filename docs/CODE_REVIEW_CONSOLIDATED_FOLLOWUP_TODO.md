@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted, CCR-R1-01 to CCR-R1-04 done 2026-12-13; all corrective acceptance open  
+**Status** · CCF-BASE accepted, CCR-R1-01 to CCR-R1-05 done 2026-12-13; all corrective acceptance open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -88,7 +88,7 @@ comparison, source SHA and fixture scope. Every subsequent task has an identifie
 - [x] **CCR-R1-04** Integrate current startup, maintenance, repeated leave, create/join gates,
   status/diagnostics and cancellation with the selected protocol. Cover preparation and committed
   states separately; keep cleanup pending observable and postcommit cleanup irreversible.
-- [ ] **CCR-R1-05** Handle legacy `closing-host-v1` plus `Member/Host`, valid role-none states,
+- [x] **CCR-R1-05** Handle legacy `closing-host-v1` plus `Member/Host`, valid role-none states,
   completed membership, malformed/truncated/oversized/future records and network mismatch.
   Repair protection or finish legacy cleanup before claiming safe downgrade; never erase proof
   merely because a record is unfamiliar or another network is current.
@@ -305,7 +305,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | Work | Candidate / correction | Sensitive regression or comparison | Validation / qualification | Remaining acceptance |
 | --- | --- | --- | --- | --- |
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
-| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), and status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering | Software only | CCR-R1-05 through -08 and parent acceptance |
+| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), and legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code | Software only | CCR-R1-06 through -08 and parent acceptance |
 | CCR-R2 | Pending | Pending | Pending | CCR-R2-01 through -04 and parent acceptance |
 | CCR-R3 | Pending | Pending | Pending | CCR-R3-01 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
@@ -605,5 +605,50 @@ sections 4, 5.2 and 5.4.
 
 CLI `format.rs` and TUI `diagnostics.rs` tests cover the new line, its absence, control-character
 stripping and the JSON field.
+
+**Checks.** `tmp/fullcheck.sh` plus the five private-bus tests it omits: all 33 steps passed.
+
+### CCR-R1-05: legacy and mismatched records (2026-12-13)
+
+**Source.** `a36df71` plus this change. Requirement CF-DOWN-06; design sections 5.1, 5.4 and row L
+of section 7.
+
+**Implemented** in `finish_closing` (`single_star.rs`), which startup, the tick and a repeated
+leave all use. What happens depends on the membership row of the network the commit record names:
+
+- `Member`/`host` (row L, written only by an earlier C-02 daemon): the guard (role `none`) is
+  written and checked before teardown. If it fails the closure is cleanup pending with that
+  error, its attempt recorded and shown in diagnostics, and nothing is torn down or restored, so
+  it is never reported as safe.
+- `Member`/`none`: finished as before.
+- `Member`/`client`, or no row for that network: refused with `InvalidState`. The record is kept
+  and not rewritten, nothing is torn down, and another current network is not restored. Status
+  shows the reason as the closing line's last error, in memory only. This is the deliberate
+  change from `b5d7b41` that the design records.
+- `NotMember` or any other state: the preparation and the record are cleared, as before.
+
+Startup now continues to its normal restore after a closure it finished, instead of returning.
+Once the closure is finished its network is no longer current, so this can only start a network
+the membership still names, for example one created after that leave. Before, such a network
+waited for the first tick.
+
+Unreadable commit records already failed closed (section 5.4). This task adds daemon-level
+coverage for truncated, missing-field, future-version, zero-network, oversized and non-UTF-8
+bodies.
+
+**Tests.** New `closure_tests`:
+- row L is guarded at startup while teardown still fails: the older daemon goes from (1, 1) to
+  (0, 0), and a later start finishes it;
+- row L with the guard write failing: pending, no teardown, the role untouched, then a leave
+  finishes it;
+- a client row: refused everywhere, no teardown, the record kept byte for byte, and the reason
+  shown;
+- no row: kept, and the current host not restored;
+- a completed leave with a later network current: the record cleared and the later network
+  restored at startup;
+- unreadable records: 6 bodies, every path refuses, files unchanged, `unresolved_leave` set.
+
+Negative control: with `single_star.rs` at `a36df71`, the first five fail. The unreadable-record
+test passes there too, because it pins existing behaviour.
 
 **Checks.** `tmp/fullcheck.sh` plus the five private-bus tests it omits: all 33 steps passed.
