@@ -178,6 +178,52 @@ added in `33a99d3` and `fc324c3`. `deliberate_ci_failure_probe` runs only in the
 gate, which checks that the test runner reports failures. The command for each suite is in
 `CLAUDE.md`.
 
+## CCR-VALIDATE candidate `5d89b3b`
+
+Run 2026-12-12 on a clean tracked tree at `5d89b3b`, Rust 1.95.0, Cargo 1.95.0, Node v26.13.0,
+npm 11.20.0, Debian amd64. Each step stopped the run on failure; none failed.
+
+| Step | Outcome |
+| --- | --- |
+| `cargo fmt --all -- --check`, `cargo check --workspace --locked` | pass |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | pass |
+| `cargo test --workspace --locked` | 1212 passed, 0 failed |
+| `cargo clippy -p blueroute-daemon --all-targets --features experimental-join --locked -- -D warnings` | pass |
+| `cargo test -p blueroute-daemon --features experimental-join --locked` | 472 passed, 0 failed |
+| Default join gate | `experimental-join = []` is not a default feature; no default build enables it |
+| All 25 `dbus-run-session` steps from `ci.yml` (see CCR-INTEGRATION-04) | pass |
+| `python3 -m unittest discover -s scripts -p 'test_p6_006_*.py'` | 7 passed |
+| `apps/desktop`: `npm ci`, `format:check`, `lint`, `typecheck`, `test`, `build` | pass |
+| `test-maintainer-lifecycle.sh`, `test-systemd-enablement.sh` (source and extracted scripts) | pass |
+| `build-package.sh`, field and content inspection, `blueroute --version` from the package | pass (`blueroute 0.1.0`) |
+| Embedded frontend: each of the 17 files in `apps/desktop/ui/dist/assets` named in the packaged `blueroute-desktop` binary | 17 of 17 |
+| `test-package-upgrade.sh` (isolated dpkg root: upgrade 0.0.1 to 0.1.0 with v2 to v3 migration, failed cleanup aborts removal and restarts the service, remove, purge) | pass |
+| CI on the same SHA | run `49071194211`, success |
+
+SHA-256:
+
+```text
+e3da3b0c82ef359a13f4d15f8128aacefbf0c61f39ac412be0d2f9dc81d7a800  blueroute_0.1.0_amd64.deb
+41b984df6dda45e3d982a22e1df8bf4ab2cf7ac324f46b08d0d81c4c45631903  blueroute-desktop_0.1.0_amd64.deb
+bca880d052880c7e95fac09795a02977164ab3ca9ec7518dba054a75e3f8cf36  blueroute-daemon
+a3b777c95ce4c9f308d0cfdbe8a80bb7aff2518c646dcdc6b1c342050dd1f5f8  blueroute
+0890412c98d3aa3ccfa9fd09fe5b95d536d9957c2e7d42908c5d8efd68a06d95  blueroute-tui
+```
+
+The packages are not reproducible builds; these hashes identify this build, which CCR-QUALIFY
+installs.
+
+**Closure and package removal (limitation).** The commit of a host leave saves the membership as
+`Member` with an unknown role (`single_star.rs`, beside the closing intent), so no restore path
+can bring the host back. Removal cleanup classifies that state as `UnknownRole` (the "unknown"
+row of `removal.rs`'s scope table test) and touches nothing, so `prerm` fails, dpkg aborts the
+removal and `postinst abort-remove` restarts the daemon, whose maintenance tick keeps finishing
+the closure. This preserves the instance lock, the removal marker and abort behaviour, and it never
+removes state without proof of ownership. It also means the package cannot be removed while a
+closure stays unfinished. The C-02 design (D3) mentioned package removal as one way to clear a stuck
+closure, but the decided answer covered only the tick and a repeated leave, so no removal path was
+built. Not exercised on an installed system yet: CCR-QUALIFY-04.
+
 ## Regression-sensitivity outputs
 
 Each check below restored a reviewed defect or removed a guarded behaviour, ran the named tests,
