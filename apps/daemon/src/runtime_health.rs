@@ -143,11 +143,7 @@ pub fn spawn_daemon_runtime_worker(
                     break;
                 }
                 if let Some(host) = &host {
-                    let result = future::block_on(host.reconcile_running());
-                    log_host_check(&result, host_ok);
-                    host_ok = result.is_ok();
-                    // The tick may have finished a committed leave (C-02).
-                    service.sync_closure();
+                    host_ok = check_host(host.as_ref(), &service, host_ok);
                 }
                 let (health, capabilities, system) = match reported {
                     Ok(report) => (
@@ -178,6 +174,17 @@ pub fn spawn_daemon_runtime_worker(
         stop,
         thread: Some(thread),
     })
+}
+
+/// One running check of the host: repair what drifted (BR-03, C-01) and report whether it is
+/// serving. An incomplete host, such as a NAP without its advertisement, is not ok, so health
+/// stays Degraded until a later check completes the repair.
+fn check_host(host: &dyn NetworkOperations, service: &DaemonService, was_ok: bool) -> bool {
+    let result = future::block_on(host.reconcile_running());
+    log_host_check(&result, was_ok);
+    // The tick may have finished a committed leave (C-02).
+    service.sync_closure();
+    result.is_ok()
 }
 
 /// Log only what changed: a repair, a new failure, or recovery from one.
@@ -221,6 +228,95 @@ fn health_for_support(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A host whose running checks return a scripted sequence, standing in for the repair passes
+    /// of `reassert_bluetooth` (covered against a BlueZ stand-in in `single_star`).
+    struct ScriptedHost {
+        results: std::sync::Mutex<std::collections::VecDeque<Result<bool, CoreError>>>,
+    }
+
+    impl NetworkOperations for ScriptedHost {
+        fn create_network(
+            &self,
+            _name: blueroute_core::DisplayName,
+        ) -> crate::NetworkOperationFuture<'_, blueroute_core::NetworkId> {
+            Box::pin(async {
+                Err(CoreError::new(
+                    blueroute_core::ErrorKind::Internal,
+                    "unused",
+                ))
+            })
+        }
+
+        fn leave_network(&self) -> crate::NetworkOperationFuture<'_, ()> {
+            Box::pin(async {
+                Err(CoreError::new(
+                    blueroute_core::ErrorKind::Internal,
+                    "unused",
+                ))
+            })
+        }
+
+        fn reconcile_running(&self) -> crate::NetworkOperationFuture<'_, bool> {
+            let next = self.results.lock().unwrap().pop_front().unwrap();
+            Box::pin(async move { next })
+        }
+
+        fn list_networks(
+            &self,
+        ) -> crate::NetworkOperationFuture<'_, Vec<blueroute_protocol::NetworkSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn start_discovery(&self) -> crate::NetworkOperationFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn stop_discovery(&self) -> crate::NetworkOperationFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// C-01-05 (ADV-03): while the advertisement is rejected the host is incomplete and status
+    /// reads Degraded on every check. The first check that completes the repair restores Healthy
+    /// in the same daemon, and an unchanged sample after it keeps Healthy.
+    #[test]
+    fn an_incomplete_host_reads_degraded_until_a_running_check_repairs_it() {
+        let rejected = || {
+            Err(CoreError::new(
+                blueroute_core::ErrorKind::BluezUnavailable,
+                "advertisement registration rejected",
+            ))
+        };
+        let host = ScriptedHost {
+            results: std::sync::Mutex::new(
+                [rejected(), rejected(), Ok(true), Ok(false)]
+                    .into_iter()
+                    .collect(),
+            ),
+        };
+        let service = DaemonService::new(
+            NodeId::from_bytes([7; 16]),
+            HealthLevel::Healthy,
+            NodeCapabilities::default(),
+        );
+        let mut host_ok = true;
+        for expected in [
+            HealthLevel::Degraded,
+            HealthLevel::Degraded,
+            HealthLevel::Healthy,
+            HealthLevel::Healthy,
+        ] {
+            host_ok = check_host(&host, &service, host_ok);
+            let health = health_for_support(Some(SystemSupportLevel::FullySupported), host_ok);
+            service
+                .update_runtime_observation(health, NodeCapabilities::default(), None)
+                .unwrap();
+            assert_eq!(service.status_snapshot().unwrap().health, expected);
+            assert_eq!(service.diagnostics_snapshot().unwrap().health, expected);
+        }
+        assert!(host.results.lock().unwrap().is_empty());
+    }
 
     /// Notices in bursts: each count arrives together, then the source waits for the next.
     struct Bursts {

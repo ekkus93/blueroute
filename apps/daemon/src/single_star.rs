@@ -3432,6 +3432,8 @@ mod tests {
             /// What BlueZ has registered: the discovery advertisement (a generation number).
             advertised: Option<u32>,
             fail_advertisement: bool,
+            /// Removing the old advertisement fails for real (BlueZ unreachable).
+            fail_stop: bool,
             registrations: u32,
             log: Vec<&'static str>,
         }
@@ -3453,6 +3455,9 @@ mod tests {
                 Box::pin(async move {
                     let mut state = self.0.lock().unwrap();
                     state.log.push("stop advertisement");
+                    if state.fail_stop {
+                        return Err(CoreError::new(ErrorKind::BluezUnavailable, "injected stop"));
+                    }
                     state.advertised = None;
                     Ok(())
                 })
@@ -3558,6 +3563,71 @@ mod tests {
             // Fully repaired: nothing more to do.
             let (_, last) = pass(&bluez, &hosting, false);
             assert!(!last.unwrap());
+        }
+
+        /// C-01-03 (ADV-02): a real cleanup failure is not completed cleanup. The pass fails,
+        /// nothing is registered over it, and later passes retry from the same point until
+        /// BlueZ cooperates, then the host settles with one NAP and one advertisement.
+        #[test]
+        fn a_real_cleanup_failure_keeps_the_repair_pending_until_it_succeeds() {
+            let bluez = FakeBluez::default();
+            // The adapter came back without the NAP; the old advertisement cannot be removed.
+            {
+                let mut state = bluez.0.lock().unwrap();
+                state.advertised = Some(0);
+                state.fail_stop = true;
+            }
+            let mut hosting = healthy();
+            for attempt in 1..=2 {
+                let (next, result) = pass(&bluez, &hosting, false);
+                assert!(result.is_err(), "attempt {attempt}");
+                hosting = next;
+                let state = bluez.0.lock().unwrap();
+                assert!(
+                    !state.nap_listed,
+                    "attempt {attempt}: no NAP over the failure"
+                );
+                assert_eq!(state.registrations, 0, "attempt {attempt}");
+            }
+            bluez.0.lock().unwrap().fail_stop = false;
+            let (hosting, repaired) = pass(&bluez, &hosting, false);
+            assert!(repaired.unwrap(), "repair reported");
+            assert!(hosting.advertised);
+            {
+                let state = bluez.0.lock().unwrap();
+                assert!(state.nap_listed);
+                assert_eq!(state.registrations, 1);
+                let nap_starts = state
+                    .log
+                    .iter()
+                    .filter(|step| **step == "start nap")
+                    .count();
+                assert_eq!(nap_starts, 1);
+            }
+            let (_, settled) = pass(&bluez, &hosting, false);
+            assert!(!settled.unwrap(), "an unchanged sample does no more work");
+        }
+
+        /// C-01-03: with a BlueZ owner change, a failed cleanup keeps the old owner recorded, so
+        /// the next pass still sees the change and finishes the repair on the current owner.
+        #[test]
+        fn a_cleanup_failure_after_an_owner_change_keeps_the_change_pending() {
+            let bluez = FakeBluez::default();
+            bluez.0.lock().unwrap().fail_stop = true;
+            let (hosting, first) = pass(&bluez, &healthy(), true);
+            first.unwrap_err();
+            assert_eq!(
+                hosting.bluez_owner.as_deref(),
+                Some(":1.10"),
+                "old owner kept"
+            );
+            assert!(!bluez.0.lock().unwrap().nap_listed);
+            bluez.0.lock().unwrap().fail_stop = false;
+            let (hosting, second) = pass(&bluez, &hosting, true);
+            assert!(second.unwrap());
+            assert!(hosting.advertised);
+            assert_eq!(hosting.bluez_owner.as_deref(), Some(":1.22"));
+            assert_eq!(bluez.0.lock().unwrap().registrations, 1);
         }
 
         #[test]
