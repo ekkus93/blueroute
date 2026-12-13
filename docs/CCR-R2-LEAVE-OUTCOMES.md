@@ -1,7 +1,7 @@
 # CCR-R2 host-leave outcomes: what each one guarantees
 
-**Status** · DEFINED 2026-12-13 (CCR-R2-01). Front-end, guide and comment text follows in CCR-R2-02;
-tests in CCR-R2-03 and CCR-R2-04  
+**Status** · DEFINED 2026-12-13 (CCR-R2-01). Front-end, guide, comment and log text corrected
+2026-12-13 (CCR-R2-02). Tests in CCR-R2-03 and CCR-R2-04  
 **Owner** · [Follow-up TODO](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccr-r2--report-committed-closure-without-promising-delivery) ·
 requirements [CF-NOTIFY-01 to -04](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md#ccr-r2-accurate-notification-and-cleanup-language)  
 **Builds on** · [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) section 4 (the transaction and
@@ -78,10 +78,10 @@ classifies it as an operational failure and shows the daemon's message, which al
 "committed" and "cleanup is not finished". The correction is text, plus tests that reject the
 old claim.
 
-## 6. Text that does not meet this yet
+## 6. Text corrected
 
-From the [CCF-BASE inventory](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccf-base-baseline-and-reproductions-2026-12-13),
-corrected in CCR-R2-02:
+From the [CCF-BASE inventory](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccf-base-baseline-and-reproductions-2026-12-13);
+all corrected in CCR-R2-02 (2026-12-13):
 
 | Location | Problem |
 | --- | --- |

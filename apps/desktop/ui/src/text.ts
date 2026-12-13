@@ -60,7 +60,7 @@ export const ERROR_TEXT: Record<DesktopError | "unknown", { title: string; help:
   },
   leave_cleanup_pending: {
     title: "The network is closing, but cleanup is not finished",
-    help: "The other computers were told, and this computer will not host the network again. Choose Leave again to finish the cleanup; BlueRoute also keeps retrying by itself.",
+    help: "The leave is committed, and this computer will not host the network again. Choose Leave again to finish the cleanup; BlueRoute also retries automatically. Computers that did not get the closing message see an ordinary connection loss.",
   },
   authorization_dismissed: {
     title: "The password window was closed",

@@ -195,9 +195,10 @@ impl Action {
             ClientErrorKind::LeaveCleanupPending => Finished::failed(
                 heading,
                 "The network is closing, but cleanup is not finished",
-                "The other computers were told and this computer will not host the network \
-                 again. Choose Leave again to finish the cleanup; BlueRoute also keeps \
-                 retrying by itself.",
+                "The leave is committed, and this computer will not host the network again. \
+                 Choose Leave again to finish the cleanup; BlueRoute also retries \
+                 automatically. Computers that did not get the closing message see an ordinary \
+                 connection loss.",
             ),
             ClientErrorKind::PeerAuthentication => Finished::failed(
                 heading,

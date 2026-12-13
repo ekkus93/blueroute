@@ -63,9 +63,11 @@ pub(crate) fn format_failure_with(
         ),
         (Some(Detail::LeaveCleanupPending), _) => (
             "leave_cleanup_pending",
-            "The leave went through: clients were told, and this computer will not host the \
-             network again. Some cleanup is not finished (see `blueroute diagnostics show`). \
-             Run `blueroute network leave` again to finish it; BlueRoute also retries by itself.",
+            "The leave is committed, but cleanup is not finished, and this computer will not \
+             host the network again (see `blueroute diagnostics show` for the last error). Run \
+             `blueroute network leave` again to finish it; BlueRoute also retries automatically. \
+             This does not show whether the other computers got the closing message: any that \
+             did not see an ordinary connection loss.",
             format!("{GUIDE}#leave-cleanup-pending"),
         ),
         (Some(Detail::PeerAuthentication), _) => (

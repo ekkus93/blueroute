@@ -1572,13 +1572,16 @@ where
             }
 
             // Announce, bounded and best effort, while the PAN link is still up (P7-006).
-            // Not a write: the point from which clients may have been told (test observer).
+            // Not a write: the point from which clients may have been sent the closing message
+            // (test observer).
             self.closing.observe("announcing");
             if let Some(announcer) = self.announcer() {
                 announcer.begin(network);
                 let outcome = announcer.announce(network).await;
+                // Completed writes are not receipt: the protocol has no acknowledgement (CCR-R2).
                 eprintln!(
-                    "BlueRoute told {} client(s) the network is closing; {} could not be told{}",
+                    "BlueRoute sent the closing message: {} write(s) completed, {} failed or \
+                     unknown{}; receipt is not confirmed",
                     outcome.notified,
                     outcome.failed,
                     if outcome.timed_out {

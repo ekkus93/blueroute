@@ -20,8 +20,9 @@ pub enum ErrorKind {
     InvalidState,
     InvalidInput,
     PersistenceError,
-    /// A host leave was committed (clients were told and hosting will not be restored) but
-    /// its cleanup is not finished yet (C-02). Repeating the leave finishes it.
+    /// A host leave was committed (hosting will not be restored) but its cleanup is not finished
+    /// yet (C-02). Repeating the leave finishes it. It says nothing about whether any client
+    /// received the best-effort closing message (CCR-R2, `docs/CCR-R2-LEAVE-OUTCOMES.md`).
     LeaveCleanupPending,
     Internal,
 }

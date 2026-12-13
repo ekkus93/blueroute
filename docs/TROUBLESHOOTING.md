@@ -84,7 +84,7 @@ Joining is not available in packaged builds yet, so these states only appear on 
 
 ### Leave cleanup pending
 
-A host leave went through (the joined computers were told and this computer will not host the network again) but removing its Bluetooth and network state did not finish. The CLI exits with status 6 (JSON `"kind": "leave_cleanup_pending"`), and `blueroute diagnostics show` lists the network as closing with the last error. Run `blueroute network leave` again to finish it; the daemon also retries by itself with a growing delay, and at the next start. Until it finishes, creating or joining a network is refused and health is Degraded. Only resources carrying this network's BlueRoute ownership are removed.
+A host leave was committed (this computer will not host the network again) but removing its Bluetooth and network state did not finish. This does not show whether the joined computers got the closing message: BlueRoute sends it once, best effort, and nothing confirms receipt. A computer that got it stops reconnecting and says the host closed the network; one that did not sees an ordinary connection loss, keeps trying to reconnect for a while (up to 25 attempts) and then stops. The CLI exits with status 6 (JSON `"kind": "leave_cleanup_pending"`), and `blueroute diagnostics show` lists the network as closing with the last error. Run `blueroute network leave` again to finish it; the daemon also retries by itself with a growing delay, and at the next start. Until it finishes, creating or joining a network is refused and health is Degraded. Only resources carrying this network's BlueRoute ownership are removed.
 
 ### Address conflict
 

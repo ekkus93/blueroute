@@ -2,9 +2,9 @@
 //!
 //! A host leave is transactional: after every check that can fail has passed, the host writes
 //! this intent. That write is the commit point. From then on the leave can be finished but never
-//! cancelled: clients are told the network closed, and nothing restores hosting for that network
-//! (not a failed save, not the maintenance tick, not a restart). Unfinished cleanup is resumed
-//! from this record.
+//! cancelled: connected clients are sent a best-effort closing message (nothing waits for or
+//! confirms its receipt), and nothing restores hosting for that network (not a failed save, not
+//! the maintenance tick, not a restart). Unfinished cleanup is resumed from this record.
 //!
 //! The intent lives beside the membership file in its own owner-only record, modelled on
 //! `pending-join-v1`, so the v3 membership schema is unchanged. It is scoped to one `NetworkId`.
