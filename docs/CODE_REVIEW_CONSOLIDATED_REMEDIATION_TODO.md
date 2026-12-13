@@ -441,14 +441,15 @@ environmental condition has a named affected requirement and qualification task.
 - [ ] **CCR-QUALIFY-03** Repeat successful host-close notification, client bounded recovery after
   ordinary loss, and normal client leave on the corrected candidate. Exercise failed host leave
   and restart recovery on an isolated fixture with controlled failures where feasible.
-- [ ] **CCR-QUALIFY-04** Verify affected install/upgrade/remove/purge cases against the new
+- [x] **CCR-QUALIFY-04** Verify affected install/upgrade/remove/purge cases against the new
   candidate and retained durable intent. Carry the separate unrelated third-device PANU check
   forward until equipment and acceptance evidence exist.
-  Partial (2026-12-12): installed upgrade, removal with a pending closure, abort on an unreadable
+  Evidence (2026-12-12): installed upgrade, removal with a pending closure, abort on an unreadable
   closing record, reinstall finishing the closure, purge and restore pass on C
   ([record](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-qualify-04-installed-package-checks-on-the-client-machine-c-2026-12-12));
-  a status defect found there is fixed in `6151bd1` and rechecked. Not yet run on H; the
-  third-device PANU check stays with BR-02.
+  a status defect found there is fixed in `6151bd1` and rechecked. The maintainer designated C as
+  the package test machine (2026-12-12); H is not repeated. The unrelated third-device PANU check
+  stays with BR-02.
 - [ ] **CCR-QUALIFY-05** Link results and unrun variants into original acceptance records.
   Preserve earlier successful observations at their original revisions. Record software
   completion separately if a required physical variant is deferred.

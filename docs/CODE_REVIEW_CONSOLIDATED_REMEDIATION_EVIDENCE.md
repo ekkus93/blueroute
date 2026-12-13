@@ -265,6 +265,10 @@ and interfaces at the baseline. After reinstalling, the daemon finished the clos
 (`not-member`, record empty) and status reported `current_network: null`, Healthy. The original
 state was then restored, so C runs `6151bd1`, idle, with its own NodeId and peer key.
 
+The maintainer designated C as the package test machine for CCR-QUALIFY-04 (2026-12-12). The
+installed package cases are not repeated on H, whose upgrade to `6151bd1` is part of the
+CCR-QUALIFY-03 rig session.
+
 ### CCR-VALIDATE on `6151bd1` (the rig candidate)
 
 Same steps as for `5d89b3b`, clean tree, all passed (CI run `49075100586` green on the same SHA): 1096 workspace tests, 478 experimental-join
