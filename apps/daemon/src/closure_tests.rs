@@ -588,6 +588,28 @@ impl Harness {
         }));
     }
 
+    /// Make every membership save fail from now on, while the closing record can still be
+    /// written: its directory exists and stays writable, the membership file's does not.
+    pub(crate) fn break_membership_save_now(&self) {
+        crate::closing::ClosingStore::new(self.host_dir.join(crate::closing::CLOSING_DIRECTORY))
+            .save(None)
+            .unwrap();
+        std::fs::set_permissions(&self.host_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    }
+
+    /// What `af56171`, the last daemon without the closing record, does with this durable
+    /// state: its startup and then its maintenance tick, each on a fresh restart. Returns the
+    /// host starts and reasserts they made.
+    pub(crate) fn older_daemon_restores(&self) -> (usize, usize) {
+        use crate::single_star::af56171_restore;
+        let (operations, runtime) = self.restart();
+        let _ = futures_lite::future::block_on(af56171_restore::reconcile_on_startup(&*operations));
+        let starts = runtime.0.starts.load(Ordering::SeqCst);
+        let (operations, runtime) = self.restart();
+        let _ = futures_lite::future::block_on(af56171_restore::reconcile_running(&*operations));
+        (starts, runtime.0.reasserts.load(Ordering::SeqCst))
+    }
+
     pub(crate) fn repair_membership_save(&self) {
         std::fs::set_permissions(&self.host_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         *self.runtime.0.after_stop.lock().unwrap() = None;
@@ -1375,4 +1397,117 @@ fn a_closure_the_tick_finishes_after_startup_failed_no_longer_reports_that_netwo
     let snapshot = service.status_snapshot().unwrap();
     // Health comes from the runtime worker's next observation, which this test does not run.
     assert_eq!(snapshot.current_network, None);
+}
+
+// CCF-BASE-02 / CCR-R1: the reviewed ordering (`b5d7b41`) saves the closing record, then tries
+// to record the role as unknown, and announces the closure even when that second save fails.
+// The current daemon honours the record; `af56171`, which has none, reads `Member/Host` and
+// hosts the network again while the client has stopped redialing. The older daemon is the
+// simulated reader in `single_star/af56171_restore.rs`, not an installed downgrade.
+
+/// The fault the review found: the closing record is saved, the early role save fails, the
+/// announcement still goes out and teardown fails. Pins the defect as it stands; CCR-R1's fix
+/// must make this fail, and then replace it with the expectation below.
+#[test]
+fn ccr_r1_reproduction_an_early_role_save_failure_leaves_an_older_daemon_able_to_host() {
+    let harness = Harness::with_client();
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    harness.break_membership_save_now();
+    let error = harness.leave().unwrap_err();
+    assert!(is_pending(&error), "{error}");
+    harness.repair_membership_save();
+    // The client was told the network closed, and the record of the commit is on disk ...
+    assert!(harness.wait_client_terminal(5));
+    assert!(harness.intent_on_disk().is_some());
+    // ... but the membership still names this node the host.
+    assert!(harness.restorable_host());
+    assert_eq!(harness.membership_state(), Some(MembershipState::Member));
+    // The older daemon starts the host at startup and reasserts it on its tick.
+    assert_eq!(harness.older_daemon_restores(), (1, 1));
+    // The current daemon honours the record: its startup finishes the cleanup instead.
+    let (operations, runtime) = harness.restart();
+    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+}
+
+/// The CCR-R1 acceptance expectation for the same fault: once a client has been told the
+/// network closed, no daemon, current or older, may host it again. Fails on the reviewed
+/// ordering; CCR-R1-03 removes the ignore.
+#[test]
+#[ignore = "CCR-R1 (CCF-BASE-02): fails on the reviewed ordering until CCR-R1-03 lands"]
+fn ccr_r1_an_early_role_save_failure_never_lets_an_older_daemon_host_a_closed_network() {
+    let harness = Harness::with_client();
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    harness.break_membership_save_now();
+    let _ = harness.leave();
+    harness.repair_membership_save();
+    let told = harness.wait_client_terminal(5);
+    let (starts, reasserts) = harness.older_daemon_restores();
+    assert!(
+        !told || (starts, reasserts) == (0, 0),
+        "the client was told the network closed, yet the older daemon started the host {starts} \
+         time(s) and reasserted it {reasserts} time(s)"
+    );
+}
+
+/// The faults the earlier tests cover come after the role save succeeded, so the older daemon
+/// already refuses: it is the early role save that CCR-R1 is about, not the final one.
+#[test]
+fn a_final_save_failure_leaves_nothing_an_older_daemon_would_host() {
+    let harness = Harness::with_client();
+    harness.break_membership_save_after_teardown();
+    let error = harness.leave().unwrap_err();
+    assert!(is_pending(&error), "{error}");
+    harness.repair_membership_save();
+    assert!(harness.wait_client_terminal(5));
+    assert!(harness.intent_on_disk().is_some());
+    assert!(!harness.restorable_host());
+    assert_eq!(harness.older_daemon_restores(), (0, 0));
+}
+
+/// A control for the simulated older reader: an ordinary hosted network is restored by it.
+#[test]
+fn the_older_daemon_restores_an_ordinary_host() {
+    let harness = Harness::host_only();
+    assert!(harness.restorable_host());
+    assert_eq!(harness.older_daemon_restores(), (1, 1));
+}
+
+// CCF-BASE-03 / CCR-R2: `LeaveCleanupPending` proves the leave was committed and its cleanup
+// is unfinished, nothing more. These are the outcomes in which it reaches the user although no
+// client received the closure; the CLI, TUI and desktop text for this error (at `b5d7b41`)
+// nevertheless says the other computers were told.
+
+#[test]
+fn ccr_r2_a_timed_out_announcement_then_failed_cleanup_is_pending_with_nobody_told() {
+    let harness = Harness::without_worker();
+    harness
+        .peers
+        .set_for_tests(vec![NodeId::from_bytes([4; 16])]);
+    harness.peers.publish_listener(Some((network(), 1)));
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    let error = harness.leave().unwrap_err();
+    assert!(is_pending(&error), "{error}");
+    let outcome = harness.peers.last_close_outcome_for_tests();
+    assert!(
+        outcome.is_none_or(|outcome| outcome.notified == 0),
+        "{outcome:?}"
+    );
+    assert!(harness.intent_on_disk().is_some());
+}
+
+#[test]
+fn ccr_r2_a_failed_announcement_write_then_failed_cleanup_is_pending_with_nobody_told() {
+    let harness = Harness::with_client();
+    harness.peers.fail_network_closed_writes_for_tests();
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    let error = harness.leave().unwrap_err();
+    assert!(is_pending(&error), "{error}");
+    let outcome = harness.peers.last_close_outcome_for_tests().unwrap();
+    assert_eq!((outcome.notified, outcome.failed), (0, 1));
+    // The client never got the closure, so it does not report one.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!harness.client_is_terminal());
+    assert!(harness.intent_on_disk().is_some());
 }

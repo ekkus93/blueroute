@@ -1917,6 +1917,9 @@ impl Drop for TransitionGuard<'_> {
 mod repair_bus_tests;
 
 #[cfg(test)]
+pub(crate) mod af56171_restore;
+
+#[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
     use std::fs;

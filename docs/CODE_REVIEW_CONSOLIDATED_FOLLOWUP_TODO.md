@@ -1,0 +1,434 @@
+# Consolidated remediation follow-up TODO
+
+**Status** · CCF-BASE accepted 2026-12-13; all corrective acceptance open  
+**Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
+**Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
+**Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
+**Original authority** · [TODO.md](TODO.md) · [SPEC.md](SPEC.md) ·
+[Hardware acceptance](HARDWARE_ACCEPTANCE_BACKLOG.md)
+
+This backlog addresses CCR-R1 (downgrade safety), CCR-R2 (notification claims) and CCR-R3
+(documentation reconciliation). Existing original and remediation task IDs retain their meanings.
+`CCF-*` IDs organize this follow-up; `CCR-Rn-*` IDs are the corrective subtasks of the reviewed
+findings. Creating these documents and retaining earlier passing tests close no implementation
+or acceptance item.
+
+## Execution and evidence rules
+
+- `[ ]` pending, `[-]` in progress, `[x]` accepted, `[!]` blocked with a reason. The register below
+  is the current task-state authority for this follow-up; keep it consistent with its leaves.
+- A parent remains open until every required child and its own acceptance are satisfied.
+  Record software completion separately from equipment-dependent acceptance. Continue independent
+  software/document work when qualification is deferred.
+- Use the finding and task IDs in commits, tests and evidence alongside the earlier task being
+  advanced. Keep the baseline, current candidate, historical observation and new correction distinct.
+- Record durable evidence in the journal at the end of this file, linking repository tests,
+  commands, requirement IDs, negative controls and limits. Do not rely on temporary review artifacts.
+- Preserve the accepted compatibility and cleanup contracts in the companion specification.
+  Select and document an implementation protocol before changing persistence. Routine design
+  choices that preserve those contracts can proceed; a policy/schema change must be explicit
+  in the governing specification and its compatibility evidence.
+- Unit, private-broker and package-harness checks use isolated resources. This backlog does not
+  authorize operations on live host services, installed packages or Bluetooth controllers.
+- Keep production join default-off and sharing off. Preserve the original physical, product,
+  security, routing, support and release gates; a correction does not provide their acceptance.
+
+## Register and dependencies
+
+| Task | Required outcome | Dependencies | State |
+| --- | --- | --- | --- |
+| CCF-BASE | Reproducible baseline, inventories and sensitive reproductions | Current source and accepted guidance | [x] |
+| CCR-R1 | Durable closure prevents older-reader Host restoration | CCF-BASE; documented transaction protocol | [ ] |
+| CCR-R2 | Public outcomes accurately distinguish closure and notification | CCF-BASE; final transaction outcome vocabulary | [ ] |
+| CCR-R3 | Current registers and complete comparison evidence agree | CCF-BASE; final CCR-R1/R2 behavior for closeout | [ ] |
+| CCF-INTEGRATION | Actual service/store/client/older-reader boundaries verified | Relevant CCR-R1/R2 implementation | [ ] |
+| CCF-VALIDATE | Exact candidate software and isolated package qualification | CCR-R1/R2, CCF-INTEGRATION and current docs | [ ] |
+| CCF-CLOSEOUT | Findings, requirements and original gates reconciled | All applicable work and scoped evidence | [ ] |
+
+Start with CCF-BASE. CCR-R1 begins with its transaction/state table; do not treat a reordered
+best-effort write as a proved solution. CCR-R2 wording/tests and CCR-R3 inventories can proceed
+independently after baseline capture. Final lifecycle wording and status reconciliation wait
+for the selected CCR-R1 contract. Integration follows each correction, then validation on one
+candidate containing all fixes, then closeout. Existing physical gates keep their original owners.
+
+## CCF-BASE — Preserve source and the reported failures
+
+- [x] **CCF-BASE-01** Record HEAD, dirty state, pinned versions, applicable instructions and
+  changes since `b5d7b41`. Read both new files, SPEC/TODO, the earlier remediation pair/evidence,
+  the C-02 design and later decisions. Identify affected callers, storage and maintenance paths.
+- [x] **CCF-BASE-02** Preserve the CCR-R1 reproduction in repository tests/evidence: successful
+  sidecar save, failed early role-none save, failed teardown, a real terminal client and persisted
+  `Member/Host`. Record the actual `af56171` older startup path and the review fixture's adaptations.
+  Add a failing expectation for no Host restoration; distinguish this early fault from final-save faults.
+- [x] **CCF-BASE-03** Inventory CCR-R2 text across CLI human/JSON help, TUI, desktop, core/API
+  comments and guides. Capture timeout/failed-write plus failed-cleanup outcomes and the
+  unconditional notification claim they must no longer produce.
+- [x] **CCF-BASE-04** Preserve CCR-R3 discrepancies and build the complete comparison inventory:
+  malformed register rows, stale remaining acceptance, missing leaf/acceptance comparison and
+  unfinished Part A/B comparison. Record 154 historical versus 155 current original IDs and
+  later additions without treating an explicitly dated old snapshot as a current claim.
+
+**Acceptance.** Each finding has a repository-maintained reproduction or exact source/document
+comparison, source SHA and fixture scope. Every subsequent task has an identified acceptance owner.
+
+## CCR-R1 — Make downgrade safety durable
+
+- [ ] **CCR-R1-01** Specify the transaction and durable-state table under CF-DOWN-02. Cover
+  preparation, older-reader guard, commit, notification, teardown, final save, record retirement,
+  cancellation and every restart/write boundary. Reconcile SPEC invariant 14 and the C-02 design.
+  Prove how the chosen protocol preserves v3 compatibility, or explicitly resolve any proposed change.
+- [ ] **CCR-R1-02** Implement validated preparation/recovery if the chosen protocol needs it.
+  Preserve host provenance before suppressing the role; recover interrupted preparation and
+  rollback failure without fabricating host ownership, announcing closure or hiding unresolved state.
+  Bound/validate new records and define their exact version/retirement behavior.
+- [ ] **CCR-R1-03** Implement the durable commit/older-reader guard ordering. Check every store
+  result and handle ambiguous atomic-replacement outcomes. No committed state may leave an older
+  restore path authorized to host; guard persistence failure must not be followed by terminal send.
+  Retain the existing transition and network/generation ownership boundaries.
+- [ ] **CCR-R1-04** Integrate current startup, maintenance, repeated leave, create/join gates,
+  status/diagnostics and cancellation with the selected protocol. Cover preparation and committed
+  states separately; keep cleanup pending observable and postcommit cleanup irreversible.
+- [ ] **CCR-R1-05** Handle legacy `closing-host-v1` plus `Member/Host`, valid role-none states,
+  completed membership, malformed/truncated/oversized/future records and network mismatch.
+  Repair protection or finish legacy cleanup before claiming safe downgrade; never erase proof
+  merely because a record is unfamiliar or another network is current.
+- [ ] **CCR-R1-06** Integrate removal, abort-remove, reinstall and purge with all new states.
+  Classify preparation only with validated provenance, retain strict unresolved-role/client proof,
+  protect unrelated state and define safe behavior for older maintenance readers.
+- [ ] **CCR-R1-07** Add deterministic production-store regressions for early guard write failure,
+  commit failure, final save failure, record-clear failure, rename/sync ambiguity and crash/cancel
+  boundaries. Assert files, client outcome, runtime starts/stops, ownership and public snapshots.
+  Demonstrate failure of the key regression under the reviewed ordering.
+- [ ] **CCR-R1-08** Exercise the actual earlier restore logic against all relevant durable
+  combinations, including legacy unsafe state and interruption between writes. Record source
+  SHA and fixture limitations; assert zero older/current Host starts after safe commit. Test
+  uncommitted recovery and wrong-network/client records as well as the terminal-client case.
+
+**Acceptance.** No durable state the new protocol calls committed can restore that host through
+the supported older reader. Precommit failure has defined recoverable state and no terminal
+announcement. Current restart/tick/retry and package maintenance preserve proof and safety.
+The real-client/older-restore regression fails for CCR-R1 on the reviewed ordering and passes
+after correction. Simulated compatibility is labelled separately from installed downgrade testing.
+
+## CCR-R2 — Report committed closure without promising delivery
+
+- [ ] **CCR-R2-01** Define the guarantee of successful closure, refused preparation and
+  `LeaveCleanupPending`. Distinguish commit, attempted/completed notification writes, peer receipt
+  and cleanup. Preserve typed error names, CLI exit 6 and older-reader API compatibility as applicable.
+- [ ] **CCR-R2-02** Correct CLI human/JSON guidance, TUI, desktop, comments and user/admin/
+  troubleshooting text. Use committed/pending-cleanup wording and best-effort notification.
+  Do not claim clients were told from the pending-cleanup error or infer receipt from a write count.
+- [ ] **CCR-R2-03** Test timeout and failed write followed by failed cleanup through the service
+  and shared client error mapping. Verify public help/rendered text in the relevant formatter,
+  action and component fixtures; restoring the unconditional claim must fail the regression.
+- [ ] **CCR-R2-04** Retain successful pinned-host closure, no-peer/no-worker behavior, vanished
+  peer, ordinary-loss reconnect, explicit retry and local leave. Check bounded scheduling and
+  that no new acknowledgment, wire change or client probing is introduced by the wording fix.
+
+**Acceptance.** Every affected interface tells the truth when no client receives notification.
+The pending-cleanup outcome remains actionable and typed. Successful delivery and ordinary-loss
+behavior retain their existing distinct effects without widening protocol or frontend authority.
+
+## CCR-R3 — Finish reconciliation and make the register reliable
+
+- [ ] **CCR-R3-01** Restore the declared four columns and explicit state cells for C-01/C-02
+  in the earlier task register. Keep its evidence register structurally consistent with its own
+  header. Name current versus historical authority and resolve contradictory parent/child status.
+- [ ] **CCR-R3-02** Reconcile each current evidence/remaining-acceptance row with later fixes,
+  sensitive regressions, scoped rig/package results and accepted residuals. Retire obsolete open
+  test/qualification claims as current directions; keep new CCR-R1 work and external gates explicit.
+- [ ] **CCR-R3-03** Compare every relevant original task, nested subtask, unboxed requirement
+  and acceptance clause with the consolidated cross-reference. Preserve hierarchy, IDs, source
+  states/locations, separate verdicts, evidence and gaps in a repository-maintained comparison.
+  Include P6-011/P7-006 and current P6-012; count reconciliation is supplemental to leaf inspection.
+- [ ] **CCR-R3-04** Complete the full relevant Part A/B row and acceptance comparison, including
+  package wording and local/remote/no-agent guidance. Distinguish document agreement from actual
+  installed/physical observation. Retain every unevidenced original condition with an owner;
+  explicitly resolve any prior deferral instead of silently calling it completed.
+- [ ] **CCR-R3-05** Align SPEC invariant 14, C-02 design, protocol/threat model, summaries,
+  original/remediation TODO notes and frontend guides with the final durable-closure and
+  notification contract. Date amendments, preserve historical runs and identify proposals as proposals.
+- [ ] **CCR-R3-06** Store the complete comparison evidence and reviewed baseline/candidate
+  mappings in versioned documentation. Check file/fragment links, Markdown table column counts,
+  unique task IDs, requirement/scenario coverage and completion consistency with repeatable checks.
+- [ ] **CCR-R3-07** Re-evaluate earlier C-02-02/03/06, C-03-02/05/06/07 and CCR-CLOSEOUT
+  acceptance against the corrections. Update their current verdicts or keep the specific criteria
+  open with links here; do not overwrite earlier successful observations or close original release gates.
+
+**Acceptance.** Current register rows have unambiguous states and agree with final evidence.
+Original leaf/acceptance and Part A/B comparison inventories reconcile without omissions. Each
+remaining criterion has explicit ownership and scope; historical summaries are not mistaken
+for current acceptance. Local links and table structures pass the final document checks.
+
+## CCF-INTEGRATION — Prove the boundaries and retained guarantees
+
+- [ ] **CCF-INTEGRATION-01** Drive authorized leave on a private broker through the actual
+  service, transaction, stores and control worker into a real pinned client. Inject early marker
+  and later cleanup failures; inspect durable state, public error/status/diagnostics and client recovery.
+- [ ] **CCF-INTEGRATION-02** Run the earlier-reader compatibility matrix using production file
+  formats and the identified old restore path. Include interrupted new preparation/commit,
+  legacy pending closures, ordinary v3 host/client records and completed leaves. Verify old
+  maintenance refusal/behavior where affected. Record what the fixture does and does not execute.
+- [ ] **CCF-INTEGRATION-03** Run restored-defect checks for CCR-R1 and CCR-R2 and retain the
+  original C-01/C-02 sensitivity tests. Recheck BR trailing reads/redaction, strict cleanup,
+  watcher/owner binding, pins/channel binding, revocation and later-network session isolation.
+- [ ] **CCF-INTEGRATION-04** Add explicit CI/private-broker invocations for every new ignored
+  fixture. Document isolation, supported older revision(s), commands and failure injection;
+  ensure ordinary suites cannot silently skip the new acceptance boundary.
+
+**Acceptance.** Regressions fail for the reviewed defect and pass with the correction through
+the actual component boundaries. Earlier reader tests attempt restoration, rather than only
+checking a marker. Current lifecycle/security regressions remain green.
+
+## CCF-VALIDATE — Qualify the combined implementation candidate
+
+- [ ] **CCF-VALIDATE-01** Run pinned Rust formatting, locked workspace check, strict all-target
+  Clippy, workspace tests and experimental-join Clippy/tests. Confirm default builds and package
+  commands do not enable experimental join or sharing.
+- [ ] **CCF-VALIDATE-02** Run every current/new private-broker suite, socket tooling and pinned
+  frontend install/format/lint/type/test/build checks. Record actual counts, ignored tests and
+  any environment correction rather than converting an unexecuted check into a pass.
+- [ ] **CCF-VALIDATE-03** Build/inspect both Debian packages, embedded frontend and extracted
+  maintainer scripts. Run isolated migration/upgrade/remove/abort/reinstall/purge and compatibility
+  cases affected by the selected storage design. Preserve locks, identity, ownership and retry proof.
+- [ ] **CCF-VALIDATE-04** Record exact SHA, dirty state, commands/results, binary/package hashes,
+  exact-source `gh run` CI evidence, document checks and qualification limits. Compare final source
+  with both follow-up documents and the earlier current registers before accepting the candidate.
+
+**Command reference** (repository root unless stated; extend for new fixtures):
+
+```bash
+cargo fmt --all -- --check
+cargo check --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy -p blueroute-daemon --all-targets --features experimental-join --locked -- -D warnings
+cargo test --workspace --locked
+cargo test -p blueroute-daemon --features experimental-join --locked
+python3 -m unittest discover -s scripts -p 'test_p6_006_*.py' -v
+bash packaging/debian/test-maintainer-lifecycle.sh
+bash packaging/debian/test-systemd-enablement.sh
+bash packaging/debian/build-package.sh
+cargo build --release --locked -p blueroute-linux --example state_check
+bash packaging/debian/test-package-upgrade.sh <fresh-core-package.deb> \
+  target/release/examples/state_check
+```
+
+Run the ignored/private-broker commands from [ci.yml](../.github/workflows/ci.yml) and
+[CLAUDE.md](../CLAUDE.md), plus new fixtures, under separate `dbus-run-session` invocations.
+At the reviewed baseline there are 27 CI private-broker commands; enumerate the candidate rather
+than assuming that count remains fixed. In `apps/desktop`, use Node 26.13.0/npm 11.20.0 and run
+`npm ci`, `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test` and
+`npm run build`. Ensure the isolated dpkg harness can find its required system administration
+tools, including `/usr/sbin` and `/sbin`; installing on the host is not a substitute for the harness.
+
+**Acceptance.** Applicable candidate checks pass with exact source attribution. Every missing
+execution condition has a named affected requirement and owner. Any required installed experiment
+is separately recorded; simulated older-reader tests do not claim that experiment occurred.
+
+## CCF-CLOSEOUT — Reconcile findings and remaining gates
+
+- [ ] **CCF-CLOSEOUT-01** Review every CF requirement and scenario below against the final
+  implementation, sensitive tests and evidence. Assess the older-reader crash/write matrix,
+  truthful public outcomes and complete documentation comparisons; propagate gaps to parents.
+- [ ] **CCF-CLOSEOUT-02** Fill the evidence register/journal, reconcile all 34 leaves and seven
+  parent acceptance clauses, verify current-versus-historical authority and update affected earlier
+  task references. Close each finding only when its own behavioral and documentation criteria hold.
+- [ ] **CCF-CLOSEOUT-03** Preserve original production-join, third-device, range-loss,
+  replacement-adapter/capability-refresh, routing, support and release gates. Record the software
+  milestone and any required installed/physical acceptance separately, with an explicit owner.
+
+**Acceptance.** Each finding has a repository-maintained reproduction/comparison, verified
+correction, candidate evidence and consistent status. Every required criterion is satisfied or
+remains explicitly open; a parent with an outstanding required criterion is not marked accepted.
+
+## Requirement ownership
+
+| Specification requirement | Tasks |
+| --- | --- |
+| CF-SAFE-01 | CCF-BASE-01, CCF-INTEGRATION-01, CCF-INTEGRATION-03 |
+| CF-SAFE-02 | CCR-R1-04, CCR-R1-06, CCF-INTEGRATION-03 |
+| CF-SAFE-03 | CCR-R1-06, CCR-R3-04, CCF-INTEGRATION-03 |
+| CF-SAFE-04 | CCR-R2-04, CCF-VALIDATE-01, CCF-CLOSEOUT-03 |
+| CF-SAFE-05 | CCF-BASE-01, CCF-INTEGRATION-04, CCF-VALIDATE-03 |
+| CF-DOWN-01 | CCR-R1-01, CCR-R1-03, CCR-R1-08 |
+| CF-DOWN-02 | CCR-R1-01, CCR-R1-07 |
+| CF-DOWN-03 | CCR-R1-02, CCR-R1-04, CCR-R1-07 |
+| CF-DOWN-04 | CCR-R1-03, CCR-R1-04, CCF-INTEGRATION-01 |
+| CF-DOWN-05 | CCR-R1-01, CCR-R1-08, CCF-INTEGRATION-02 |
+| CF-DOWN-06 | CCR-R1-05, CCF-INTEGRATION-02 |
+| CF-DOWN-07 | CCR-R1-06, CCF-VALIDATE-03 |
+| CF-DOWN-08 | CCR-R1-07, CCF-INTEGRATION-01 |
+| CF-DOWN-09 | CCF-BASE-02, CCR-R1-08, CCF-INTEGRATION-02 |
+| CF-NOTIFY-01 | CCF-BASE-03, CCR-R2-01, CCR-R2-02 |
+| CF-NOTIFY-02 | CCR-R2-04, CCF-INTEGRATION-01 |
+| CF-NOTIFY-03 | CCR-R2-01, CCR-R2-02 |
+| CF-NOTIFY-04 | CCR-R2-03, CCF-INTEGRATION-03 |
+| CF-DOC-01 | CCR-R3-01, CCR-R3-06 |
+| CF-DOC-02 | CCR-R3-02, CCR-R3-07 |
+| CF-DOC-03 | CCF-BASE-04, CCR-R3-03 |
+| CF-DOC-04 | CCR-R3-04 |
+| CF-DOC-05 | CCR-R3-05 |
+| CF-DOC-06 | CCR-R3-06, CCF-VALIDATE-04, CCF-CLOSEOUT-02 |
+| CF-VERIFY-01 | CCF-BASE-02, CCR-R1-07, CCR-R2-03, CCF-INTEGRATION-03 |
+| CF-VERIFY-02 | CCF-INTEGRATION-04, CCF-VALIDATE-01, CCF-VALIDATE-02 |
+| CF-VERIFY-03 | CCF-VALIDATE-03, CCF-VALIDATE-04 |
+| CF-VERIFY-04 | CCF-CLOSEOUT-01, CCF-CLOSEOUT-02, CCF-CLOSEOUT-03 |
+
+## Scenario coverage required before closeout
+
+| Scenario | Covering tasks | Required evidence |
+| --- | --- | --- |
+| Early role/guard write fails | CCF-BASE-02, CCR-R1-03, CCR-R1-07 | No terminal send; validated preparation recovery; old reader does not restore a committed network. |
+| Crash between guard and commit, and between commit and announcement | CCR-R1-01, CCR-R1-07, CCR-R1-08 | Durable-state matrix and actual older/current restore attempts. |
+| Rename succeeds but sync/result fails | CCR-R1-03, CCR-R1-07 | Outcome/restart follows durable state; no guessed rollback or notification. |
+| Preparation rollback fails or its waiter is cancelled | CCR-R1-02, CCR-R1-04, CCR-R1-07 | Proof retained; unresolved state visible; retry/restart resolves it. |
+| Terminal notification succeeds, teardown fails | CCR-R1-07, CCF-INTEGRATION-01 | Real pinned client agrees with irreversible closure; no current/older Host start. |
+| Final membership save or proof retirement fails | CCR-R1-04, CCR-R1-07 | Idempotent retry, correct status and retained protection. |
+| Legacy closing intent plus Member/Host | CCR-R1-05, CCR-R1-08 | New daemon repairs/finishes; unsafe downgrade is not labelled safe. |
+| Ordinary v3 host/client or completed leave | CCR-R1-08, CCF-INTEGRATION-02 | Compatible ordinary behavior; client never becomes host. |
+| Wrong-network/corrupt/unknown-version record | CCR-R1-05, CCR-R1-06 | No fabricated host authority, foreign mutation or discarded necessary proof. |
+| Pending transition during package remove/reinstall | CCR-R1-06, CCF-VALIDATE-03 | Scoped cleanup, safe abort, retained state and restart recovery. |
+| Notification times out or fails, then cleanup fails | CCR-R2-03, CCF-INTEGRATION-01 | Typed pending outcome and truthful CLI/TUI/desktop help. |
+| No peers/worker, vanished peer or successful notification | CCR-R2-04 | Best effort stays bounded; receipt is not inferred from the error or write count. |
+| Cancellation/delayed work followed by a later network | CCR-R1-04, CCF-INTEGRATION-03 | No replay or closure of another listener generation. |
+| Original C-01/C-02 defects restored | CCF-INTEGRATION-03 | Existing boundary regressions still fail for their original causes. |
+| Malformed/stale current registers | CCR-R3-01, CCR-R3-02, CCR-R3-06 | Correct columns/state and reconciled later evidence without altered historical results. |
+| Every original leaf/acceptance and Part A/B row | CCR-R3-03, CCR-R3-04 | Complete inventory, separate source state/verdict and an owner for each remaining gate. |
+
+## Evidence register and journal
+
+This is the current follow-up evidence register. All rows are pending at document creation.
+When work is accepted, replace its pending cells with dated evidence and keep its task state
+consistent with the register above. Put detailed comparison inventories and regression output
+in this journal or link versioned repository records; do not rely on an untracked temporary report.
+
+| Work | Candidate / correction | Sensitive regression or comparison | Validation / qualification | Remaining acceptance |
+| --- | --- | --- | --- | --- |
+| CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
+| CCR-R1 | Pending | Pending | Pending | CCR-R1-01 through -08 and parent acceptance |
+| CCR-R2 | Pending | Pending | Pending | CCR-R2-01 through -04 and parent acceptance |
+| CCR-R3 | Pending | Pending | Pending | CCR-R3-01 through -07 and parent acceptance |
+| CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
+| CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
+| CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
+
+For each journal entry record date, full source SHA/dirty state, finding/task/requirement IDs,
+test/fixture paths, exact commands and tool versions, results/counts/skips, negative-control
+assertion and cause, package/binary hashes when built, exact CI run ID and execution limits.
+For original-task comparisons include source file/location, hierarchy/ID, source checkbox,
+acceptance text, summary counterpart, verdict, evidence and remaining owner. A simulated old
+reader, an installed older package and a physical Bluetooth run must each be labelled accurately.
+
+### CCF-BASE: baseline and reproductions (2026-12-13)
+
+**Source.** HEAD `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`, no commits since the reviewed
+source; working tree clean apart from the two follow-up documents (untracked until this commit)
+and local agent files that are never committed. Exact-source CI run 49097183290: success. Rust
+1.95.0 (`rust-toolchain.toml`), Node 26.13.0 and npm 11.20.0 (`apps/desktop/package.json`
+engines). Instructions read: `CLAUDE.md`, both follow-up documents, SPEC invariant 14, the
+earlier remediation specification, TODO and evidence, and the
+[C-02 design](C-02-HOST-CLOSURE-DESIGN.md) with its accepted decision.
+
+**CCF-BASE-01: affected paths.**
+
+| Path | Role in CCR-R1/R2 |
+| --- | --- |
+| `apps/daemon/src/single_star.rs` `leave_network` | Saves the closing record (the commit), then the role-unknown membership; that save's failure is only logged, and the announcement and teardown follow |
+| `single_star.rs` `finish_closing`, `cleanup_pending`, `reconcile_on_startup`, `reconcile_running`, the create/join gate | Current-daemon recovery and refusal; all read the closing record first |
+| `apps/daemon/src/closing.rs` | `closing-host/closing-host-v1` sidecar beside the membership file, header `BLUEROUTE_CLOSING_HOST_V1` |
+| `crates/blueroute-linux/src/membership_store.rs` | v3 membership file `memberships-v1`; unchanged since `af56171`, so the older daemon reads it the same way |
+| `apps/daemon/src/removal.rs` `ScopeClass` | Package removal: `Member`/no role plus a matching record is `ClosingHost`; `Member`/`Host` is `Host` whatever the record says |
+| `apps/daemon/src/lib.rs` `pending_closure` | Service records a closure pending at startup |
+| `packaging/debian/prerm`, `postrm` | Maintainer scripts that run the removal path |
+| The [C-02 design](C-02-HOST-CLOSURE-DESIGN.md#311-persistence-format-impact) §3.11 | States that an older daemon ignores the sidecar and would restore `Host`, "mitigated by A3" (the role write). CCR-R1 is that mitigation being best effort |
+
+**CCF-BASE-02: CCR-R1 reproduction.** The older reader is
+`apps/daemon/src/single_star/af56171_restore.rs` (test-only). It is the `reconcile_on_startup`
+and `reconcile_running` bodies of `af56171:apps/daemon/src/single_star.rs` (lines 1157-1202),
+turned into free functions over the current `SingleStarNetworkOperations`. The helpers they call
+(`current_network`, `require_host_role`, `ensure_nap_capability`, `bridge_name`,
+`local_star_address`) are byte-identical to `af56171`, and `current_capabilities` is the current
+method. It runs no older binary, D-Bus service, control worker or maintainer script: a
+simulated older reader, not an installed downgrade. The tests are in
+`apps/daemon/src/closure_tests.rs`. The fault is the review's: the closing directory is created
+and writable, the membership directory is made read-only before the leave, and teardown fails.
+A real pinned client session over loopback TLS receives the announcement.
+
+| Test | At `b5d7b41` |
+| --- | --- |
+| `ccr_r1_reproduction_an_early_role_save_failure_leaves_an_older_daemon_able_to_host` | Passes: `LeaveCleanupPending`, client terminal, record on disk, membership `Member/Host`; the older startup starts the host and the older tick reasserts it, `(1, 1)`; the current daemon's startup starts nothing and finishes cleanup |
+| `ccr_r1_an_early_role_save_failure_never_lets_an_older_daemon_host_a_closed_network` (`#[ignore]`) | Fails: "the client was told the network closed, yet the older daemon started the host 1 time(s) and reasserted it 1 time(s)" |
+| `a_final_save_failure_leaves_nothing_an_older_daemon_would_host` | Passes, `(0, 0)`: the existing final-save fault comes after the role save succeeded, so it is not the CCR-R1 fault |
+| `the_older_daemon_restores_an_ordinary_host` | Passes, `(1, 1)`: control showing the simulated reader does restore an ordinary host |
+
+Negative control: with `leave_network` changed to return the role save's error instead of
+logging it, the reproduction fails and the ignored expectation passes. That change is not a fix
+(it leaves a saved record beside `Member/Host` and still has the inter-file crash window, as the
+specification says); it shows only that both tests depend on the announcement following a failed
+role save. CCR-R1-03 removes the reproduction and the ignore together.
+
+Commands:
+
+```bash
+cargo test -p blueroute-daemon --lib --locked -- closure_tests::ccr_r1 \
+  closure_tests::a_final_save_failure_leaves closure_tests::the_older_daemon
+cargo test -p blueroute-daemon --lib --locked -- --ignored --exact \
+  closure_tests::ccr_r1_an_early_role_save_failure_never_lets_an_older_daemon_host_a_closed_network
+```
+
+**CCF-BASE-03: CCR-R2 inventory.** Text that says clients were told whenever cleanup is pending:
+
+| Location | Text at `b5d7b41` |
+| --- | --- |
+| `apps/cli/src/error_guidance.rs:66` (human and JSON help) | "The leave went through: clients were told, and this computer will not host the network again." |
+| `apps/tui/src/actions.rs:198` | "The other computers were told and this computer will not host the network again." |
+| `apps/desktop/ui/src/text.ts:63` | "The other computers were told, and this computer will not host the network again." |
+| `docs/TROUBLESHOOTING.md:83` | "A host leave went through (the joined computers were told and this computer will not host the network again)" |
+| `crates/blueroute-core/src/error.rs:23` (doc comment) | "A host leave was committed (clients were told and hosting will not be restored)" |
+| `apps/daemon/src/closing.rs:5` (module comment) | "clients are told the network closed" |
+| `docs/USER_GUIDE.md:116` | "Leave first tells every connected computer that the network is closing", and "Once they have been told, the leave counts as done" |
+
+Checked and not affected: the daemon's own `LeaveCleanupPending` messages
+(`single_star.rs:985`, `:1391`) and `apps/cli/src/format.rs:97` say only that cleanup is pending.
+The daemon log line (`single_star.rs:1332`, "told N client(s)") counts completed writes
+(`CloseOutcome::notified`), which CF-NOTIFY-03 does not allow to be called receipt; CCR-R2-02
+decides its wording. The adverse outcomes are captured by
+`ccr_r2_a_timed_out_announcement_then_failed_cleanup_is_pending_with_nobody_told` (no worker
+answers; nobody notified) and
+`ccr_r2_a_failed_announcement_write_then_failed_cleanup_is_pending_with_nobody_told` (one write
+fails, `(notified, failed) = (0, 1)`, the client is not terminal). Both pass and both return
+`LeaveCleanupPending`, so the texts above are reached when nobody was told.
+
+**CCF-BASE-04: CCR-R3 discrepancies.**
+
+- [Remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md) top register (four columns
+  Task, Outcome, Dependencies, State): the C-01 and C-02 rows have five cells holding
+  evidence-register content and no State cell. C-01 ends "None" and C-02 ends with the accepted
+  residuals.
+- Its evidence register still gives current-looking remaining acceptance that later work
+  covers: C-01 "Qualification on the candidate" (rig repair passed on `6151bd1` and `b227d5e`);
+  C-02 "Open: no dedicated write-failure or slow-reader fixture" (a failed `NetworkClosed`
+  write test came in `857235f`); CCR-INTEGRATION "Boundary and regression acceptance"; CCR-VALIDATE "Removal of a
+  pending closure changed afterwards; the rig build is revalidated".
+- [Remediation evidence](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#c-03-02-original-task-inventory)
+  C-03-02 and C-03-07 compared task IDs and coarse status only, and say "Subtask wording was not
+  re-read row by row". C-03-06 item 4 left the full Part A/B row comparison open "with
+  CCR-QUALIFY (BR-05)", and CCR-QUALIFY did not record it.
+- Original IDs: 155 task headings in `TODO.md` now against 154 in the consolidated register.
+  P6-012 is missing from the register: it was added at `ca9d476`, after the C-03 snapshot (154)
+  was taken, so that dated snapshot is not wrong; the register is now out of date.
+- Leaf inventory: [CCF-ORIGINAL-TASK-INVENTORY.md](CCF-ORIGINAL-TASK-INVENTORY.md) lists every
+  task with its source line, status line and consolidated row, and each of its 634 checkboxes
+  (202 open), 27 unboxed bullets, 186 acceptance clauses and 78 dated evidence paragraphs, with
+  the verdict pending for CCR-R3-03. It was generated by a local helper (`tmp/ccf/inventory.py`,
+  not kept); CCR-R3-06 decides on a kept, repeatable check.
+- Part A/B comparison scope for CCR-R3-04: [procedure](CR-QUALIFY-PROCEDURE.md) steps A0 to A5,
+  B1 and B2 with checks QA-A-01 to QA-A-09 and CR-QUALIFY-01 to -08; records
+  [Part A](CR-QUALIFY-A-EVIDENCE-2026-11-17.md), [Part A rerun](CR-QUALIFY-A-EVIDENCE-2026-11-17-RERUN.md),
+  [Part B](CR-QUALIFY-B-EVIDENCE-2026-12-11.md) and the [rig record](BR-RIG-EVIDENCE-2026-12-12.md);
+  rows in `TODO_CONSOLIDATED.md` (lines 175, 191, 267-276 and 318).
+
+**Acceptance owners.** Each later task owns its own acceptance as listed in the register above.
+The original physical gates keep their owners: production join (P6-004, P6-008), third device
+(BR-02), range loss (P6-010) and replacement adapter (P13-004). No installed or physical step
+was part of CCF-BASE.
