@@ -1237,6 +1237,9 @@ fn combine_rollback(
 }
 
 #[cfg(test)]
+mod refused_join_bus_tests;
+
+#[cfg(test)]
 mod tests {
     use std::fs;
     use std::sync::Mutex;

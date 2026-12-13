@@ -1149,7 +1149,7 @@ set up: no BlueRoute-owned NetworkManager profile and no PAN interface.
 - [x] find why `panu_attempt_retired` did not prove the refused attempt left nothing (or move the
       RIG-21 network-service check, and any other check that changes nothing, before
       `mutation_started`).
-- [ ] tests: a join refused by the network-service check, then a second join that is admitted.
+- [x] tests: a join refused by the network-service check, then a second join that is admitted.
 
 **Software (2026-12-12):** the cause was in the BlueZ observation, not the join guard. A device
 cached without its network service has no `org.bluez.Network1` interface, and BlueZ answers a read
@@ -1169,6 +1169,17 @@ stand-in BlueZ that answers like the real one), so the rig acceptance below stan
 lacking the network service, three joins in a row were each refused with the RIG-21 message (never
 the guard error); after pairing again with H's network running, C joined in 4 s, all without a
 daemon restart. The open box above (an automated end-to-end test) is the only item left.
+
+**End-to-end test (2026-12-12):** `join_network::refused_join_bus_tests::a_refused_join_does_not_block_the_next_over_a_private_bus` runs the real join coordinator and
+`LinuxJoinRuntime` (gate opened for the test) on a private bus, with the real BlueZ and
+NetworkManager backends. A stand-in BlueZ answers as H's BlueZ did: the host's record has no NAP,
+and a read of its `org.bluez.Network1` properties gets `InvalidArgs` "No such interface
+'org.bluez.Network1'". Three joins are each refused with the RIG-21 message, never the guard's.
+After each refusal the retired check runs, with no owned profile and no link. With NAP then
+listed, a fourth join gets past the check to NetworkManager's link setup, and a fifth is admitted
+after that one fails. With `bluez_lacks_network_interface` disabled, the second join fails with
+"another BlueRoute join operation is already in progress or requires runtime reconciliation", the
+rig failure. It runs in CI. P6-011 is complete.
 
 **Acceptance**
 
