@@ -1,6 +1,8 @@
 # Consolidated review remediation TODO
 
-**Status** · Planned, all corrective acceptance open, 2026-12-12  
+**Status** · SOFTWARE COMPLETE, 2026-12-12: C-01, C-02 and C-03 closed in software and qualified
+on the rig and an installed client within their recorded scope; remaining hardware gates are
+listed under CCR-CLOSEOUT. (At creation: planned, all corrective acceptance open.)  
 **Reviewed source** · `af56171fa73b4c510abb056b7ef2658ea56b7a9b`  
 **Companion specification** · [Remediation requirements](CODE_REVIEW_CONSOLIDATED_REMEDIATION_SPEC.md)  
 **Evidence record** · `CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md`, created by CCR-BASE-01  
@@ -79,13 +81,13 @@ These decisions are inputs to this work. They are recorded with rationale in the
 | Task | Outcome | Dependencies | State |
 | --- | --- | --- | --- |
 | CCR-BASE | Reproducible current baseline and sensitive failure fixtures | Current working tree and applicable guidance | [x] |
-| C-01 | Advertisement recovery progresses after failed registration | CCR-BASE | [-] |
-| C-02 | Host closure and client recovery agree through failures | CCR-BASE and documented transaction design | [-] |
+| C-01 | `3e578b9`; tests `bfd3800`, `fc324c3` (2026-12-12) | `advertisement_lifecycle` private-bus test: 3 of 5 scenarios fail with the fix reverted, 6 of 6 pass with it ([output](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-integration-01-local_object_absent-forced-to-false-at-bfd3800)). Real cleanup failures and Degraded-until-repaired health (`bfd3800`), and the repair entry point with the real backend on a private bus (`fc324c3`), each fail with their behaviour removed ([output](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#c-01-03-and-c-01-05-stop-failure-ignored-in-reassert_bluetooth-host-check-always-ok), [output](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#c-01-04-local_object_absent-forced-to-false-at-fc324c3)). All in CI and in CCR-VALIDATE on `6151bd1` | Adapter unbind/rebind repair, rediscovery, join and traffic on the rig at `8512c66` (CCR-QUALIFY-02); not repeated on `6151bd1`, whose later repair-path changes are a refactor and tests | None for software. Physical repair on the final candidate not repeated (recorded) |
+| C-02 | `d1544f6`, `8512c66`; gaps `857235f`; removal `9750036`; startup status `6151bd1` (2026-12-12) | `closure_tests`: 3 regressions failed on the old ordering ([output](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#c-02-before-the-fix-announce-first-order-at-d1544f6)); the private-bus service/client test and the unit tests fail with announce-first restored ([output](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-integration-02-announce-first-order-restored-in-single_starrs-at-33a99d3)); write failure, handshake cut-off, create after closure and mid-leave check (`857235f`) fail with their code removed. Removal of a pending closure (4 tests) and startup status (2 tests) each fail without the fix. All in CI and CCR-VALIDATE on `6151bd1` | Rig on `6151bd1`: host close seen at once with no reconnect, client leave, ordinary-loss recovery (CCR-QUALIFY-03). Installed removal, abort, reinstall-finishes and purge on C (CCR-QUALIFY-04) | Accepted residuals: a session admitted in the same worker iteration as the commit sees an ordinary loss; the desktop shows no closing-network diagnostics line (CLI and TUI do) |
 | C-03 | Current documents and task inventories agree with code and decisions | CCR-BASE, then C-01/C-02 for final comparison | [x] |
 | CCR-INTEGRATION | Actual backend and service/client boundaries are exercised | Relevant C-01/C-02 implementation | [x] |
 | CCR-VALIDATE | Exact candidate software and package validation | C-01/C-02, CCR-INTEGRATION and current documentation | [x] |
 | CCR-QUALIFY | Scoped physical and installed-system evidence | Software candidate and designated isolated equipment | [x] |
-| CCR-CLOSEOUT | Findings, requirements and original gates reconciled | Applicable tasks and recorded qualification outcomes | [ ] |
+| CCR-CLOSEOUT | Findings, requirements and original gates reconciled | Applicable tasks and recorded qualification outcomes | [x] |
 
 **Order of work.** Start with CCR-BASE. C-01 and C-02 are independent after it and can proceed in
 parallel. C-01 needs no maintainer decision. C-02 starts with its transaction design (C-02-01),
@@ -475,15 +477,32 @@ and combinations. Remaining original hardware criteria have explicit open owners
 
 **Requirements** · VERIFY-04 and the complete requirement mapping in the companion spec.
 
-- [ ] **CCR-CLOSEOUT-01** Review C-01 and C-02 against their original failure conditions, adverse
+- [x] **CCR-CLOSEOUT-01** Review C-01 and C-02 against their original failure conditions, adverse
   cases, actual backend/client paths, retry semantics and security invariants. Review C-03
   against current source and the full original-task inventory.
-- [ ] **CCR-CLOSEOUT-02** Fill the evidence register below with fix revisions, sensitive
+- [x] **CCR-CLOSEOUT-02** Fill the evidence register below with fix revisions, sensitive
   regressions, current validation and remaining qualification. Reconcile every requirement and
   child task with its parent acceptance.
-- [ ] **CCR-CLOSEOUT-03** Update original task references without closing unrelated product,
+- [x] **CCR-CLOSEOUT-03** Update original task references without closing unrelated product,
   physical, default-join, routing, support or release criteria. Record the software milestone
   independently from any remaining hardware gate.
+
+Evidence (2026-12-12): an independent review of C-01 and C-02 ([record](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-closeout-01-independent-review-2026-12-12-at-0af93b9)) found one
+defect, fixed with a test that fails without it: status after a closure the tick finishes. It found
+one existing limit, filed under P13-004 (an adapter whose object path disappears), and accepted
+nits. The register rows above carry each fix revision, the regression checks with their outputs,
+CCR-VALIDATE on `6151bd1` and the rig and package results. The requirement and scenario tables
+were checked against them: every row has a named test or a recorded observation. C-03 was closed
+by C-03-01 to -07 against the current source and the 154-ID inventory. Original tasks updated
+without closing them (CCR-QUALIFY-05). The software milestone is recorded in the status line at
+the top.
+
+Remaining gates, not part of this backlog:
+- P6-008's joined-client leave and P6-010's range loss (production join closed, SAFE-04).
+- BR-02 and CR-QUALIFY-06/08's third-device case.
+- The adapter repair on the final candidate (run at `8512c66`).
+- P6-012 (joins that miss a rarely received advertisement).
+- P13-004's adapter that changes path.
 
 **Acceptance.** Every applicable criterion has evidence or an explicitly open qualification gate.
 Each closed finding has a durable reproduction, a verified correction and current status links.
@@ -556,4 +575,4 @@ results go in the evidence record named at the top; each row links to its sectio
 | CCR-INTEGRATION | `3e578b9`, `8512c66`, `33a99d3` | -01 to -04 done: restored defects detected for the stated reason; retained regressions mapped; every ignored suite in CI | Applicable scenarios in CCR-QUALIFY | Boundary and regression acceptance |
 | CCR-VALIDATE | `5d89b3b`, CI `49071194211`; rig candidate `6151bd1` (2026-12-12) | All candidate checks pass; package hashes recorded | Applicable scenarios in CCR-QUALIFY | Removal of a pending closure changed afterwards; the rig build is revalidated |
 | CCR-QUALIFY | `6151bd1` on the rig, 2026-12-12 | -01 to -05 done (rig setup, adapter repair, host close, ordinary-loss recovery, client leave, installed package cases on C; results linked into the original records) | Recorded in the original records | One join needed a retry (P6-012); BR-02 third device |
-| CCR-CLOSEOUT | Pending | Requirement and finding reconciliation | Record remaining original gates | Final review |
+| CCR-CLOSEOUT | Review at `0af93b9`; status fix in the CCR-CLOSEOUT commit (2026-12-12) | Independent review: one defect fixed with a failing-first test, one limit filed under P13-004, nits accepted ([record](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-closeout-01-independent-review-2026-12-12-at-0af93b9)) | Linked into the original records (CCR-QUALIFY-05) | The remaining gates listed under CCR-CLOSEOUT |

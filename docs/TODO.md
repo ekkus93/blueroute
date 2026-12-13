@@ -2897,6 +2897,10 @@ current network again after it (`6151bd1`). Rig: adapter repair at `8512c66`
   client reconnects by itself; the host re-registers its NAP and advertisement, RIG-26.)
 - [ ] multiple adapters if present.
 - [ ] capability refresh if active adapter changes.
+  (2026-12-12 closeout review: if the adapter's object path disappears, e.g. hci0 replaced by
+  hci1, the running host repair stops at the old advertisement or NAP check before choosing an
+  adapter and repeats that every pass, so it never moves to the new adapter. Return on the same path
+  works (RIG-26). See [the review](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-closeout-01-independent-review-2026-12-12-at-0af93b9).)
 
 **C-01 rig check (2026-12-12, `8512c66`)** ([record](BR-RIG-EVIDENCE-2026-12-12.md#c-01-advertisement-repair-after-the-adapter-goes-away-br-03-test-4-ccr-qualify-02-passed)): after the host's adapter was unbound
 and rebound, the running host repaired its NAP and advertisement in about 2 s without a restart,

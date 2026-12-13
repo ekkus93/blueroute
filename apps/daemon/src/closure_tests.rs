@@ -1346,3 +1346,33 @@ fn startup_keeps_an_unfinished_closure_or_a_restored_host_current() {
     assert_eq!(status.current_network, Some(network()));
     assert_eq!(status.health, HealthLevel::Healthy);
 }
+
+// Found in the closeout review: a closure that startup cannot finish, finished later by the
+// tick (reconcile_running, then sync_closure, as the runtime worker runs them), must not leave
+// its network in status. The service records the pending closure when it is built.
+#[test]
+fn a_closure_the_tick_finishes_after_startup_failed_no_longer_reports_that_network() {
+    let harness = Harness::host_only();
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    assert!(is_pending(&harness.leave().unwrap_err()));
+    let mut status = startup_status(&harness);
+    let (operations, runtime) = harness.restart();
+    *runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    assert!(!futures_lite::future::block_on(crate::reconcile_startup(
+        operations.as_ref(),
+        &harness.store,
+        &mut status,
+    )));
+    assert_eq!(status.current_network, Some(network()));
+    let service = DaemonService::with_network_operations(status, operations.clone());
+
+    // The cause clears; the first tick after the backoff finishes the closure.
+    *runtime.0.fail_stop.lock().unwrap() = None;
+    operations.expire_closing_backoff_for_tests();
+    assert!(futures_lite::future::block_on(operations.reconcile_running()).unwrap());
+    service.sync_closure();
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    let snapshot = service.status_snapshot().unwrap();
+    // Health comes from the runtime worker's next observation, which this test does not run.
+    assert_eq!(snapshot.current_network, None);
+}

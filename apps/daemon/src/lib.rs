@@ -190,6 +190,15 @@ pub struct DaemonService {
     closure_seen: Arc<Mutex<Option<NetworkId>>>,
 }
 
+/// A committed closure already pending when the service is built (C-02), so `sync_closure` clears
+/// its network from status once a later tick finishes it. Without this, a closure that startup
+/// could not finish would keep its network in status after the tick finished it.
+fn pending_closure(operations: &dyn NetworkOperations) -> Arc<Mutex<Option<NetworkId>>> {
+    Arc::new(Mutex::new(
+        operations.closing_status().map(|closing| closing.network),
+    ))
+}
+
 impl DaemonService {
     pub fn new(local_node: NodeId, health: HealthLevel, capabilities: NodeCapabilities) -> Self {
         Self::from_status(DaemonStatus {
@@ -228,6 +237,7 @@ impl DaemonService {
         network_operations: Arc<dyn NetworkOperations>,
     ) -> Self {
         let health_now = status.health;
+        let closure_seen = pending_closure(network_operations.as_ref());
         Self {
             status: Arc::new(Mutex::new(status)),
             network_operations: Some(network_operations),
@@ -244,7 +254,7 @@ impl DaemonService {
             local_control_tls_fingerprint: None,
             recent_errors: Arc::new(Mutex::new(Vec::new())),
             state_publisher: Arc::default(),
-            closure_seen: Arc::default(),
+            closure_seen,
         }
     }
 
@@ -254,6 +264,7 @@ impl DaemonService {
         peer_trust_operations: Arc<dyn PeerTrustOperations>,
     ) -> Self {
         let health_now = status.health;
+        let closure_seen = pending_closure(network_operations.as_ref());
         Self {
             status: Arc::new(Mutex::new(status)),
             network_operations: Some(network_operations),
@@ -270,7 +281,7 @@ impl DaemonService {
             local_control_tls_fingerprint: None,
             recent_errors: Arc::new(Mutex::new(Vec::new())),
             state_publisher: Arc::default(),
-            closure_seen: Arc::default(),
+            closure_seen,
         }
     }
 

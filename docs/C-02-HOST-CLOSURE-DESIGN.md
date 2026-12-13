@@ -6,8 +6,9 @@ every question below; they are recorded in
 A later decision the same day settled package removal (D3): removal finishes a pending closure's
 cleanup for the network the closing record names ([CR-F5](CR-F5-REMOVAL-CLEANUP.md)).
 
-Status: PROPOSED for maintainer decision (CLOSE-02). No code, wire format or persistence format
-changes with this document. Task: C-02-01 in
+Status: DECIDED 2026-12-12 (option A, above) and implemented (`d1544f6`, `8512c66`, later fixes in
+the remediation register). It was written as a proposal for maintainer decision (CLOSE-02); the text
+below is kept as proposed. Task: C-02-01 in
 [CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md).
 Requirements: CLOSE-01 through CLOSE-07 in
 [CODE_REVIEW_CONSOLIDATED_REMEDIATION_SPEC.md](CODE_REVIEW_CONSOLIDATED_REMEDIATION_SPEC.md).

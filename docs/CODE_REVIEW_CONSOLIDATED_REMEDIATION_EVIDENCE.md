@@ -283,6 +283,52 @@ a3b777c95ce4c9f308d0cfdbe8a80bb7aff2518c646dcdc6b1c342050dd1f5f8  blueroute
 0890412c98d3aa3ccfa9fd09fe5b95d536d9957c2e7d42908c5d8efd68a06d95  blueroute-tui
 ```
 
+## CCR-CLOSEOUT-01 independent review (2026-12-12, at `0af93b9`)
+
+An agent that had not worked on the fixes reviewed C-01 and C-02 against the spec's finding
+register, SAFE-01..05, ADV-01..04 and CLOSE-01..07. It was given the spec, the design and the code,
+not the evidence or status claims. It ran `cargo test -p blueroute-daemon --lib -- closure_tests
+single_star` (55 passed, 3 ignored private-bus tests).
+
+| Requirement | Verdict |
+| --- | --- |
+| ADV-01 | Met: only zbus `InterfaceNotFound` (checked against zbus 5.19 `remove_named`) and BlueZ `DoesNotExist` count as finished cleanup; a rejected registration removes its own object; "advertised" is kept apart from the NAP. |
+| ADV-02 | Met, except an adapter that changes path (item 3 below): any other error stays an error and keeps the repair pending, and an owner change keeps the old owner until the NAP registers on the new one. |
+| ADV-03 | Met: partial state is written back, a NAP without an advertisement stays an error (Degraded), and the NAP is not redone. |
+| ADV-04 | Partial (test gap): the private-bus tests drive `reassert_bluetooth` with the real `BluezBackend`, not `LinuxStarHostRuntime::reassert_host`; the first rejection is set up by hand because a test cannot create a real bridge; health at that boundary is checked with `ScriptedHost`. |
+| CLOSE-01, -02, -04 to -07 | Met. No path found that restores hosting after the commit, or tells a client `NetworkClosed` while the host keeps hosting. Only the pinned host's verified frames close a client; a peer message never changes membership. |
+| CLOSE-03 | Partial: item 1 below. |
+| SAFE-01, -02, -05 | Met (removal resolves only the network the closing record names; an unreadable record fails closed). SAFE-03/04 not affected. |
+
+Findings and their outcomes:
+
+1. **Status after a closure the tick finishes (defect, fixed).** When startup could not finish a
+   committed closure and a later tick did, `sync_closure` never cleared the network from status:
+   the service started with no record of the pending closure, and the tick runs
+   `reconcile_running` before `sync_closure`. Fixed in the CCR-CLOSEOUT commit. The service now
+   records a pending closure when it is built (`pending_closure`, lib.rs). Test:
+   `a_closure_the_tick_finishes_after_startup_failed_no_longer_reports_that_network`, which fails
+   without the fix (`left: Some(...)`, `right: None`). `6151bd1` had fixed only the case where
+   startup itself finishes the closure.
+2. **A repeated leave during another transition (nit, accepted).** It returns the plain
+   "conflicting transition" `InvalidState`, not `LeaveCleanupPending`, although the closure is
+   committed. The same happens for an unreadable closing record. A retry works.
+3. **An adapter whose object path disappears (pre-existing limit, filed).** For example hci0
+   replaced by hci1. The repair stops at `stop_advertisement` (`UnknownObject`) or
+   `nap_service_listed` before choosing an adapter, and repeats that every pass, so the host never
+   moves to the new adapter. Adapter return on the same path (RIG-26, the C-01 rig check) works.
+   Filed under P13-004 ("capability refresh if active adapter changes").
+4. **Membership write at the commit (nit, existing pattern).** The registry loaded before
+   `prepare_stop_host` is saved after the commit, so a peer-trust write in between can be lost. The
+   store has no compare-and-swap. The impact is limited, because that network becomes `NotMember`
+   and its ID is not hosted again.
+5. **Health for one tick while a guard is held (nit).** When a create or leave holds the transition
+   guard, `reconcile_running` reports nothing to repair, so an incomplete host can read Healthy for
+   that tick. After the commit, `sync_closure` covers a leave.
+6. **An intent for a different network (nit, needs corrupt state).** Startup clears it without
+   restoring the current host; the next tick restores it about 15 s later.
+7. **Test gap:** as ADV-04.
+
 ## Regression-sensitivity outputs
 
 Each check below restored a reviewed defect or removed a guarded behaviour, ran the named tests,
