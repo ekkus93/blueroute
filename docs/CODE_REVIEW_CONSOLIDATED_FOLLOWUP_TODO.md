@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3-01 done 2026-12-13; CCR-R3 (rest), integration, validation and closeout open  
+**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3-01 and CCR-R3-02 done 2026-12-13; CCR-R3 (rest), integration, validation and closeout open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -134,7 +134,7 @@ behavior retain their existing distinct effects without widening protocol or fro
 - [x] **CCR-R3-01** Restore the declared four columns and explicit state cells for C-01/C-02
   in the earlier task register. Keep its evidence register structurally consistent with its own
   header. Name current versus historical authority and resolve contradictory parent/child status.
-- [ ] **CCR-R3-02** Reconcile each current evidence/remaining-acceptance row with later fixes,
+- [x] **CCR-R3-02** Reconcile each current evidence/remaining-acceptance row with later fixes,
   sensitive regressions, scoped rig/package results and accepted residuals. Retire obsolete open
   test/qualification claims as current directions; keep new CCR-R1 work and external gates explicit.
 - [ ] **CCR-R3-03** Compare every relevant original task, nested subtask, unboxed requirement
@@ -307,7 +307,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
 | CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back; the CCR-R1-08 three-reader matrix over 64 durable states ([journal](#ccr-r1-08-older-readers-against-every-durable-state-2026-12-13)) fails on the CCR-R1-04 code | Software only, with simulated older readers (`af56171`, `b5d7b41`); no installed downgrade | None for CCR-R1. Private-broker integration (CCF-INTEGRATION-02) and installed-package qualification (CCF-VALIDATE-03) remain |
 | CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
-| CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)) | Document checks | Not applicable | CCR-R3-02 through -07 and parent acceptance |
+| CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)) | Document checks | Not applicable | CCR-R3-03 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
 | CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
 | CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
@@ -1024,3 +1024,40 @@ Out of scope here:
 **Checks.** Cell counts of every row in both registers (a local script), the local link and
 anchor check, and the privacy grep passed. No inbound links to the remediation TODO pointed at the
 changed rows.
+
+### CCR-R3-02: remaining acceptance reconciled (2026-12-13)
+
+**Source.** `5b975db` plus this change; documentation only. Requirement CF-DOC-02. Target: the
+evidence register of the [remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md).
+
+Each current row's remaining-acceptance cell now states one of four things:
+- the work is complete, with its later evidence;
+- an accepted limitation;
+- an original hardware gate, with its owner;
+- later work owned by this follow-up.
+
+Archived rows keep their text. Other cells are unchanged.
+
+| Row | Was | Now, and the evidence |
+| --- | --- | --- |
+| CCR-BASE | None | None, and points to this follow-up's CCF-BASE at `b5d7b41` |
+| C-01 | None (the archived row: "Qualification on the candidate") | None in software or on the rig: the repair passed again on `b227d5e` ([rig record](BR-RIG-EVIDENCE-2026-12-12.md#adapter-repair-on-b227d5e-and-p6-012-with-the-other-controller-scanning-2026-12-13)). The ADV-04 test limit from CCR-CLOSEOUT-01 item 7 is named as accepted. The adapter-path physical check stays a P13-004 gate |
+| C-02 | Two accepted residuals (the archived row: "no dedicated write-failure fixture", "Open: qualification") | A third accepted residual from CCR-CLOSEOUT-01 item 2: a repeated leave during another transition returns `InvalidState`. The desktop residual was rechecked: the desktop sources still show no `closing_network`. CCR-R1 and CCR-R2 are named as later defects corrected here and not covered by that row's evidence. CCF-INTEGRATION-01/-02, CCF-VALIDATE-03 and the CCR-R3-07 verdicts stay open. The write-failure fixture (`857235f`) and qualification (CCR-QUALIFY-03/-04 on `6151bd1`) are covered by the current row's own evidence |
+| C-03 | None | None as recorded, with the limits CCF-BASE-04 found (coarse ID comparison, Part A/B comparison open, P6-012 after the 154-ID snapshot), owned by CCR-R3-03, -04 and -07 |
+| CCR-INTEGRATION | "Boundary and regression acceptance" | None: -01 to -04 are done with outputs in the evidence record. The later corrections are CCF-INTEGRATION |
+| CCR-VALIDATE | "Removal of a pending closure changed afterwards; the rig build is revalidated" | None: `9750036` follows `5d89b3b` and is in `6151bd1`, which was revalidated (CI `49075100586`, [record](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-validate-on-6151bd1-the-rig-candidate)) and installed on C. Later source (`da28682` and on) is validated in CCF-VALIDATE |
+| CCR-QUALIFY | "One join needed a retry (P6-012); BR-02 third device" | P6-012 is COMPLETE on one adapter pair (2026-12-13). BR-02 and CR-QUALIFY-06/08's third device are an original hardware gate |
+| CCR-CLOSEOUT | "The remaining gates listed under CCR-CLOSEOUT" | Each gate is named with its original owner: P6-008/P6-010 (production join closed), BR-02 and CR-QUALIFY-06/08, and the P13-004 physical check. The resolved ones are listed: the repair on `b227d5e`, and P6-012. Its acceptance against later findings is CCR-R3-07 |
+
+The commit order was checked with `git merge-base --is-ancestor`:
+- `9750036` is after `5d89b3b` and before `6151bd1`.
+- `6151bd1` is before `da28682` and `0af93b9`.
+- `da28682` is before `b5d7b41`.
+
+No CCR-R1 or CCR-R2 work is closed with the 2026-12-12 evidence. Dated passages elsewhere in the
+remediation TODO and its evidence record (for example "P6-012 queued" in CCR-QUALIFY-05, and
+P6-011's open end-to-end box in C-03-02) are earlier observations at their dates and are kept;
+P6-011 is compared in CCR-R3-03.
+
+**Checks.** Cell counts of every row, the local link and anchor check, and the privacy grep
+passed.
