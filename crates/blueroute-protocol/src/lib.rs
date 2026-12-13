@@ -97,6 +97,17 @@ pub struct ClosingNetwork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
 }
+/// A host leave that neither finished nor committed, or a leave record BlueRoute cannot read
+/// (CCR-R1), shown in diagnostics. Nothing was announced or closed. While it is set, health is
+/// Degraded and create and join are refused; an interrupted leave is undone by the next check.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct UnresolvedLeave {
+    /// The network the leave was for; `None` when the record naming it cannot be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<NetworkId>,
+    /// User-safe, single-line reason; never a secret.
+    pub reason: String,
+}
 /// Why PolicyKit refused a change (API 1.10). The daemon sends it as a second string after the
 /// message in its standard `org.freedesktop.DBus.Error.AccessDenied` reply, so older clients still
 /// classify the refusal by name and read the message; newer ones pick their own wording from it.
@@ -213,6 +224,10 @@ pub struct DiagnosticSnapshot {
     /// optional: an older reader ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closing_network: Option<ClosingNetwork>,
+    /// Set while a host leave is unresolved before its commit, or a leave record cannot be read
+    /// (CCR-R1). Additive and optional: an older reader ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unresolved_leave: Option<UnresolvedLeave>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -644,6 +659,7 @@ mod tests {
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
+            unresolved_leave: None,
         };
         let responses = vec![
             Response::Ack,
@@ -698,6 +714,7 @@ mod tests {
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
+            unresolved_leave: None,
         };
         let mut value = serde_json::to_value(&snapshot).unwrap();
         for field in [

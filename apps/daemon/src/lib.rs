@@ -425,18 +425,25 @@ impl DaemonService {
                 Ok(Self::encode_response(&Response::Ack)?)
             }
             Command::JoinNetwork { network } => {
-                // A committed closure must finish before this node can join another network.
-                if self
-                    .network_operations
-                    .as_ref()
-                    .is_some_and(|operations| operations.closing_status().is_some())
-                {
-                    return Err(fdo::Error::Failed(
-                        "the previous network is still being closed; run the leave again to \
-                         finish it first"
-                            .into(),
-                    )
-                    .into());
+                // A committed closure must finish, and an unresolved leave be undone, before this
+                // node can join another network (C-02, CCR-R1).
+                if let Some(operations) = self.network_operations.as_ref() {
+                    if operations.closing_status().is_some() {
+                        return Err(fdo::Error::Failed(
+                            "the previous network is still being closed; run the leave again to \
+                             finish it first"
+                                .into(),
+                        )
+                        .into());
+                    }
+                    if operations.unresolved_leave().is_some() {
+                        return Err(fdo::Error::Failed(
+                            "an earlier leave is not resolved yet; see the diagnostics, and try \
+                             again once BlueRoute has undone it"
+                                .into(),
+                        )
+                        .into());
+                    }
                 }
                 self.join_network_operations()?
                     .join_network(network)
@@ -870,6 +877,10 @@ impl DaemonService {
                 .network_operations
                 .as_ref()
                 .and_then(|operations| operations.closing_status()),
+            unresolved_leave: self
+                .network_operations
+                .as_ref()
+                .and_then(|operations| operations.unresolved_leave()),
         })
     }
 
@@ -896,6 +907,7 @@ impl DaemonService {
             return;
         };
         let closing = operations.closing_status();
+        let unresolved = operations.unresolved_leave().is_some();
         let changed = {
             let Ok(mut status) = self.status.lock() else {
                 return;
@@ -920,6 +932,11 @@ impl DaemonService {
                         status.current_network = None;
                     }
                 }
+            }
+            // An unresolved leave before its commit (CCR-R1) is Degraded too, but it closed
+            // nothing, so the network stays current.
+            if unresolved {
+                inputs.closure = HealthLevel::Degraded;
             }
             status.health = inputs.merged();
             before != (status.health, status.current_network)

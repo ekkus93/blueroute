@@ -126,6 +126,15 @@ pub(super) fn format_diagnostics(snapshot: &DiagnosticSnapshot) -> String {
                 .map_or_else(|| "none".to_owned(), safe_field)
         ));
     }
+    if let Some(unresolved) = &snapshot.unresolved_leave {
+        lines.push(format!(
+            "Unresolved leave: {} (network {})",
+            safe_field(&unresolved.reason),
+            unresolved
+                .network
+                .map_or_else(|| "unknown".to_owned(), |network| network.to_string())
+        ));
+    }
     capabilities(&snapshot.capabilities, &mut lines);
     match snapshot.system.as_ref() {
         None => lines.push("System: unavailable (not observed)".to_owned()),
@@ -270,6 +279,7 @@ mod tests {
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
+            unresolved_leave: None,
         }
     }
 
@@ -296,6 +306,20 @@ mod tests {
         assert!(text.contains("Closing: network"));
         assert!(text.contains("cleanup pending"));
         assert!(text.contains("stop failed"));
+        assert!(!text.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn an_unresolved_leave_is_shown_with_its_network() {
+        let mut snapshot = empty_snapshot();
+        assert!(!format_diagnostics(&snapshot).contains("Unresolved leave:"));
+        snapshot.unresolved_leave = Some(blueroute_protocol::UnresolvedLeave {
+            network: Some(NetworkId::from_bytes([3; 16])),
+            reason: "interrupted\u{1b}[31m".to_owned(),
+        });
+        let text = format_diagnostics(&snapshot);
+        assert!(text.contains("Unresolved leave: interrupted"));
+        assert!(text.contains(&NetworkId::from_bytes([3; 16]).to_string()));
         assert!(!text.contains('\u{1b}'));
     }
 

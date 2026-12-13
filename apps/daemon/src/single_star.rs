@@ -20,7 +20,7 @@ use blueroute_linux::{
     IpNetworkBackend, IpNetworkObservationBackend, NetworkAdvertisement, NetworkInterfaceHandle,
     NetworkManagerBackend, NetworkMembershipStore, NetworkStateBackend, PanBackend,
 };
-use blueroute_protocol::{ClosingNetwork, DiagnosticInterface, NetworkSummary};
+use blueroute_protocol::{ClosingNetwork, DiagnosticInterface, NetworkSummary, UnresolvedLeave};
 
 use crate::closing::{
     CLOSING_DIRECTORY, ClosingIntent, ClosingStore, ClosureAnnouncer, PreparedLeave,
@@ -63,6 +63,11 @@ pub trait NetworkOperations: Send + Sync {
     fn leave_network(&self) -> NetworkOperationFuture<'_, ()>;
     /// A committed host leave whose cleanup is not finished (C-02). `None` when there is none.
     fn closing_status(&self) -> Option<ClosingNetwork> {
+        None
+    }
+    /// A host leave unresolved before its commit, or a leave record that cannot be read
+    /// (CCR-R1). `None` when there is none.
+    fn unresolved_leave(&self) -> Option<UnresolvedLeave> {
         None
     }
     fn reconcile_on_startup(&self) -> NetworkOperationFuture<'_, ()> {
@@ -1418,6 +1423,36 @@ where
             .lock()
             .ok()
             .and_then(|shown| shown.clone())
+    }
+
+    /// Read from disk each time, so it cannot drift from the records the gates read. A
+    /// committed closure is `closing_status`, never this; a preparation is not unresolved
+    /// while a transition, such as the leave that wrote it, holds the guard.
+    fn unresolved_leave(&self) -> Option<UnresolvedLeave> {
+        let unreadable = |record: &str, error: CoreError| UnresolvedLeave {
+            network: None,
+            reason: format!(
+                "the {record} cannot be read ({}); BlueRoute keeps it and changes nothing",
+                error.message()
+            ),
+        };
+        let committed = match self.closing.load() {
+            Ok(intent) => intent.is_some(),
+            Err(error) => return Some(unreadable("closing record", error)),
+        };
+        let prepared = match self.closing.load_prepared() {
+            Ok(prepared) => prepared,
+            Err(error) => return Some(unreadable("leave preparation record", error)),
+        };
+        if committed || self.creating.load(Ordering::SeqCst) {
+            return None;
+        }
+        prepared.map(|prepared| UnresolvedLeave {
+            network: Some(prepared.network),
+            reason: "a host leave was interrupted before it was committed and is not undone \
+                     yet; nobody was told and BlueRoute retries on its next check"
+                .to_owned(),
+        })
     }
 
     fn leave_network(&self) -> NetworkOperationFuture<'_, ()> {

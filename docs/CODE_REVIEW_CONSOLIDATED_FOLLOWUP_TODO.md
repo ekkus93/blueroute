@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted, CCR-R1-01 to CCR-R1-03 done 2026-12-13; all corrective acceptance open  
+**Status** · CCF-BASE accepted, CCR-R1-01 to CCR-R1-04 done 2026-12-13; all corrective acceptance open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -85,7 +85,7 @@ comparison, source SHA and fixture scope. Every subsequent task has an identifie
   result and handle ambiguous atomic-replacement outcomes. No committed state may leave an older
   restore path authorized to host; guard persistence failure must not be followed by terminal send.
   Retain the existing transition and network/generation ownership boundaries.
-- [ ] **CCR-R1-04** Integrate current startup, maintenance, repeated leave, create/join gates,
+- [x] **CCR-R1-04** Integrate current startup, maintenance, repeated leave, create/join gates,
   status/diagnostics and cancellation with the selected protocol. Cover preparation and committed
   states separately; keep cleanup pending observable and postcommit cleanup irreversible.
 - [ ] **CCR-R1-05** Handle legacy `closing-host-v1` plus `Member/Host`, valid role-none states,
@@ -305,7 +305,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | Work | Candidate / correction | Sensitive regression or comparison | Validation / qualification | Remaining acceptance |
 | --- | --- | --- | --- | --- |
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
-| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) and the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering | Software only | CCR-R1-04 through -08 and parent acceptance |
+| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), and status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering | Software only | CCR-R1-05 through -08 and parent acceptance |
 | CCR-R2 | Pending | Pending | Pending | CCR-R2-01 through -04 and parent acceptance |
 | CCR-R3 | Pending | Pending | Pending | CCR-R3-01 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
@@ -563,3 +563,47 @@ expectation; with this change all 45 non-ignored `closure_tests` pass.
 - Package removal: CCR-R1-06.
 
 **Checks.** `tmp/fullcheck.sh` plus the five private-bus tests it omits: 32 of 33 steps passed first time. `blueroute-client --test ownership_period` failed once in `lc_integration_the_shared_watcher_treats_a_returning_owner_as_a_new_period`. That crate is untouched by this change, and the test file passed 3 of 3 reruns, so it is recorded as an intermittent timing failure.
+
+### CCR-R1-04: status, gates and cancellation (2026-12-13)
+
+**Source.** `a09c2fb` plus this change. Requirement CF-DOWN-04 and CF-DOWN-03 (visibility); design
+sections 4, 5.2 and 5.4.
+
+**Already in place from CCR-R1-02 and -03, and checked here.**
+- Startup, the tick and a repeated leave each resolve a commit record first, then a preparation.
+- After the commit, cleanup is only finished, never undone, with the C-02 backoff.
+- Create is refused while either record exists or cannot be read.
+
+**Added.**
+- **Diagnostics.** `blueroute_protocol::UnresolvedLeave { network, reason }` is an optional,
+  additive `DiagnosticSnapshot` field (`unresolved_leave`, no API version change, as with C-02's
+  `closing_network`). `SingleStarNetworkOperations::unresolved_leave` reads the records from disk
+  each time and reports:
+  - an unreadable commit or preparation record, with no network;
+  - a preparation without a commit record, while no transition holds the guard, so a leave
+    between its preparation and commit is not reported.
+
+  A committed closure is never reported there.
+- **Status and gates.** `DaemonService::sync_closure` keeps health Degraded while it is set, and
+  leaves the network current, since nothing was closed. `JoinNetwork` is refused with its own
+  message. The CLI and TUI diagnostics show an `Unresolved leave:` line, sanitized like the
+  closing line.
+- **Cancellation.** A leave dropped while it awaits its read-only checks has written nothing. From
+  the preparation write to the commit result there is no `await`, so cancellation cannot fall
+  between them.
+- **Docs.** `P5-PROTOCOL.md`, `TROUBLESHOOTING.md` ("Unresolved leave") and SPEC invariant 14
+  describe all of this.
+
+**Tests.** New `closure_tests`:
+- an unresolved preparation is Degraded, keeps the network current, appears in
+  `unresolved_leave` and not in `closing_network`, and refuses join; the tick clears it and health
+  returns to Healthy;
+- a committed closure is never shown as unresolved, and its join refusal keeps the closing
+  message;
+- an unreadable record is shown without a network and kept byte for byte;
+- a leave cancelled before its commit writes nothing, and a later leave works.
+
+CLI `format.rs` and TUI `diagnostics.rs` tests cover the new line, its absence, control-character
+stripping and the JSON field.
+
+**Checks.** `tmp/fullcheck.sh` plus the five private-bus tests it omits: all 33 steps passed.

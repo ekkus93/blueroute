@@ -202,6 +202,7 @@ mod tests {
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
+            unresolved_leave: None,
         };
         let json =
             verify_local_key(&status, &snapshot, Some(network), node, &digest, true).unwrap();

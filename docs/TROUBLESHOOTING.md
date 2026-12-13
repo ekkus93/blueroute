@@ -78,6 +78,10 @@ On a host, `blueroute diagnostics show` lists the computers holding an authentic
 
 Joining is not available in packaged builds yet, so these states only appear on a test rig. Capture daemon, BlueZ and NetworkManager logs plus capability-probe output for investigation.
 
+### Unresolved leave
+
+`blueroute diagnostics show` lists `Unresolved leave:` when a host leave stopped before it took effect and BlueRoute has not finished undoing it yet, usually because a file in its state directory could not be written. Nobody was told and the network is still hosted. BlueRoute retries by itself on its 15-second check and at the next start; until then health is Degraded and creating or joining a network is refused. If the reason says a record cannot be read, BlueRoute leaves that file alone and changes nothing, so check the state directory's disk and permissions.
+
 ### Leave cleanup pending
 
 A host leave went through (the joined computers were told and this computer will not host the network again) but removing its Bluetooth and network state did not finish. The CLI exits with status 6 (JSON `"kind": "leave_cleanup_pending"`), and `blueroute diagnostics show` lists the network as closing with the last error. Run `blueroute network leave` again to finish it; the daemon also retries by itself with a growing delay, and at the next start. Until it finishes, creating or joining a network is refused and health is Degraded. Only resources carrying this network's BlueRoute ownership are removed.

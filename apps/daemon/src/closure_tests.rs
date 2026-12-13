@@ -54,6 +54,8 @@ pub(crate) struct RuntimeState {
     pub(crate) fail_start: AtomicBool,
     /// Every `prepare_stop_host` refuses with this error while set (a pre-commit refusal).
     pub(crate) refuse_prepare: Mutex<Option<CoreError>>,
+    /// Every `prepare_stop_host` waits forever while set (a leave cancelled before its commit).
+    pub(crate) hold_prepare: AtomicBool,
     /// Run once after a successful `stop_host` (used to break the membership save).
     pub(crate) after_stop: Mutex<Option<Box<dyn Fn() + Send>>>,
     endpoint: Mutex<Option<SocketAddrV4>>,
@@ -86,6 +88,9 @@ impl StarHostRuntime for FakeRuntime {
         _address: InterfaceAddress,
     ) -> NetworkOperationFuture<'_, ()> {
         Box::pin(async move {
+            if self.0.hold_prepare.load(Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
             match self.0.refuse_prepare.lock().unwrap().clone() {
                 Some(error) => Err(error),
                 None => Ok(()),
@@ -1930,4 +1935,121 @@ fn every_committed_state_is_refused_by_the_older_daemon() {
     assert_eq!(harness.role(), None);
     assert!(harness.intent_on_disk().is_some());
     assert_eq!(restores(&harness), (0, 0, 0));
+}
+
+// CCR-R1-04: status, diagnostics, gates and cancellation. A preparation that is not resolved and
+// a committed closure are reported separately: the first closed nothing, so the network stays
+// current; both keep health Degraded and refuse create and join.
+
+fn join(harness: &Harness) -> Result<String, RequestError> {
+    futures_lite::future::block_on(
+        harness
+            .service
+            .execute(Command::JoinNetwork { network: network() }),
+    )
+}
+
+#[test]
+fn an_unresolved_preparation_is_degraded_and_shown_apart_from_a_committed_closure() {
+    let harness = Harness::with_client();
+    set(&harness.faults().commit);
+    set(&harness.faults().clear_prepared);
+    harness.leave().unwrap_err();
+    harness.service.sync_closure();
+    let status = harness.service.status_snapshot().unwrap();
+    assert_eq!(status.health, HealthLevel::Degraded);
+    assert_eq!(status.current_network, Some(network()));
+    let diagnostics = harness.service.diagnostics_snapshot().unwrap();
+    assert_eq!(diagnostics.closing_network, None);
+    let unresolved = diagnostics.unresolved_leave.unwrap();
+    assert_eq!(unresolved.network, Some(network()));
+    assert!(
+        unresolved.reason.contains("nobody was told"),
+        "{unresolved:?}"
+    );
+    let refused = join(&harness).unwrap_err();
+    assert!(refused.to_string().contains("not resolved"), "{refused}");
+    // The tick undoes it; status and diagnostics follow.
+    heal(harness.faults());
+    futures_lite::future::block_on(harness.operations.reconcile_running()).unwrap();
+    harness.service.sync_closure();
+    assert_eq!(
+        harness.service.status_snapshot().unwrap().health,
+        HealthLevel::Healthy
+    );
+    let diagnostics = harness.service.diagnostics_snapshot().unwrap();
+    assert_eq!(diagnostics.unresolved_leave, None);
+    assert_eq!(diagnostics.closing_network, None);
+    assert_client_unaffected(&harness);
+}
+
+#[test]
+fn a_committed_closure_is_never_shown_as_unresolved() {
+    let harness = Harness::with_client();
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    set(&harness.faults().clear_prepared);
+    assert!(is_pending(&harness.leave().unwrap_err()));
+    harness.service.sync_closure();
+    let diagnostics = harness.service.diagnostics_snapshot().unwrap();
+    assert!(diagnostics.closing_network.is_some());
+    assert_eq!(diagnostics.unresolved_leave, None);
+    assert_eq!(diagnostics.health, HealthLevel::Degraded);
+    let refused = join(&harness).unwrap_err();
+    assert!(
+        refused.to_string().contains("still being closed"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn an_unreadable_leave_record_is_shown_without_a_network_and_kept() {
+    let harness = Harness::host_only();
+    let path = harness
+        .host_dir
+        .join(crate::closing::CLOSING_DIRECTORY)
+        .join("leave-prepared-v1");
+    std::fs::write(&path, b"not a record\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    harness.service.sync_closure();
+    assert_eq!(
+        harness.service.status_snapshot().unwrap().health,
+        HealthLevel::Degraded
+    );
+    let unresolved = harness
+        .service
+        .diagnostics_snapshot()
+        .unwrap()
+        .unresolved_leave
+        .unwrap();
+    assert_eq!(unresolved.network, None);
+    assert!(
+        unresolved.reason.contains("cannot be read"),
+        "{unresolved:?}"
+    );
+    assert!(join(&harness).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"not a record\n");
+}
+
+/// A leave cancelled while it awaits its read-only checks has written nothing: no preparation,
+/// no guard, no commit, and nobody told. After the commit, cancellation is already covered by
+/// `a_cancelled_leave_after_the_commit_is_finished_by_the_tick_and_never_restored`.
+#[test]
+fn a_leave_cancelled_before_its_commit_writes_nothing() {
+    let harness = Harness::with_client();
+    harness.runtime.0.hold_prepare.store(true, Ordering::SeqCst);
+    let leave = harness.operations.leave_network();
+    assert!(futures_lite::future::block_on(futures_lite::future::poll_once(leave)).is_none());
+    assert_eq!(harness.prepared_on_disk(), None);
+    assert!(harness.intent_on_disk().is_none());
+    assert_eq!(harness.role(), Some(MembershipRole::Host));
+    assert!(harness.hosting());
+    assert_eq!(harness.operations.unresolved_leave(), None);
+    assert_client_unaffected(&harness);
+    harness
+        .runtime
+        .0
+        .hold_prepare
+        .store(false, Ordering::SeqCst);
+    harness.leave().unwrap();
+    assert!(harness.wait_client_terminal(5));
 }

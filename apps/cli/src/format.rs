@@ -103,6 +103,15 @@ pub(super) fn format_diagnostics(
                 .map_or_else(|| "none".to_owned(), safe_diagnostic_field)
         ));
     }
+    if let Some(unresolved) = &snapshot.unresolved_leave {
+        details.push(format!(
+            "Unresolved leave: {} (network {})",
+            safe_diagnostic_field(&unresolved.reason),
+            unresolved
+                .network
+                .map_or_else(|| "unknown".to_owned(), |network| network.to_string())
+        ));
+    }
     details.push(format_diagnostic_entries(
         "Recent failure details",
         Some(snapshot.recent_errors.as_slice()),
@@ -548,6 +557,7 @@ mod tests {
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
+            unresolved_leave: None,
         };
         assert!(
             !format_diagnostics(&snapshot, false)
@@ -565,6 +575,23 @@ mod tests {
             format_diagnostics(&snapshot, true)
                 .unwrap()
                 .contains("closing_network")
+        );
+        assert!(
+            !format_diagnostics(&snapshot, false)
+                .unwrap()
+                .contains("Unresolved leave:")
+        );
+        snapshot.unresolved_leave = Some(blueroute_protocol::UnresolvedLeave {
+            network: None,
+            reason: "record unreadable\u{1b}[31m".to_owned(),
+        });
+        let text = format_diagnostics(&snapshot, false).unwrap();
+        assert!(text.contains("Unresolved leave: record unreadable") && text.contains("unknown"));
+        assert!(!text.contains('\u{1b}'));
+        assert!(
+            format_diagnostics(&snapshot, true)
+                .unwrap()
+                .contains("unresolved_leave")
         );
     }
 
@@ -585,6 +612,7 @@ mod tests {
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
+            unresolved_leave: None,
         };
         snapshot.system = Some(SystemDiagnosticMetadata {
             daemon_version: "0.1.0".into(),
@@ -622,6 +650,7 @@ mod tests {
             authenticated_control_peers: None,
             recent_errors: vec![],
             closing_network: None,
+            unresolved_leave: None,
         };
         let unknown = format_diagnostics(&snapshot, false).unwrap();
         assert!(unknown.contains("Interfaces: unavailable (not reported by daemon)"));
@@ -674,6 +703,7 @@ mod tests {
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
+            unresolved_leave: None,
         };
         snapshot
             .recent_errors
@@ -731,6 +761,7 @@ mod tests {
             authenticated_control_peers: None,
             recent_errors: vec![],
             closing_network: None,
+            unresolved_leave: None,
         };
         let human = format_diagnostics(&snapshot, false).unwrap();
         assert!(human.contains("Interfaces: 40 daemon-reported"));
@@ -758,6 +789,7 @@ mod tests {
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
+            unresolved_leave: None,
         };
         // Not reported is never shown as zero.
         let missing = format_diagnostics_summary(&snapshot);
