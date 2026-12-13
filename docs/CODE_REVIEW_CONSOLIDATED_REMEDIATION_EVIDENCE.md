@@ -1,0 +1,193 @@
+# Consolidated remediation evidence
+
+Repository-maintained evidence for the [consolidated remediation
+backlog](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md). Each section records the source revision,
+the commands, the counts and the remaining limits, so the next review does not depend on
+temporary files.
+
+## C-03 reconciliation evidence
+
+**Revision** · `af56171` (HEAD when recorded, 2026-12-12). **Scope** · C-03-01, C-03-02, C-03-03,
+C-03-04, C-03-06 and the inventory and link-check part of C-03-07. C-03-05 waits for the C-02
+design decision and is not reconciled here. The tracked documents listed under C-03-06 are
+unchanged; the proposed wording is a request, not an edit.
+
+### C-03-01 role and baseline
+
+[SPEC_CONSOLIDATED.md](SPEC_CONSOLIDATED.md) and [TODO_CONSOLIDATED.md](TODO_CONSOLIDATED.md) now
+state their role (review summaries), name [SPEC.md](SPEC.md) and [TODO.md](TODO.md) as the
+authoritative sources, give both baselines (review `050cb4a`, reconciled `af56171`), and mark
+baseline text as historical unless a line names a later commit or decision. Original IDs and
+recorded outcomes are kept.
+
+### C-03-02 original task inventory
+
+Command (a local helper, not kept in the repository): list `^## P<n>-<n>` headings in `docs/TODO.md` and the
+`(TODO.md#p<n>-<n>` link targets in `docs/TODO_CONSOLIDATED.md`, then compare with `comm`.
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Task headings in TODO.md | 154 | 154 |
+| Task IDs in the consolidated register | 152 | 154 |
+| Missing from the consolidated register | P6-011, P7-006 | none |
+| In the consolidated register but not TODO.md | none | none |
+
+P6-011 is recorded as Partial: software fix `93e48cd`, rig acceptance met (C on `93e48cd`, H on
+`37f435a`), and the automated end-to-end test box still open. P7-006 is recorded as Verified for
+its own scope (complete with rig pass, H and C on `37f435a`), with C-02's adverse transaction
+requirements stated as not yet met. Subtask-level acceptance was not re-compared task by task;
+that remains with C-03-07's final pass.
+
+### C-03-03 and C-03-04 fix records
+
+Checked with `git show --stat` on each commit (all are descendants of `050cb4a`).
+
+| Item | Commit | Files | Recorded state |
+| --- | --- | --- | --- |
+| BR-01 | `a803616` | `apps/tui/src/app.rs`, `apps/tui/src/main.rs` | Software fix; candidate rerun open |
+| BR-04 | `9d499ec` | `crates/blueroute-protocol/src/support_bundle.rs` | Software fix; candidate qualification open |
+| BR-02 recheck | `1363700` | `apps/daemon/src/client_leave.rs`, `single_star.rs` | Bridge re-observed before disconnect |
+| BR-02 decision | `b1ee6a5` | `CR-F5-REMOVAL-CLEANUP.md`, `SPEC.md`, `USER_GUIDE.md` | Same-peer whole-device disconnect accepted |
+| BR-03 | `13d185b` | `apps/daemon/src/single_star.rs` | Retry landed; C-01 defect at recovery boundary open |
+| BR-05 | `1d14f2f` | `P15-001-PACKAGE-MANIFEST.md`, `SPEC.md`, `packaging/debian/control.in` | Partial: TUI wording, Part B status |
+| BR-06 strict leave | `7d944a4` | `client_leave.rs`, `join_network.rs`, `lib.rs` | Conclusive observation required |
+| BR-06 decision | `d800003` | `client_leave.rs`, `pan.rs`, `P6-004-JOIN-ORCHESTRATION.md`, `SPEC.md` | Missing device or no adapter counts as gone for a client leave |
+
+The consolidated files keep these as distinct open items: C-01's recovery-boundary defect (BR-03),
+BR-02's third-device comparison and other unrun physical conditions, BR-06's restart and
+partial-state cases, and candidate qualification for BR-01 and BR-04. The same-peer disconnect
+text says the peer's other profiles drop and that other devices and third-device links stay
+protected. The missing-device/no-adapter text applies to a joined client's leave only; package
+removal and host cleanup keep the stricter unresolved-proof rule (FU-04).
+
+### C-03-07 local link check (inventory part)
+
+Command (a local helper, not kept in the repository): extract every non-HTTP markdown
+link target from the two consolidated files, check that the file exists and that each `#fragment`
+matches a GitHub-style heading slug in the target file. Result at `af56171` after the C-03 edits:
+249 local links, 249 files found, 166 fragments checked, 0 broken. The two links to this
+record's own anchor were broken until this section existed. External URLs are not checked. Rerun
+after any later edit to the two files.
+
+### C-03-06 discrepancies in tracked documents
+
+
+**Resolved 2026-12-12 (maintainer approval).** Items 1 and 2 were applied as proposed in the C-03-06
+commit. `CONTRIBUTING.md` (Architectural discipline) now states the BNEP exception and its CI check.
+`CODE_REVIEW_REMEDIATION_SPEC.md:67` now names it, and the local `AGENTS.md` was aligned (it is not
+tracked). Each listed TUI read-only line now carries a pointer to the 2026-12-11 P11-003 decision,
+leaving the dated text itself unchanged. In `TODO.md` that applies to the lines now at 2543 and 3180;
+the trust-actions line stays as written because peer keys are still shell commands. Items 3 and 4 needed
+no change here; item 4's full Part A/B row comparison and item 3's installed recheck stay with
+CCR-QUALIFY (BR-05).
+1. `docs/CODE_REVIEW_REMEDIATION_SPEC.md:67` says "unsafe Rust remains forbidden". The workspace
+   denies `unsafe_code` (`Cargo.toml:23`), and CI (`.github/workflows/ci.yml:43-49`) allows exactly
+   two `allow(unsafe_code)` sites in `crates/blueroute-linux/src/bnep.rs` (RIG-02). Only
+   `CLAUDE.md` states the exception. Proposed: "unsafe Rust is denied workspace-wide, except the
+   two BNEP `ioctl` calls in `bnep.rs` (RIG-02), each with `#[allow(unsafe_code)]` and a SAFETY
+   comment and checked in CI." The governing source (a tracked policy doc such as `CONTRIBUTING.md`
+   or `docs/DEVELOPMENT.md`, neither of which mentions it) needs the decision; the untracked
+   `AGENTS.md:32` says "Unsafe Rust is forbidden" and should match whatever is chosen.
+2. TUI "read-only" statements that predate the 2026-12-11 authorized create, leave, retry and
+   rename decision: `docs/CODE_REVIEW_FOLLOWUP_SPEC.md:36`, `CODE_REVIEW_FOLLOWUP_TODO.md:31`,
+   `CODE_REVIEW_QUEUE_RECOVERY_SPEC.md:31`, `CODE_REVIEW_LIFECYCLE_SPEC.md:30`,
+   `CODE_REVIEW_REMEDIATION_SPEC.md:45,316`, `CODE_REVIEW_REMEDIATION_TODO.md:17,266`,
+   `CODE_REVIEW_REMEDIATION_EVIDENCE.md:366`, and `TODO.md:2541,2557,3178` ("Superseded
+   (2026-11-12): the TUI stays read-only"). These are dated historical records. Proposed: leave the
+   text, add to each a pointer such as "(superseded for create, leave, retry and rename by the
+   2026-12-11 maintainer review in TODO.md P11-003; admitting or removing a peer key stays a shell
+   command)". `docs/USER_GUIDE.md:57-59`, `docs/SPEC.md`, `packaging/debian/control.in` and
+   `docs/P15-001-PACKAGE-MANIFEST.md` are already consistent.
+3. Permissions advice: `docs/P5-007-AUTHORIZATION.md:73-77`, `docs/USER_GUIDE.md:59` and
+   `docs/TROUBLESHOOTING.md:60` agree (a remote session is asked every time; with no agent,
+   `sudo blueroute ...` or `sudo blueroute-tui`; root is allowed). No discrepancy found. Whether
+   the "no agent" and remote cases hold on an installed system was not rechecked; BR-05 keeps that
+   as an installed-behavior check.
+4. ADR summaries (`docs/ADR-INDEX.md`) and Part A/B summaries: no stale claim found in the
+   checked rows (P6-004, P7-001). A full row-by-row comparison with `docs/SPEC.md:264` and the
+   Part A/B evidence files was not completed and stays open under C-03-06.
+
+### C-03-05 closure vocabulary (after C-02)
+
+**Revision** · `fc324c3` plus the doc edits of the C-03-05 commit (2026-12-12). Compared:
+`SPEC.md` (line 249 and invariant 14), `P5-PROTOCOL.md`, `P14-001-THREAT-MODEL.md` T16,
+`ADMINISTRATOR.md` exit codes, `TROUBLESHOOTING.md`, `USER_GUIDE.md`, CLI (`format.rs`,
+`error_guidance.rs`, `failure.rs`), TUI (`diagnostics.rs`, `actions.rs`) and desktop (`daemon.ts`,
+`text.ts`) text.
+
+| Term | Agreed meaning | Where |
+| --- | --- | --- |
+| `NetworkClosed` | Terminal control message, host to client, sent only after the durable closing intent; best effort | SPEC 249/inv. 14, P5-PROTOCOL, T16 |
+| Committed leave | Never undone; failure is `LeaveCleanupPending`, exit 6, `closing_network`, Degraded | SPEC inv. 14, P5-PROTOCOL, ADMINISTRATOR, TROUBLESHOOTING, USER_GUIDE, CLI/TUI/desktop |
+| Refused leave | Before the commit; standard error, nothing changed, nobody told | SPEC inv. 14, P5-PROTOCOL, USER_GUIDE |
+| Client state | `NeedsAttention` "the host closed this network"; stops redialing; leave or retry is the user's | P5-PROTOCOL, T16, TROUBLESHOOTING, CLI/TUI/desktop |
+| Local membership | A peer message never changes local membership; the client keeps `Member` | SPEC 249, T16, TODO P7-006 |
+| Mixed versions | Older peer cannot decode `NetworkClosed` and sees an ordinary loss; older API client sees an operational failure for the new error name and ignores `closing_network` | P5-PROTOCOL, TODO P7-006 |
+
+Found and fixed in tracked docs: `USER_GUIDE.md` still described a failed host leave as "you stay
+in the network", without the commit; `TROUBLESHOOTING.md` told every `needs_attention` reader to
+reconnect, including after a host closed the network; `P5-PROTOCOL.md` did not state the older-
+peer and missed-message behaviour (only `TODO.md` did). The consolidated pair now describe C-01
+and C-02 at their fix revisions.
+
+### C-03-07 final pass (2026-12-12, at `fc324c3` plus the C-03-05 doc edits)
+
+- Links (local helper: every non-HTTP markdown link must name an existing file, and every `#fragment` a GitHub heading slug in it): the two consolidated files, the three
+  remediation docs, `BR-RIG-EVIDENCE-2026-12-12.md`, `USER_GUIDE.md`, `TROUBLESHOOTING.md` and
+  `P5-PROTOCOL.md`. 299 local links, 299 files found, 171 fragments checked, 0 broken.
+- Task inventory (local helper: `## P<n>-<n>` headings in `TODO.md` against `TODO.md#p<n>-<n>` links in the consolidated register, compared with `comm`): 154 task headings in `TODO.md`, 154 in the
+  consolidated register, none missing, none extra.
+- Completion claims (local helper): each consolidated row's status was compared with
+  its `TODO.md` section's boxes and COMPLETE marker. Four flags. P10-004 and P15-003 were listed
+  as Verified while `TODO.md` keeps a box open (enrollment/approval UX; packaged GUI detection);
+  both are corrected to Partial. P14-002 ("SOFTWARE COMPLETE", installed flows open) and P15-001
+  ("COMPLETE (manifest)", BR-05 metadata) are consistent as Partial. Subtask wording was not
+  re-read row by row beyond these checks.
+- Evidence for C-01 and C-02 is in the tracked [rig record](BR-RIG-EVIDENCE-2026-12-12.md), the
+  tests named in the [remediation register](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md), and the
+  commit messages. The mutation outputs are summarised under
+  [Regression-sensitivity outputs](#regression-sensitivity-outputs).
+
+## Regression-sensitivity outputs
+
+Each check below restored a reviewed defect or removed a guarded behaviour, ran the named tests,
+then put the code back (`git checkout` of the one file). The lines are the tests' own summaries.
+
+### C-02 before the fix (announce-first order, at `d1544f6`)
+
+Three VERIFY-01 regressions in `closure_tests` failed 3 of 3: `announced_then_ownership_refusal_*`,
+`announced_then_save_failure_with_restored_hosting_*` and `announced_then_save_and_restore_failure_*`.
+Each failed on a client left in the terminal closed state while the host kept or restored hosting.
+
+### CCR-INTEGRATION-02 (announce-first order restored in `single_star.rs`, at `33a99d3`)
+
+- Private-bus test `failed_and_committed_host_leaves_reach_front_ends_over_dbus_as_the_client_sees_them`:
+  FAILED in `assert_client_unaffected`; after a refused leave the client read
+  `NeedsAttention { reason: "the host closed this network" }`.
+- `closure_tests` unit run: 11 passed, 2 failed (`announced_then_ownership_refusal_*`,
+  `a_cancelled_leave_after_the_commit_is_finished_by_the_tick_and_never_restored`).
+
+### CCR-INTEGRATION-01 (`local_object_absent` forced to `false`, at `bfd3800`)
+
+`advertisement_lifecycle.rs`: 2 passed, 3 failed. The failures were
+`scenario_rejected_registration_then_repair_registers_again`,
+`scenario_repeated_stop_after_cleanup_is_idempotent` and
+`scenario_several_rejections_stay_retryable_without_duplicates`, each with
+`Internal: failed to remove the BlueRoute network advertisement object` / `Interface not found`.
+The real-error and unchanged-sample scenarios passed.
+
+### C-01-03 and C-01-05 (stop failure ignored in `reassert_bluetooth`; host check always ok)
+
+3 of 3 failed: `a_real_cleanup_failure_keeps_the_repair_pending_until_it_succeeds`,
+`a_cleanup_failure_after_an_owner_change_keeps_the_change_pending`,
+`an_incomplete_host_reads_degraded_until_a_running_check_repairs_it`.
+
+### C-01-04 (`local_object_absent` forced to `false`, at `fc324c3`)
+
+`single_star::repair_bus_tests`: FAILED at the repair entry point with
+`the repair must register again: Err(Internal: failed to remove the BlueRoute network advertisement object / Interface not found)`.
+
+### C-02-04 (handshake cut-off removed; transition guard removed from `reconcile_running`)
+
+2 of 2 failed: `a_handshake_in_progress_at_the_commit_is_cut_off_and_admission_resumes_after`,
+`a_running_check_during_a_leave_leaves_the_host_alone`.
