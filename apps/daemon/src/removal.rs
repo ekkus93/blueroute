@@ -145,6 +145,10 @@ pub enum ScopeClass {
     /// cleanup has not finished (C-02). The role was cleared at the commit so nothing restores
     /// the host; the intent proves it was hosted. Removal finishes its cleanup as for `Host`.
     ClosingHost,
+    /// `Member` with no role, named by a valid leave preparation and by no closing intent: a
+    /// host leave interrupted before its commit (CCR-R1). The preparation proves the network was
+    /// hosted, and the package is going, so finishing is the intent: cleanup as for `Host`.
+    PreparedHost,
     /// `NotMember`/none: a completed leave. Whatever owned state is left is NetworkManager state,
     /// and a client record left behind by that leave creates no client obligation.
     CompletedLeave,
@@ -187,9 +191,10 @@ pub fn removal_scope(paths: &RemovalPaths) -> Result<BTreeMap<NetworkId, Network
     let registry = NetworkMembershipStore::new(paths.memberships.clone()).load()?;
     // The closing record lives beside the membership file, where the daemon keeps it. An
     // unreadable record fails the whole scope: ownership could not be proven.
-    let closing = ClosingStore::new(paths.memberships.with_file_name(CLOSING_DIRECTORY))
-        .load()?
-        .map(|intent| intent.network);
+    let records = ClosingStore::new(paths.memberships.with_file_name(CLOSING_DIRECTORY));
+    let closing = records.load()?.map(|intent| intent.network);
+    // The same holds for the leave's preparation record (CCR-R1): unreadable fails the scope.
+    let prepared = records.load_prepared()?.map(|prepared| prepared.network);
     let mut known: BTreeMap<NetworkId, NetworkScope> = registry
         .networks()
         .map(|membership| {
@@ -198,6 +203,9 @@ pub fn removal_scope(paths: &RemovalPaths) -> Result<BTreeMap<NetworkId, Network
                 (MembershipState::Member, Some(MembershipRole::Client)) => ScopeClass::Client,
                 (MembershipState::Member, None) if closing == Some(membership.network_id) => {
                     ScopeClass::ClosingHost
+                }
+                (MembershipState::Member, None) if prepared == Some(membership.network_id) => {
+                    ScopeClass::PreparedHost
                 }
                 (MembershipState::NotMember, None) => ScopeClass::CompletedLeave,
                 // `Member` without a role, and anything the store should never yield.
@@ -1624,6 +1632,125 @@ mod tests {
         let (outcome, fake) = run(&paths, hosted_world(net(1)), false);
         assert!(outcome.is_err());
         assert_eq!(fake.world(|world| world.profiles.len()), 1);
+    }
+
+    /// Writes the preparation record the daemon writes before it suppresses a host's role
+    /// (CCR-R1).
+    fn prepare_leave(paths: &RemovalPaths, network: NetworkId) {
+        closing_store(paths)
+            .save_prepared(Some(&crate::closing::PreparedLeave::new(network)))
+            .unwrap();
+    }
+
+    /// Every record removal might be tempted to touch, byte for byte.
+    fn records(paths: &RemovalPaths) -> Vec<Option<Vec<u8>>> {
+        let directory = paths.memberships.with_file_name(CLOSING_DIRECTORY);
+        [
+            paths.memberships.clone(),
+            directory.join("closing-host-v1"),
+            directory.join("leave-prepared-v1"),
+        ]
+        .iter()
+        .map(|path| std::fs::read(path).ok())
+        .collect()
+    }
+
+    // CCR-R1-06: a host leave interrupted after its guard and before its commit stores `Member`
+    // with no role and a preparation. The preparation proves the host, so removal cleans it as
+    // a host, never touching the records, and a repeat succeeds.
+    #[test]
+    fn removal_cleans_an_interrupted_host_leave_as_a_host_and_keeps_its_records() {
+        use blueroute_core::MembershipState::Member;
+        let (_temp, paths) = seeded(&[(net(1), Member, None)], None);
+        prepare_leave(&paths, net(1));
+        let scope = removal_scope(&paths).unwrap();
+        assert_eq!(scope[&net(1)].class, ScopeClass::PreparedHost);
+        assert!(!scope[&net(1)].role_unresolved());
+        assert!(scope[&net(1)].host_hint.is_none());
+        let before = records(&paths);
+        let (outcome, fake) = run(&paths, hosted_world(net(1)), false);
+        assert!(outcome.unwrap().succeeded());
+        assert!(fake.world(|world| world.profiles.is_empty() && world.addresses.is_empty()));
+        assert_eq!(records(&paths), before);
+        let (outcome, _fake) = run(&paths, fake, false);
+        assert!(outcome.unwrap().succeeded(), "a repeat must succeed");
+    }
+
+    // A preparation proves only the network it names, never overrides a known role, and loses to
+    // a closing intent for the same network. A failed removal leaves every record as it was, so
+    // the daemon that `postinst abort-remove` or a reinstall starts resumes from them.
+    #[test]
+    fn a_preparation_resolves_only_its_own_unknown_role_and_a_failed_removal_keeps_it() {
+        use blueroute_core::MembershipState::{Member, NotMember};
+        let (_temp, paths) = seeded(
+            &[
+                (net(1), Member, None),
+                (net(2), Member, None),
+                (net(3), Member, Some(MembershipRole::Client)),
+                (net(4), NotMember, None),
+            ],
+            None,
+        );
+        prepare_leave(&paths, net(1));
+        let scope = removal_scope(&paths).unwrap();
+        assert_eq!(scope[&net(1)].class, ScopeClass::PreparedHost);
+        assert_eq!(scope[&net(2)].class, ScopeClass::UnknownRole);
+        assert_eq!(scope[&net(3)].class, ScopeClass::Client);
+        assert_eq!(scope[&net(4)].class, ScopeClass::CompletedLeave);
+        for named in [net(3), net(4)] {
+            prepare_leave(&paths, named);
+            assert_eq!(
+                removal_scope(&paths).unwrap()[&net(1)].class,
+                ScopeClass::UnknownRole
+            );
+        }
+        prepare_leave(&paths, net(1));
+        commit_closing(&paths, net(1));
+        assert_eq!(
+            removal_scope(&paths).unwrap()[&net(1)].class,
+            ScopeClass::ClosingHost
+        );
+        let before = records(&paths);
+        let fake = Fake::with(|world| {
+            world.addresses = vec![address(net(1), "br-a"), address(net(2), "br-b")];
+            world.profiles = vec![(net(1), iface("br-a")), (net(2), iface("br-b"))];
+        });
+        let (outcome, fake) = run(&paths, fake, false);
+        let report = outcome.unwrap();
+        assert!(!report.succeeded(), "{report:?}");
+        assert_eq!(report.unresolved_roles, 1);
+        fake.world(|world| assert_eq!(world.profiles, vec![(net(2), iface("br-b"))]));
+        assert_eq!(records(&paths), before);
+    }
+
+    // An unreadable preparation proves nothing: the scope fails and nothing is removed, even a
+    // network a closing intent or a host role would otherwise resolve.
+    #[test]
+    fn an_unreadable_preparation_fails_cleanup_and_touches_nothing() {
+        use blueroute_core::MembershipState::Member;
+        let (_temp, paths) = seeded(
+            &[
+                (net(1), Member, None),
+                (net(2), Member, Some(MembershipRole::Host)),
+            ],
+            None,
+        );
+        commit_closing(&paths, net(1));
+        let file = paths
+            .memberships
+            .with_file_name(CLOSING_DIRECTORY)
+            .join("leave-prepared-v1");
+        std::fs::write(&file, b"BLUEROUTE_LEAVE_PREPARED_V9\n").unwrap();
+        assert!(removal_scope(&paths).is_err());
+        let before = records(&paths);
+        let fake = Fake::with(|world| {
+            world.addresses = vec![address(net(1), "br-a"), address(net(2), "br-b")];
+            world.profiles = vec![(net(1), iface("br-a")), (net(2), iface("br-b"))];
+        });
+        let (outcome, fake) = run(&paths, fake, false);
+        assert!(outcome.is_err());
+        assert_eq!(fake.world(|world| world.profiles.len()), 2);
+        assert_eq!(records(&paths), before);
     }
 
     /// Deletes `network`'s `network` line and every `peer` line for it from the membership file,

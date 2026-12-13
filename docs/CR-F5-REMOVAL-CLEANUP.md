@@ -67,17 +67,21 @@ Every known network is classified from its persisted membership and the client r
 anything is removed (`removal_scope`, `ScopeClass`). The membership store accepts exactly four
 combinations; a client record never overrides a known role. The host's closing record
 (`closing-host`, beside the membership file; C-02) is read too, and resolves only the network it
-names.
+names. So is the leave's preparation record in the same directory (`leave-prepared-v1`, CCR-R1),
+which also resolves only the network it names. Removal never edits either record or the
+membership, so a failed removal keeps all of them for the daemon that `postinst abort-remove` or
+a reinstall starts.
 
 | Persisted membership | Client record | Class | Cleanup |
 | --- | --- | --- | --- |
 | `member`/`host` | Absent, or a stale record | `Host` | Host-only cleanup (NetworkManager only) |
 | `member`/`client` | With or without a host hint | `Client` | Joined-client rules below |
 | `member`/`none`, named by the closing record | Present or absent (no hint taken) | `ClosingHost` | A committed host leave whose cleanup did not finish: host-only cleanup, as for `Host` (maintainer decision 2026-12-12) |
-| `member`/`none`, not named by it | Present or absent | `UnknownRole` | Untouched; `unresolved_roles`; cleanup fails |
+| `member`/`none`, named only by the preparation record | Present or absent (no hint taken) | `PreparedHost` | A host leave interrupted after its guard and before its commit: the preparation proves the host and the package is going, so host-only cleanup, as for `Host` (CCR-R1-06) |
+| `member`/`none`, named by neither | Present or absent | `UnknownRole` | Untouched; `unresolved_roles`; cleanup fails |
 | `not-member`/`none` | Absent, or a stale record | `CompletedLeave` | Host-only cleanup; a stale record adds no client obligation |
 | No membership row | Record names the network | `OrphanClientRecord` | Untouched; `unresolved_roles`; cleanup fails |
-| Unreadable, invalid or unsupported store, or closing record | Any | — | Cleanup fails before anything is removed |
+| Unreadable, invalid or unsupported store, closing record or preparation record | Any | — | Cleanup fails before anything is removed |
 
 An unresolved role is not proven-absent client work, even when no owned NetworkManager state
 is left and even with Bluetooth up: a host hint alone never resolves it and never authorizes a
@@ -89,9 +93,11 @@ establishes the facts (no PAN link, owned state removed) before it removes the r
 network's membership lines and the client record if it names the same NetworkId. Removing only
 the membership turns a matching record into an OrphanClientRecord, which is unresolved in its
 own right, so both go together (QR-RECOVERY, RLC-02). A record naming another network is that
-network's and stays. Bluetooth becoming available proves nothing about the role. The current daemon never writes
-`member`/`none` (leave stores `not-member`/`none`), so it comes only from damaged,
-hand-edited or otherwise unexpected state.
+network's and stays. Bluetooth becoming available proves nothing about the role. The current daemon writes
+`member`/`none` only during a host leave (CCR-R1), beside a preparation or closing record that
+names the network, which makes it `PreparedHost` or `ClosingHost`. A completed leave stores
+`not-member`/`none`. Without such a record, `member`/`none` comes only from damaged, hand-edited
+or otherwise unexpected state.
 
 ### Joined-client networks (FU-04, REMOVE-1..3)
 

@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted, CCR-R1-01 to CCR-R1-05 done 2026-12-13; all corrective acceptance open  
+**Status** · CCF-BASE accepted, CCR-R1-01 to CCR-R1-06 done 2026-12-13; all corrective acceptance open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -92,7 +92,7 @@ comparison, source SHA and fixture scope. Every subsequent task has an identifie
   completed membership, malformed/truncated/oversized/future records and network mismatch.
   Repair protection or finish legacy cleanup before claiming safe downgrade; never erase proof
   merely because a record is unfamiliar or another network is current.
-- [ ] **CCR-R1-06** Integrate removal, abort-remove, reinstall and purge with all new states.
+- [x] **CCR-R1-06** Integrate removal, abort-remove, reinstall and purge with all new states.
   Classify preparation only with validated provenance, retain strict unresolved-role/client proof,
   protect unrelated state and define safe behavior for older maintenance readers.
 - [ ] **CCR-R1-07** Add deterministic production-store regressions for early guard write failure,
@@ -305,7 +305,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | Work | Candidate / correction | Sensitive regression or comparison | Validation / qualification | Remaining acceptance |
 | --- | --- | --- | --- | --- |
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
-| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), and legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code | Software only | CCR-R1-06 through -08 and parent acceptance |
+| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code | Software only | CCR-R1-07, CCR-R1-08 and parent acceptance |
 | CCR-R2 | Pending | Pending | Pending | CCR-R2-01 through -04 and parent acceptance |
 | CCR-R3 | Pending | Pending | Pending | CCR-R3-01 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
@@ -652,3 +652,41 @@ Negative control: with `single_star.rs` at `a36df71`, the first five fail. The u
 test passes there too, because it pins existing behaviour.
 
 **Checks.** `tmp/fullcheck.sh` plus the five private-bus tests it omits: all 33 steps passed.
+
+### CCR-R1-06: package removal (2026-12-13)
+
+**Source.** `26a595c` plus this change. Requirement CF-DOWN-07; design section 6.
+
+**Implemented** in `removal.rs`.
+- `removal_scope` also reads the leave preparation record. If it cannot be read, the whole scope
+  fails and nothing is removed, as for the closing record.
+- A `Member` with no role that is named by a valid preparation and by no closing intent gets the
+  new class `PreparedHost`. It is a host leave interrupted after its guard and before its commit,
+  and is cleaned like `Host`, NetworkManager only, with no client hint taken.
+- A closing intent for the same network still makes it `ClosingHost`. A preparation never
+  overrides a known role, and resolves only the network it names. Every other `Member`/none
+  stays `UnknownRole`.
+- Removal still never writes the membership, the closing record or the preparation.
+
+**Maintainer scripts.** `packaging/debian` is unchanged. Its behaviour does not depend on record
+contents: a failed cleanup fails `prerm remove`, so dpkg aborts and `postinst abort-remove`
+starts the daemon again. That daemon resumes from the records, as the CCR-R1-02 to -05 tests
+show. Purge still runs only after a successful cleanup and then deletes the state directory,
+records included (`test-maintainer-lifecycle.sh`). Older removal programs (C-02, and pre-C-02
+from `0106e3a`) read `Member`/none with only a preparation as `UnknownRole` and fail untouched.
+One from before `0106e3a` cleans it as host-only. None reads the preparation (design section 6).
+That is analysis of those revisions' classifiers, not a run of them.
+
+`CR-F5-REMOVAL-CLEANUP.md` has the new row, the unreadable-record row, and a correction: it said
+the daemon never writes `member`/`none`, which stopped being true at CCR-R1-03.
+
+**Tests.** New `removal` tests:
+- a `PreparedHost` network is cleaned as a host, its records stay byte for byte, and a repeat
+  succeeds;
+- a preparation resolves only its own network, never a client or completed-leave row, and loses
+  to a closing intent; a removal that fails on another unknown role leaves every record
+  unchanged;
+- an unreadable preparation fails the scope and nothing is removed, even for networks a host role
+  or closing intent would resolve.
+
+**Checks.** Negative control: without the preparation read, all 3 new tests fail. `tmp/fullcheck.sh`, the five private-bus tests it omits and `packaging/debian/test-maintainer-lifecycle.sh`: all 34 steps passed.
