@@ -65,16 +65,19 @@ of `/proc/self`, without `unsafe`). The state directory is the daemon's (`BLUERO
 
 Every known network is classified from its persisted membership and the client record before
 anything is removed (`removal_scope`, `ScopeClass`). The membership store accepts exactly four
-combinations; a client record never overrides a known role.
+combinations; a client record never overrides a known role. The host's closing record
+(`closing-host`, beside the membership file; C-02) is read too, and resolves only the network it
+names.
 
 | Persisted membership | Client record | Class | Cleanup |
 | --- | --- | --- | --- |
 | `member`/`host` | Absent, or a stale record | `Host` | Host-only cleanup (NetworkManager only) |
 | `member`/`client` | With or without a host hint | `Client` | Joined-client rules below |
-| `member`/`none` | Present or absent | `UnknownRole` | Untouched; `unresolved_roles`; cleanup fails |
+| `member`/`none`, named by the closing record | Present or absent (no hint taken) | `ClosingHost` | A committed host leave whose cleanup did not finish: host-only cleanup, as for `Host` (maintainer decision 2026-12-12) |
+| `member`/`none`, not named by it | Present or absent | `UnknownRole` | Untouched; `unresolved_roles`; cleanup fails |
 | `not-member`/`none` | Absent, or a stale record | `CompletedLeave` | Host-only cleanup; a stale record adds no client obligation |
 | No membership row | Record names the network | `OrphanClientRecord` | Untouched; `unresolved_roles`; cleanup fails |
-| Unreadable, invalid or unsupported store | Any | — | Cleanup fails before anything is removed |
+| Unreadable, invalid or unsupported store, or closing record | Any | — | Cleanup fails before anything is removed |
 
 An unresolved role is not proven-absent client work, even when no owned NetworkManager state
 is left and even with Bluetooth up: a host hint alone never resolves it and never authorizes a

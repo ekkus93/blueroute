@@ -70,6 +70,9 @@ These decisions are inputs to this work. They are recorded with rationale in the
   6. Create and join are refused while a closure is pending.
   7. New client admissions are refused once closing starts.
   8. Slow client probing after `NetworkClosed` (option B) is not added now.
+  9. Package removal finishes a pending closure: a `Member` with no role that the closing record
+     names gets host-only cleanup; every other unresolved role still fails cleanup
+     ([CR-F5](CR-F5-REMOVAL-CLEANUP.md)).
 
 ## Register and dependencies
 
@@ -369,7 +372,7 @@ defects and pass with the corrections. Fixture behavior matches the production f
 - [x] **CCR-VALIDATE-01** Run pinned Rust formatting, locked workspace check, strict all-target
   Clippy, locked workspace tests and daemon experimental-join tests. Confirm default builds
   preserve the closed production join gate.
-  Evidence: [`5d89b3b`](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-validate-candidate-5d89b3b): fmt, check, clippy, 1212 workspace tests, experimental-join
+  Evidence: [`5d89b3b`](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-validate-candidate-5d89b3b): fmt, check, clippy, 1090 workspace tests, experimental-join
   clippy and 472 tests pass; `experimental-join` is off by default (no default features).
 - [x] **CCR-VALIDATE-02** Run current and new private-broker service, authorization, owner/watch,
   publisher, adapter and affected lifecycle tests. Run socket tooling and relevant frontend
@@ -380,8 +383,9 @@ defects and pass with the corrections. Fixture behavior matches the production f
   run extracted maintainer-script tests and isolated upgrade/migration/remove/purge checks.
   Verify closure changes preserve maintenance locks, retry proof and abort behavior.
   Evidence: [`5d89b3b`](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-validate-candidate-5d89b3b): both packages built and inspected; all 17 frontend assets
-  embedded; extracted scripts, isolated upgrade/remove/purge pass. A pending closure makes
-  removal refuse and abort (fail closed); see the limitation there, carried to CCR-QUALIFY-04.
+  embedded; extracted scripts, isolated upgrade/remove/purge pass. Removal now finishes a
+  pending host closure for the network the closing record names (maintainer decision 2026-12-12;
+  see the record), so the rig build is the later candidate.
 - [x] **CCR-VALIDATE-04** Record exact candidate SHA, commands, test outcomes, package hashes,
   CI status and limitations. Inspect CI for the same SHA and compare final source with docs.
   Evidence: [`5d89b3b`](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-validate-candidate-5d89b3b): SHA, commands, outcomes, hashes; CI run `49071194211`
@@ -530,6 +534,6 @@ results go in the evidence record named at the top; each row links to its sectio
 | C-02 | `d1544f6`, `8512c66` (software, 2026-12-12) | `closure_tests` (13): 3 regressions failed on the old ordering, 7 of 13 fail with it restored, all pass with the fix; CI run 48986977966 passed. Open: no dedicated write-failure or slow-reader fixture; a client admitted in the same worker iteration as `begin_closing` can miss the message (ordinary loss); desktop has no diagnostics line for the closing network; tests stand in for the worker's endpoint check | Successful committed leave passed on the rig, H and C on `8512c66` ([record](BR-RIG-EVIDENCE-2026-12-12.md#c-01-and-c-02-build-on-the-rig)); failed-teardown rerun pending (CCR-QUALIFY-03) | Private-bus test `33a99d3` (CCR-INTEGRATION-02 done). C-02-04/-07 gaps closed in `857235f`. Open: qualification |
 | C-03 | `c8ec46b` and the C-03-06 commit (2026-12-12) | C-03-01 to -07 done: closure vocabulary table, 0 broken links, 154/154 IDs, two status rows corrected, policy and TUI wording fixed | Preserve scoped earlier records | None |
 | CCR-INTEGRATION | `3e578b9`, `8512c66`, `33a99d3` | -01 to -04 done: restored defects detected for the stated reason; retained regressions mapped; every ignored suite in CI | Applicable scenarios in CCR-QUALIFY | Boundary and regression acceptance |
-| CCR-VALIDATE | `5d89b3b`, CI `49071194211` (2026-12-12) | All candidate checks pass; package hashes recorded | Applicable scenarios in CCR-QUALIFY | Removal while a closure is pending refuses (fail closed); CCR-QUALIFY-04 |
+| CCR-VALIDATE | `5d89b3b`, CI `49071194211` (2026-12-12) | All candidate checks pass; package hashes recorded | Applicable scenarios in CCR-QUALIFY | Removal of a pending closure changed afterwards; the rig build is revalidated |
 | CCR-QUALIFY | Pending | Software evidence referenced separately | Pending designated system/rig results | Recorded original and new qualification |
 | CCR-CLOSEOUT | Pending | Requirement and finding reconciliation | Record remaining original gates | Final review |

@@ -187,7 +187,7 @@ npm 11.20.0, Debian amd64. Each step stopped the run on failure; none failed.
 | --- | --- |
 | `cargo fmt --all -- --check`, `cargo check --workspace --locked` | pass |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | pass |
-| `cargo test --workspace --locked` | 1212 passed, 0 failed |
+| `cargo test --workspace --locked` | 1090 passed, 0 failed (1212 across every step, private-bus included) |
 | `cargo clippy -p blueroute-daemon --all-targets --features experimental-join --locked -- -D warnings` | pass |
 | `cargo test -p blueroute-daemon --features experimental-join --locked` | 472 passed, 0 failed |
 | Default join gate | `experimental-join = []` is not a default feature; no default build enables it |
@@ -213,16 +213,21 @@ a3b777c95ce4c9f308d0cfdbe8a80bb7aff2518c646dcdc6b1c342050dd1f5f8  blueroute
 The packages are not reproducible builds; these hashes identify this build, which CCR-QUALIFY
 installs.
 
-**Closure and package removal (limitation).** The commit of a host leave saves the membership as
-`Member` with an unknown role (`single_star.rs`, beside the closing intent), so no restore path
-can bring the host back. Removal cleanup classifies that state as `UnknownRole` (the "unknown"
-row of `removal.rs`'s scope table test) and touches nothing, so `prerm` fails, dpkg aborts the
-removal and `postinst abort-remove` restarts the daemon, whose maintenance tick keeps finishing
-the closure. This preserves the instance lock, the removal marker and abort behaviour, and it never
-removes state without proof of ownership. It also means the package cannot be removed while a
-closure stays unfinished. The C-02 design (D3) mentioned package removal as one way to clear a stuck
-closure, but the decided answer covered only the tick and a repeated leave, so no removal path was
-built. Not exercised on an installed system yet: CCR-QUALIFY-04.
+**Closure and package removal.** At `5d89b3b` a committed host leave whose cleanup never
+finished left the membership as `Member` with no role. Removal classed that as `UnknownRole` and
+refused, so `prerm` failed and the package could not be removed until the closure finished. The
+maintainer decided (2026-12-12) that removal finishes that one network's leave cleanup. Removal
+now reads the closing record. A `Member` with no role that the record names is `ClosingHost` and
+gets host-only cleanup, as for `Host`. Any other network with no role stays unresolved. A client
+record gives it no host hint, and an unreadable record fails cleanup before anything is removed
+(`removal.rs`: `removal_finishes_a_pending_host_closure`,
+`a_closing_intent_resolves_only_the_network_it_names`,
+`a_closing_intent_never_overrides_a_known_role_or_takes_a_client_hint`,
+`an_unreadable_closing_record_fails_cleanup_and_touches_nothing`). Disabling the new
+classification fails the first three (37 passed, 3 failed). The record is kept on remove: a
+reinstalled daemon finishes the closure (owned state already gone), saves `NotMember` and clears
+it, and purge deletes it with the rest of the state. This change postdates the `5d89b3b` package
+hashes above, so CCR-QUALIFY installs the later build recorded with it.
 
 ## Regression-sensitivity outputs
 

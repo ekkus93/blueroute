@@ -3,6 +3,8 @@
 **Decision (2026-12-12):** the maintainer accepted option A with the recommended answers to
 every question below; they are recorded in
 [the remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md#maintainer-decisions-2026-12-12).
+A later decision the same day settled package removal (D3): removal finishes a pending closure's
+cleanup for the network the closing record names ([CR-F5](CR-F5-REMOVAL-CLEANUP.md)).
 
 Status: PROPOSED for maintainer decision (CLOSE-02). No code, wire format or persistence format
 changes with this document. Task: C-02-01 in

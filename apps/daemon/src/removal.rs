@@ -21,6 +21,7 @@ use futures_lite::future;
 
 use crate::client_leave::{ClientLeaveBackend, leave_observed};
 use crate::client_record::ClientRecordStore;
+use crate::closing::{CLOSING_DIRECTORY, ClosingStore};
 
 /// Held by a running daemon for its whole life, and by cleanup while it runs.
 pub const DAEMON_LOCK_FILE: &str = "daemon.lock";
@@ -140,6 +141,10 @@ pub enum ScopeClass {
     /// `Member`/`Host`: a hosted network. Only NetworkManager state can be ours. A client record
     /// naming it does not override the known role.
     Host,
+    /// `Member` with no role, named by the durable closing intent: a committed host leave whose
+    /// cleanup has not finished (C-02). The role was cleared at the commit so nothing restores
+    /// the host; the intent proves it was hosted. Removal finishes its cleanup as for `Host`.
+    ClosingHost,
     /// `NotMember`/none: a completed leave. Whatever owned state is left is NetworkManager state,
     /// and a client record left behind by that leave creates no client obligation.
     CompletedLeave,
@@ -180,12 +185,20 @@ impl NetworkScope {
 /// validated: ownership could not be proven, so nothing is removed.
 pub fn removal_scope(paths: &RemovalPaths) -> Result<BTreeMap<NetworkId, NetworkScope>, CoreError> {
     let registry = NetworkMembershipStore::new(paths.memberships.clone()).load()?;
+    // The closing record lives beside the membership file, where the daemon keeps it. An
+    // unreadable record fails the whole scope: ownership could not be proven.
+    let closing = ClosingStore::new(paths.memberships.with_file_name(CLOSING_DIRECTORY))
+        .load()?
+        .map(|intent| intent.network);
     let mut known: BTreeMap<NetworkId, NetworkScope> = registry
         .networks()
         .map(|membership| {
             let class = match (membership.state, membership.role) {
                 (MembershipState::Member, Some(MembershipRole::Host)) => ScopeClass::Host,
                 (MembershipState::Member, Some(MembershipRole::Client)) => ScopeClass::Client,
+                (MembershipState::Member, None) if closing == Some(membership.network_id) => {
+                    ScopeClass::ClosingHost
+                }
                 (MembershipState::NotMember, None) => ScopeClass::CompletedLeave,
                 // `Member` without a role, and anything the store should never yield.
                 _ => ScopeClass::UnknownRole,
@@ -1503,6 +1516,114 @@ mod tests {
         let (outcome, fake) = run(&paths, fake, false);
         assert!(outcome.unwrap().succeeded());
         assert!(fake.world(|world| world.profiles.is_empty() && world.addresses.is_empty()));
+    }
+
+    use crate::closing::ClosingIntent;
+
+    fn closing_store(paths: &RemovalPaths) -> ClosingStore {
+        ClosingStore::new(paths.memberships.with_file_name(CLOSING_DIRECTORY))
+    }
+
+    /// Writes the closing intent the daemon writes when it commits a host leave (C-02).
+    fn commit_closing(paths: &RemovalPaths, network: NetworkId) {
+        closing_store(paths)
+            .save(Some(&ClosingIntent::new(network)))
+            .unwrap();
+    }
+
+    fn hosted_world(network: NetworkId) -> Fake {
+        Fake::with(|world| {
+            world.addresses = vec![address(network, "br-a")];
+            world.profiles = vec![(network, iface("br-a"))];
+        })
+    }
+
+    // C-02: a committed host leave whose cleanup never finished stores `Member` with no role and
+    // a closing intent. Removal finishes that one network's host cleanup, then repeats cleanly.
+    #[test]
+    fn removal_finishes_a_pending_host_closure() {
+        use blueroute_core::MembershipState::Member;
+        let (_temp, paths) = seeded(&[(net(1), Member, None)], None);
+        commit_closing(&paths, net(1));
+        let scope = removal_scope(&paths).unwrap();
+        assert_eq!(scope[&net(1)].class, ScopeClass::ClosingHost);
+        assert!(!scope[&net(1)].role_unresolved());
+        let (outcome, fake) = run(&paths, hosted_world(net(1)), false);
+        let report = outcome.unwrap();
+        assert!(report.succeeded(), "{report:?}");
+        assert!(fake.world(|world| world.profiles.is_empty() && world.addresses.is_empty()));
+        let (outcome, _fake) = run(&paths, fake, false);
+        assert!(outcome.unwrap().succeeded(), "a repeat must succeed");
+    }
+
+    // The intent proves only the network it names. Another network with no role stays
+    // unresolved, its state untouched, and cleanup still fails.
+    #[test]
+    fn a_closing_intent_resolves_only_the_network_it_names() {
+        use blueroute_core::MembershipState::Member;
+        let (_temp, paths) = seeded(&[(net(1), Member, None), (net(2), Member, None)], None);
+        commit_closing(&paths, net(1));
+        let scope = removal_scope(&paths).unwrap();
+        assert_eq!(scope[&net(1)].class, ScopeClass::ClosingHost);
+        assert_eq!(scope[&net(2)].class, ScopeClass::UnknownRole);
+        let fake = Fake::with(|world| {
+            world.addresses = vec![address(net(1), "br-a"), address(net(2), "br-b")];
+            world.profiles = vec![(net(1), iface("br-a")), (net(2), iface("br-b"))];
+        });
+        let (outcome, fake) = run(&paths, fake, false);
+        let report = outcome.unwrap();
+        assert!(!report.succeeded(), "{report:?}");
+        assert_eq!(report.unresolved_roles, 1);
+        fake.world(|world| {
+            assert_eq!(world.profiles, vec![(net(2), iface("br-b"))]);
+            assert_eq!(world.addresses, vec![address(net(2), "br-b")]);
+        });
+    }
+
+    // The intent never overrides a known role, and a client record naming the closing network
+    // supplies no host hint: only NetworkManager state can be ours.
+    #[test]
+    fn a_closing_intent_never_overrides_a_known_role_or_takes_a_client_hint() {
+        use blueroute_core::MembershipState::{Member, NotMember};
+        let (_temp, paths) = seeded(
+            &[
+                (net(1), Member, None),
+                (net(2), Member, Some(MembershipRole::Client)),
+                (net(3), NotMember, None),
+            ],
+            Some(net(1)),
+        );
+        commit_closing(&paths, net(1));
+        let scope = removal_scope(&paths).unwrap();
+        assert_eq!(scope[&net(1)].class, ScopeClass::ClosingHost);
+        assert!(scope[&net(1)].recorded);
+        assert!(scope[&net(1)].host_hint.is_none());
+        assert_eq!(scope[&net(2)].class, ScopeClass::Client);
+        assert_eq!(scope[&net(3)].class, ScopeClass::CompletedLeave);
+        for named in [net(2), net(3)] {
+            commit_closing(&paths, named);
+            let scope = removal_scope(&paths).unwrap();
+            assert_eq!(scope[&net(1)].class, ScopeClass::UnknownRole);
+        }
+    }
+
+    // An unreadable closing record proves nothing: the scope fails and nothing is removed.
+    #[test]
+    fn an_unreadable_closing_record_fails_cleanup_and_touches_nothing() {
+        use blueroute_core::MembershipState::Member;
+        let (_temp, paths) = seeded(&[(net(1), Member, None)], None);
+        commit_closing(&paths, net(1));
+        let directory = paths.memberships.with_file_name(CLOSING_DIRECTORY);
+        let file = std::fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.is_file())
+            .unwrap();
+        std::fs::write(&file, b"not a closing record\n").unwrap();
+        assert!(removal_scope(&paths).is_err());
+        let (outcome, fake) = run(&paths, hosted_world(net(1)), false);
+        assert!(outcome.is_err());
+        assert_eq!(fake.world(|world| world.profiles.len()), 1);
     }
 
     /// Deletes `network`'s `network` line and every `peer` line for it from the membership file,
