@@ -179,7 +179,11 @@ pub fn spawn_daemon_runtime_worker(
 /// One running check of the host: repair what drifted (BR-03, C-01) and report whether it is
 /// serving. An incomplete host, such as a NAP without its advertisement, is not ok, so health
 /// stays Degraded until a later check completes the repair.
-fn check_host(host: &dyn NetworkOperations, service: &DaemonService, was_ok: bool) -> bool {
+pub(crate) fn check_host(
+    host: &dyn NetworkOperations,
+    service: &DaemonService,
+    was_ok: bool,
+) -> bool {
     let result = future::block_on(host.reconcile_running());
     log_host_check(&result, was_ok);
     // The tick may have finished a committed leave (C-02).

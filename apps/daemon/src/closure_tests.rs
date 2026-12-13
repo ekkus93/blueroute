@@ -1262,6 +1262,275 @@ fn failed_and_committed_host_leaves_reach_front_ends_over_dbus_as_the_client_see
     });
 }
 
+/// Serves `harness`'s real service on the private session bus beside an approving PolicyKit,
+/// and returns those connections (dropping them releases the names) with a caller's proxy.
+async fn serve_on_bus(
+    harness: &Harness,
+) -> (zbus::Connection, zbus::Connection, zbus::Proxy<'static>) {
+    use blueroute_protocol::{DBUS_INTERFACE_NAME, DBUS_OBJECT_PATH, DBUS_SERVICE_NAME};
+    let authority = zbus::connection::Builder::session()
+        .unwrap()
+        .name("org.freedesktop.PolicyKit1")
+        .unwrap()
+        .serve_at("/org/freedesktop/PolicyKit1/Authority", ApproveAll)
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let server = zbus::connection::Builder::session()
+        .unwrap()
+        .name(DBUS_SERVICE_NAME)
+        .unwrap()
+        .serve_at(DBUS_OBJECT_PATH, harness.service.clone())
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let caller = zbus::Connection::session().await.unwrap();
+    let proxy = zbus::Proxy::new(
+        &caller,
+        DBUS_SERVICE_NAME,
+        DBUS_OBJECT_PATH,
+        DBUS_INTERFACE_NAME,
+    )
+    .await
+    .unwrap();
+    (authority, server, proxy)
+}
+
+/// A refused leave as a front end sees it: not the pending error, and the network still
+/// current and hosted, with nothing committed on disk.
+async fn assert_refused_over_bus(
+    proxy: &zbus::Proxy<'_>,
+    harness: &Harness,
+    health: HealthLevel,
+) -> String {
+    let (name, message) = bus_request(proxy, &Command::LeaveNetwork)
+        .await
+        .unwrap_err();
+    assert_ne!(
+        name,
+        blueroute_protocol::LEAVE_CLEANUP_PENDING_ERROR,
+        "{message}"
+    );
+    let status = bus_status(proxy).await;
+    assert_eq!(status.current_network, Some(network()), "{message}");
+    assert_eq!(status.health, health, "{message}");
+    assert_eq!(bus_diagnostics(proxy).await.closing_network, None);
+    assert!(harness.hosting(), "{message}");
+    assert!(harness.intent_on_disk().is_none(), "{message}");
+    assert_eq!(harness.runtime.0.stops.load(Ordering::SeqCst), 0);
+    message
+}
+
+/// Create and join over the bus are both refused while a leave is unsettled.
+async fn assert_create_and_join_refused(proxy: &zbus::Proxy<'_>) -> String {
+    let create = Command::CreateNetwork {
+        name: DisplayName::new("Other").unwrap(),
+    };
+    assert!(bus_request(proxy, &create).await.is_err());
+    let join = Command::JoinNetwork { network: network() };
+    bus_request(proxy, &join).await.unwrap_err().1
+}
+
+/// A pending leave's message claims the commit and never that any client was told.
+fn assert_message_claims_no_delivery(message: &str) {
+    let lower = message.to_lowercase();
+    for word in ["told", "received", "delivered", "notified"] {
+        assert!(!lower.contains(word), "{word:?} in {message:?}");
+    }
+}
+
+/// One maintenance tick, as `runtime_health` runs it: the running host check, then the status
+/// sync that a front end reads. The closure backoff is expired first, as time would.
+fn production_tick(harness: &Harness) -> bool {
+    harness.operations.expire_closing_backoff_for_tests();
+    crate::runtime_health::check_host(&*harness.operations, &harness.service, false)
+}
+
+// CCF-INTEGRATION-01: authorized leaves on a private D-Bus broker through the real service,
+// transaction, production file stores (with their injected faults) and control worker, into a
+// real pinned client session. The early faults (preparation, guard, a commit whose preparation
+// cannot be retired, and an unconfirmed commit that landed) and the later cleanup faults
+// (teardown and the final membership save) are each checked as a front end sees them (D-Bus
+// error, `Status`, diagnostics) and on disk, against the simulated older daemon, and by the
+// client's reconnect state. Pending work is finished by the production tick, not by another
+// leave. One test, because every phase owns the same well-known bus names.
+#[test]
+#[ignore = "requires an isolated D-Bus session; CI runs this under dbus-run-session"]
+fn ccf_integration_early_and_late_leave_faults_over_dbus_into_a_real_client() {
+    futures_lite::future::block_on(async {
+        // Early faults: nothing is committed or announced, and the client keeps its session.
+        let harness = Harness::with_client();
+        let (authority, server, proxy) = serve_on_bus(&harness).await;
+
+        set(&harness.faults().prepare);
+        assert_refused_over_bus(&proxy, &harness, HealthLevel::Healthy).await;
+        assert_eq!(harness.prepared_on_disk(), None);
+        assert_eq!(harness.role(), Some(MembershipRole::Host));
+        assert_eq!(bus_diagnostics(&proxy).await.unresolved_leave, None);
+        assert_client_unaffected(&harness);
+        heal(harness.faults());
+
+        set(&harness.faults().guard);
+        assert_refused_over_bus(&proxy, &harness, HealthLevel::Healthy).await;
+        assert_eq!(harness.role(), Some(MembershipRole::Host));
+        assert_eq!(harness.prepared_on_disk(), None);
+        assert_eq!(bus_diagnostics(&proxy).await.unresolved_leave, None);
+        assert_eq!(harness.older_daemon_restores(), (1, 1));
+        assert_client_unaffected(&harness);
+        heal(harness.faults());
+
+        // Outcome R2: the commit fails and the preparation cannot be retired. Shown as an
+        // unresolved leave, apart from a committed closure, and undone by the tick.
+        set(&harness.faults().commit);
+        set(&harness.faults().clear_prepared);
+        let message = assert_refused_over_bus(&proxy, &harness, HealthLevel::Degraded).await;
+        assert!(message.contains("did not happen"), "{message}");
+        assert!(harness.prepared_on_disk().is_some());
+        let unresolved = bus_diagnostics(&proxy).await.unresolved_leave.unwrap();
+        assert_eq!(unresolved.network, Some(network()));
+        assert!(
+            unresolved.reason.contains("nobody was told"),
+            "{unresolved:?}"
+        );
+        let refused = assert_create_and_join_refused(&proxy).await;
+        assert!(refused.contains("not resolved"), "{refused}");
+        assert_client_unaffected(&harness);
+        heal(harness.faults());
+        assert!(production_tick(&harness));
+        let status = bus_status(&proxy).await;
+        assert_eq!(status.health, HealthLevel::Healthy);
+        assert_eq!(status.current_network, Some(network()));
+        assert_eq!(bus_diagnostics(&proxy).await.unresolved_leave, None);
+        assert_eq!(harness.prepared_on_disk(), None);
+        assert_eq!(harness.role(), Some(MembershipRole::Host));
+        assert_client_unaffected(&harness);
+
+        // Outcome U: the commit landed, reported an error and could not be cleared. Nobody
+        // was told; the disk decides, so no daemon hosts it again and the tick finishes it.
+        // The client, never told, sees an ordinary loss and keeps redialing.
+        let reasserts_before = harness.runtime.0.reasserts.load(Ordering::SeqCst);
+        set(&harness.faults().commit_lands);
+        set(&harness.faults().clear_commit);
+        let (name, message) = bus_request(&proxy, &Command::LeaveNetwork)
+            .await
+            .unwrap_err();
+        assert_ne!(
+            name,
+            blueroute_protocol::LEAVE_CLEANUP_PENDING_ERROR,
+            "{message}"
+        );
+        assert!(message.contains("could not be confirmed"), "{message}");
+        assert!(harness.intent_on_disk().is_some());
+        assert_eq!(harness.role(), None);
+        assert_eq!(harness.older_daemon_restores(), (0, 0));
+        assert_client_unaffected(&harness);
+        assert_eq!(bus_status(&proxy).await.health, HealthLevel::Degraded);
+        assert_create_and_join_refused(&proxy).await;
+        heal(harness.faults());
+        production_tick(&harness);
+        let status = bus_status(&proxy).await;
+        assert_eq!(status.current_network, None);
+        assert_eq!(status.health, HealthLevel::Healthy);
+        let diagnostics = bus_diagnostics(&proxy).await;
+        assert_eq!(diagnostics.closing_network, None);
+        assert_eq!(diagnostics.unresolved_leave, None);
+        assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+        assert!(harness.intent_on_disk().is_none());
+        assert_eq!(
+            harness.runtime.0.reasserts.load(Ordering::SeqCst),
+            reasserts_before
+        );
+        std::thread::sleep(Duration::from_millis(1600));
+        assert!(
+            !harness.client_is_terminal(),
+            "{:?}",
+            harness.client_state()
+        );
+        assert!(harness.client_runtime.attempts.load(Ordering::SeqCst) > 0);
+        drop((proxy, server, authority));
+        drop(harness);
+
+        // Later fault: the teardown fails after the commit. The client is told and agrees; the
+        // pending outcome claims no delivery; the tick finishes it and nothing hosts again.
+        let harness = Harness::with_client();
+        let (authority, server, proxy) = serve_on_bus(&harness).await;
+        *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+        let (name, message) = bus_request(&proxy, &Command::LeaveNetwork)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            name,
+            blueroute_protocol::LEAVE_CLEANUP_PENDING_ERROR,
+            "{message}"
+        );
+        assert_message_claims_no_delivery(&message);
+        assert!(harness.wait_client_terminal(5));
+        assert!(!harness.restorable_host());
+        assert!(harness.intent_on_disk().is_some());
+        assert_eq!(harness.older_daemon_restores(), (0, 0));
+        let status = bus_status(&proxy).await;
+        assert_eq!(status.current_network, Some(network()));
+        assert_eq!(status.health, HealthLevel::Degraded);
+        let diagnostics = bus_diagnostics(&proxy).await;
+        assert_eq!(diagnostics.unresolved_leave, None);
+        let closing = diagnostics.closing_network.unwrap();
+        assert_eq!(closing.network, network());
+        assert!(
+            closing
+                .last_error
+                .is_some_and(|e| e.contains("fake stop failure"))
+        );
+        assert_create_and_join_refused(&proxy).await;
+        *harness.runtime.0.fail_stop.lock().unwrap() = None;
+        production_tick(&harness);
+        let status = bus_status(&proxy).await;
+        assert_eq!(status.current_network, None);
+        assert_eq!(status.health, HealthLevel::Healthy);
+        assert_eq!(bus_diagnostics(&proxy).await.closing_network, None);
+        assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+        assert!(harness.intent_on_disk().is_none());
+        assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
+        assert_eq!(harness.runtime.0.reasserts.load(Ordering::SeqCst), 0);
+        assert!(harness.client_is_terminal());
+        drop((proxy, server, authority));
+        drop(harness);
+
+        // Later fault: the final membership save fails after the teardown. The same pending
+        // outcome; the proof stays on disk until the tick can save, then it is finished.
+        let harness = Harness::with_client();
+        let (authority, server, proxy) = serve_on_bus(&harness).await;
+        harness.break_membership_save_after_teardown();
+        let (name, message) = bus_request(&proxy, &Command::LeaveNetwork)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            name,
+            blueroute_protocol::LEAVE_CLEANUP_PENDING_ERROR,
+            "{message}"
+        );
+        assert_message_claims_no_delivery(&message);
+        assert!(harness.wait_client_terminal(5));
+        assert_eq!(bus_status(&proxy).await.health, HealthLevel::Degraded);
+        assert!(bus_diagnostics(&proxy).await.closing_network.is_some());
+        assert_create_and_join_refused(&proxy).await;
+        harness.repair_membership_save();
+        assert!(harness.intent_on_disk().is_some());
+        assert!(!harness.restorable_host());
+        assert_eq!(harness.older_daemon_restores(), (0, 0));
+        production_tick(&harness);
+        let status = bus_status(&proxy).await;
+        assert_eq!(status.current_network, None);
+        assert_eq!(status.health, HealthLevel::Healthy);
+        assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+        assert!(harness.intent_on_disk().is_none());
+        assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
+        assert!(harness.client_is_terminal());
+        drop((proxy, server, authority));
+    });
+}
+
 // C-02-07: a write failure while telling a client. The closure is committed whatever the send
 // achieves (CLOSE-05): the leave finishes at once, and the client, never told, sees an ordinary
 // loss and keeps redialing instead of reporting a closure it did not receive.
@@ -1974,6 +2243,45 @@ fn an_unconfirmed_commit_that_landed_is_finished_from_disk_and_never_hosted() {
     assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
     assert!(harness.intent_on_disk().is_none());
     assert_eq!(harness.prepared_on_disk(), None);
+}
+
+/// Outcome U as a front end sees it: the commit on disk is a closure that will be finished,
+/// so status is Degraded with `closing_network` (never Healthy with nothing shown) and join is
+/// refused; once the tick finishes it, the network is no longer current. Found by
+/// CCF-INTEGRATION-01: status read only what the leave had recorded, and U recorded nothing.
+#[test]
+fn an_unconfirmed_commit_that_landed_is_shown_as_closing_until_the_tick_finishes_it() {
+    let harness = Harness::with_client();
+    set(&harness.faults().commit_lands);
+    set(&harness.faults().clear_commit);
+    harness.leave().unwrap_err();
+    let status = harness.service.status_snapshot().unwrap();
+    assert_eq!(status.health, HealthLevel::Degraded);
+    assert_eq!(status.current_network, Some(network()));
+    let diagnostics = harness.service.diagnostics_snapshot().unwrap();
+    assert_eq!(
+        diagnostics.closing_network.map(|c| c.network),
+        Some(network())
+    );
+    assert_eq!(diagnostics.unresolved_leave, None);
+    assert!(join(&harness).is_err());
+    heal(harness.faults());
+    assert!(crate::runtime_health::check_host(
+        &*harness.operations,
+        &harness.service,
+        false
+    ));
+    let status = harness.service.status_snapshot().unwrap();
+    assert_eq!(status.health, HealthLevel::Healthy);
+    assert_eq!(status.current_network, None);
+    assert_eq!(
+        harness
+            .service
+            .diagnostics_snapshot()
+            .unwrap()
+            .closing_network,
+        None
+    );
 }
 
 /// Outcome U where the commit never landed: no commit on disk, so the restart rolls the

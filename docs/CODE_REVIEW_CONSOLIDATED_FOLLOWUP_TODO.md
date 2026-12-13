@@ -41,7 +41,7 @@ or acceptance item.
 | CCR-R1 | Durable closure prevents older-reader Host restoration | CCF-BASE; documented transaction protocol | [x] |
 | CCR-R2 | Public outcomes accurately distinguish closure and notification | CCF-BASE; final transaction outcome vocabulary | [x] |
 | CCR-R3 | Current registers and complete comparison evidence agree | CCF-BASE; final CCR-R1/R2 behavior for closeout | [x] |
-| CCF-INTEGRATION | Actual service/store/client/older-reader boundaries verified | Relevant CCR-R1/R2 implementation | [ ] |
+| CCF-INTEGRATION | Actual service/store/client/older-reader boundaries verified | Relevant CCR-R1/R2 implementation | [-] |
 | CCF-VALIDATE | Exact candidate software and isolated package qualification | CCR-R1/R2, CCF-INTEGRATION and current docs | [ ] |
 | CCF-CLOSEOUT | Findings, requirements and original gates reconciled | All applicable work and scoped evidence | [ ] |
 
@@ -162,7 +162,7 @@ for current acceptance. Local links and table structures pass the final document
 
 ## CCF-INTEGRATION — Prove the boundaries and retained guarantees
 
-- [ ] **CCF-INTEGRATION-01** Drive authorized leave on a private broker through the actual
+- [x] **CCF-INTEGRATION-01** Drive authorized leave on a private broker through the actual
   service, transaction, stores and control worker into a real pinned client. Inject early marker
   and later cleanup failures; inspect durable state, public error/status/diagnostics and client recovery.
 - [ ] **CCF-INTEGRATION-02** Run the earlier-reader compatibility matrix using production file
@@ -308,7 +308,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back; the CCR-R1-08 three-reader matrix over 64 durable states ([journal](#ccr-r1-08-older-readers-against-every-durable-state-2026-12-13)) fails on the CCR-R1-04 code | Software only, with simulated older readers (`af56171`, `b5d7b41`); no installed downgrade | None for CCR-R1. Private-broker integration (CCF-INTEGRATION-02) and installed-package qualification (CCF-VALIDATE-03) remain |
 | CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
 | CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)); closure contract aligned across the C-02 design, SPEC summary, threat model, TODO and remediation notes and the user guide, with dated amendments; the 11 consolidated status differences, the BR-04 boxes and the handed-on stale wording applied (CCR-R3-05, [journal](#ccr-r3-05-closure-contract-and-summaries-aligned-2026-12-13)); comparison evidence and the baseline/candidate map stored, and a kept documentation check (`tools/doc-check`) run by `cargo test --workspace` (CCR-R3-06, [journal](#ccr-r3-06-stored-evidence-and-a-repeatable-documentation-check-2026-12-13)); earlier C-02, C-03 and CCR-CLOSEOUT acceptance re-evaluated, with current verdicts and owners and the earlier records kept (CCR-R3-07, [journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) | Document checks; `blueroute-doc-check` (9 unit tests with failing cases, repository test: 164 files, 0 findings) | No new observation; existing installed and rig records compared | None for CCR-R3. Criteria it found open are owned elsewhere: CCF-INTEGRATION-01/02, CCF-CLOSEOUT, BR-05 with P5-007, P17-003 and P11-002 ([journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) |
-| CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
+| CCF-INTEGRATION | Authorized leave over a private broker into a real client with early and later faults; defect found and fixed: outcome U was shown as Healthy with nothing pending (CCF-INTEGRATION-01, 2026-12-13, [journal](#ccf-integration-01-leave-faults-over-a-private-broker-2026-12-13)) | `ccf_integration_early_and_late_leave_faults_over_dbus_into_a_real_client` and `an_unconfirmed_commit_that_landed_is_shown_as_closing_until_the_tick_finishes_it` both fail without the fix | Software only; private bus in CI | CCF-INTEGRATION-02 through -04 and parent acceptance |
 | CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
 | CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
 
@@ -1372,3 +1372,66 @@ CCR-R3 is therefore `[x]` as documentation work. Its open behavioral criteria be
 CCF-INTEGRATION and CCF-CLOSEOUT.
 
 **Checks.** `blueroute-doc-check` reported 0 findings. The privacy grep over the diff passed.
+
+### CCF-INTEGRATION-01: leave faults over a private broker (2026-12-13)
+
+**Source.** `651d091` plus this change. Requirements CF-SAFE-01, CF-DOWN-04 and CF-DOWN-08.
+
+**Test.** `closure_tests::ccf_integration_early_and_late_leave_faults_over_dbus_into_a_real_client`
+(private bus, `#[ignore]`; CI step added, listed in `CLAUDE.md`). What it drives:
+- authorized `Request`s from a bus caller, through a stand-in PolicyKit that approves;
+- the real `DaemonService` and host-leave transaction;
+- the production file stores, with their injected faults;
+- the real control worker and a real pinned client session with its reconnector.
+
+Every phase checks:
+- the D-Bus error name and message;
+- `Status` and diagnostics over the bus;
+- the records on disk and the membership role;
+- the simulated older daemon (`af56171`), on starts and reasserts;
+- the client's reconnect state.
+
+Pending work is finished by the production tick (`runtime_health::check_host`, now
+`pub(crate)`): the host check, then the status sync. A repeated leave is not used.
+
+| Phase | Fault | Seen over the bus | Durable state and client |
+| --- | --- | --- | --- |
+| Early | Preparation write refused | Plain refusal; Healthy; network current; no closing or unresolved leave | Role host, no records; client connected, 0 redials |
+| Early | Guard write fails | Same | Role host; the older daemon restores the ordinary host; client unaffected |
+| Early (R2) | Commit write fails, preparation cannot be retired | "did not happen"; Degraded; `unresolved_leave` names the network ("nobody was told"); create and join refused ("not resolved") | Preparation kept; client unaffected. After the tick: Healthy, nothing unresolved, role host |
+| Early (U) | Commit landed with an error, record cannot be cleared | "could not be confirmed"; Degraded with `closing_network` (after the fix); create and join refused | Commit on disk, role none, the older daemon does not host; client unaffected. After the tick: no current network, Healthy, `NotMember`, no reassert; the client, never told, sees an ordinary loss and redials |
+| Later | Teardown fails after the commit | `LeaveCleanupPending`; the message claims no delivery; Degraded; `closing_network` with the stop error; create and join refused | Client told and terminal; commit on disk; the older daemon does not host. After the tick: no current network, Healthy, `NotMember`, one start ever, no reassert |
+| Later | Final membership save fails after teardown | Same pending outcome; Degraded; create and join refused | Commit kept until the save works; the older daemon does not host. After the tick: finished, Healthy |
+
+**Defect found and fixed.** In outcome U the commit record is on disk, so the daemon will
+finish the closure, every reader treats the network as closed, and the create and join gates
+(which read the disk) refuse. But `Status` said Healthy, and diagnostics showed neither
+`closing_network` nor `unresolved_leave`, until the next tick:
+- `closing_status` returned only what a leave had recorded in memory, and an unconfirmed commit
+  records nothing;
+- `unresolved_leave` correctly yields to a commit on disk.
+
+So front ends saw a healthy network with nothing pending, contradicting SPEC invariant 14 and
+CF-DOWN-04 ("accurate degraded/pending status"). It also meant status would not drop the
+network once the tick finished it.
+
+The fix: `closing_status` falls back to the commit record on disk when nothing was shown
+(`single_star.rs`). SPEC invariant 14 and the U row in [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md)
+now say how U is shown. A join in U is now refused with "the previous network is still being
+closed; run the leave again", which is accurate: a repeated leave finishes a commit found on
+disk.
+
+**Regression.** `an_unconfirmed_commit_that_landed_is_shown_as_closing_until_the_tick_finishes_it`
+(no bus).
+- With `single_star.rs` stashed, it fails with `left: Healthy, right: Degraded`, and so does the
+  bus test (`closure_tests.rs` at the U phase).
+- With the fix, both pass.
+
+**Not covered here.** The public error mapping in `blueroute-client` (`LeaveCleanupPending` to
+CLI exit 6) cannot be called from the daemon's tests, because the client already dev-depends on
+the daemon. It is covered by the client's tests and the CLI's private-bus `cli_exit_contract`.
+The Bluetooth runtime is the fake one; physical teardown stays with the hardware gates.
+
+**Checks.** The local suite of 33 steps passed: formatting, locked check, strict clippy, workspace
+tests (including `blueroute-doc-check`), and every private-bus suite in `CLAUDE.md`, including all
+five `--lib` bus tests.

@@ -1468,10 +1468,21 @@ where
     }
 
     fn closing_status(&self) -> Option<ClosingNetwork> {
-        self.closing_shown
+        let shown = self
+            .closing_shown
             .lock()
             .ok()
-            .and_then(|shown| shown.clone())
+            .and_then(|shown| shown.clone());
+        // A commit the leave could not confirm (outcome U) was never shown, yet a record on disk
+        // is a committed closure that this daemon will finish: show it, so status agrees with
+        // the gates, which read the disk (CCF-INTEGRATION-01).
+        shown.or_else(|| {
+            self.closing
+                .load()
+                .ok()
+                .flatten()
+                .map(|intent| closing_shown(&intent))
+        })
     }
 
     /// Read from disk each time, so it cannot drift from the records the gates read. A
