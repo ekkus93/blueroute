@@ -144,7 +144,16 @@ pub(crate) struct SaveFaults {
     pub(crate) guard: std::sync::atomic::AtomicBool,
     /// The guard write replaces the membership file, then reports an error.
     pub(crate) guard_lands: std::sync::atomic::AtomicBool,
+    /// The final `NotMember` save replaces the membership file, then reports an error.
+    pub(crate) final_lands: std::sync::atomic::AtomicBool,
+    /// Clearing a commit record replaces the file, then reports an error.
+    pub(crate) clear_commit_lands: std::sync::atomic::AtomicBool,
 }
+
+/// Test-only: called after every durable write of a host leave, with what was written, so a
+/// test can copy the state directory there and restart from it as if the machine had stopped.
+#[cfg(test)]
+pub(crate) type WriteObserver = Box<dyn Fn(&'static str) + Send>;
 
 #[cfg(test)]
 pub(crate) fn injected(fault: &std::sync::atomic::AtomicBool) -> Result<(), CoreError> {
@@ -161,6 +170,8 @@ pub(crate) struct ClosingStore {
     secrets: SecretFileStore,
     #[cfg(test)]
     pub(crate) faults: SaveFaults,
+    #[cfg(test)]
+    pub(crate) observer: std::sync::Mutex<Option<WriteObserver>>,
 }
 
 impl ClosingStore {
@@ -169,6 +180,22 @@ impl ClosingStore {
             secrets: SecretFileStore::new(directory),
             #[cfg(test)]
             faults: SaveFaults::default(),
+            #[cfg(test)]
+            observer: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// A durable write of the leave transaction completed (test observer only).
+    pub(crate) fn observe(&self, _what: &'static str) {
+        #[cfg(test)]
+        if let Some(observer) = self
+            .observer
+            .lock()
+            .ok()
+            .as_deref()
+            .and_then(Option::as_ref)
+        {
+            observer(_what);
         }
     }
 
@@ -249,7 +276,13 @@ impl ClosingStore {
             ));
         }
         self.secrets
-            .save(PREPARED_FILE_NAME, &Secret::new(text.into_bytes()))
+            .save(PREPARED_FILE_NAME, &Secret::new(text.into_bytes()))?;
+        self.observe(if prepared.is_some() {
+            "preparation"
+        } else {
+            "preparation retired"
+        });
+        Ok(())
     }
 
     pub(crate) fn load(&self) -> Result<Option<ClosingIntent>, CoreError> {
@@ -319,10 +352,16 @@ impl ClosingStore {
         }
         self.secrets
             .save(FILE_NAME, &Secret::new(text.into_bytes()))?;
+        self.observe(if intent.is_some() {
+            "closing record"
+        } else {
+            "closing record cleared"
+        });
         #[cfg(test)]
-        if intent.is_some() {
-            injected(&self.faults.commit_lands)?;
-        }
+        injected(match intent {
+            Some(_) => &self.faults.commit_lands,
+            None => &self.faults.clear_commit_lands,
+        })?;
         Ok(())
     }
 }

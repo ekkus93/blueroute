@@ -1024,6 +1024,10 @@ where
             crate::closing::injected(&self.closing.faults.guard)?;
         }
         self.store.save(registry)?;
+        self.closing.observe(match role {
+            None => "guard",
+            Some(_) => "host role restored",
+        });
         #[cfg(test)]
         if role.is_none() {
             crate::closing::injected(&self.closing.faults.guard_lands)?;
@@ -1093,7 +1097,11 @@ where
                 // The preparation proves this node hosted the network: restore the role.
                 None => {
                     membership.role = Some(MembershipRole::Host);
-                    self.store.save(&registry).map_err(|error| {
+                    let saved = self.store.save(&registry);
+                    if saved.is_ok() {
+                        self.closing.observe("host role restored");
+                    }
+                    saved.map_err(|error| {
                         CoreError::with_diagnostic(
                             ErrorKind::PersistenceError,
                             "BlueRoute could not undo an interrupted leave; the network stays \
@@ -1198,7 +1206,11 @@ where
                 {
                     membership.set_peer_member(peer, false);
                 }
-                self.store.save(&registry)
+                self.store.save(&registry)?;
+                self.closing.observe("left");
+                #[cfg(test)]
+                crate::closing::injected(&self.closing.faults.final_lands)?;
+                Ok(())
             };
             if let Err(error) = steps.await {
                 return Err(self.cleanup_pending(&mut intent, error));
@@ -1560,6 +1572,8 @@ where
             }
 
             // Announce, bounded and best effort, while the PAN link is still up (P7-006).
+            // Not a write: the point from which clients may have been told (test observer).
+            self.closing.observe("announcing");
             if let Some(announcer) = self.announcer() {
                 announcer.begin(network);
                 let outcome = announcer.announce(network).await;

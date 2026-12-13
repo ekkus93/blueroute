@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted, CCR-R1-01 to CCR-R1-06 done 2026-12-13; all corrective acceptance open  
+**Status** · CCF-BASE accepted, CCR-R1-01 to CCR-R1-07 done 2026-12-13; all corrective acceptance open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -95,7 +95,7 @@ comparison, source SHA and fixture scope. Every subsequent task has an identifie
 - [x] **CCR-R1-06** Integrate removal, abort-remove, reinstall and purge with all new states.
   Classify preparation only with validated provenance, retain strict unresolved-role/client proof,
   protect unrelated state and define safe behavior for older maintenance readers.
-- [ ] **CCR-R1-07** Add deterministic production-store regressions for early guard write failure,
+- [x] **CCR-R1-07** Add deterministic production-store regressions for early guard write failure,
   commit failure, final save failure, record-clear failure, rename/sync ambiguity and crash/cancel
   boundaries. Assert files, client outcome, runtime starts/stops, ownership and public snapshots.
   Demonstrate failure of the key regression under the reviewed ordering.
@@ -305,7 +305,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | Work | Candidate / correction | Sensitive regression or comparison | Validation / qualification | Remaining acceptance |
 | --- | --- | --- | --- | --- |
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
-| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code | Software only | CCR-R1-07, CCR-R1-08 and parent acceptance |
+| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back | Software only | CCR-R1-08 and parent acceptance |
 | CCR-R2 | Pending | Pending | Pending | CCR-R2-01 through -04 and parent acceptance |
 | CCR-R3 | Pending | Pending | Pending | CCR-R3-01 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
@@ -690,3 +690,58 @@ the daemon never writes `member`/`none`, which stopped being true at CCR-R1-03.
   or closing intent would resolve.
 
 **Checks.** Negative control: without the preparation read, all 3 new tests fail. `tmp/fullcheck.sh`, the five private-bus tests it omits and `packaging/debian/test-maintainer-lifecycle.sh`: all 34 steps passed.
+
+### CCR-R1-07: crash and fault matrix (2026-12-13)
+
+**Source.** `301b045` plus this change; tests and test-only hooks only. Requirement CF-DOWN-02 and
+CF-DOWN-08; design sections 3, 4 and 7.
+
+**Crash boundaries.** The closing store has a test-only write observer. It is called after every
+durable write of a leave: preparation, guard, closing record, the record's clear, retiring the
+preparation, the host role restored by a rollback, and the `NotMember` save. It is also called
+at the point just before the announcement, after which clients may have been told. Each
+scenario runs a real leave with a real pinned client, copies the state directory after every
+write, and then, from each copy:
+- runs the `af56171` restore logic (startup, then tick) on a second copy;
+- runs the current daemon's startup on the copy itself.
+
+The invariant checked at every boundary:
+- If clients may have been told, or a closing record is on disk, neither daemon starts or
+  reasserts the host and the membership ends `NotMember`.
+- Otherwise the current daemon hosts again with role `host`.
+- Either way no record is left, and `closing_status` and `unresolved_leave` are empty.
+
+The five scenarios, with the writes each one makes:
+
+| Scenario | Writes, in order | Client told |
+| --- | --- | --- |
+| Completed leave | preparation, guard, closing record, preparation retired, left, closing record cleared | Yes |
+| Teardown fails | preparation, guard, closing record, preparation retired, closing record (attempt) | Yes |
+| Final save lands, then errors | preparation, guard, closing record, preparation retired, left, closing record (attempt) | Yes |
+| Commit write fails | preparation, guard, closing record cleared, host role restored, preparation retired | No |
+| Guard lands, then errors | preparation, guard, host role restored, preparation retired | No |
+
+A rename that lands and then fails is the same on disk as a crash just after that write, so the
+snapshots cover both sides of every write. Earlier tasks cover cancellation: before the commit
+(CCR-R1-04) and after it (C-02).
+
+**Faults that land before their error.** Two new test-only faults:
+- The final `NotMember` save lands, then errors: pending, the record kept, health Degraded; the
+  tick then finishes, health is Healthy, the network is not current, and the host never starts.
+- Clearing the closing record lands, then errors: recording the attempt writes the record again,
+  so the disk agrees with the pending report (`NotMember` beside a record, which nothing hosts);
+  the tick finishes it. I had expected this case to leave status showing a closure whose record
+  was gone. It does not, because of that rewrite.
+
+Earlier tasks already cover early guard failure, commit failure, record-clear failure and the
+commit and guard writes that land first.
+
+**The key regression under the reviewed ordering.** With the checked guard removed from before
+the commit and the reviewed best-effort role write after it put back into the current code, 11
+tests fail. They include three crash-matrix scenarios, each failing with "after "closing record"
+(told: false): the older daemon hosted a closed network", and the CCF-BASE expectation. On
+`b1dd4f9` itself (the `b5d7b41` ordering) that expectation was recorded failing in the
+[CCF-BASE journal](#ccf-base-baseline-and-reproductions-2026-12-13). It was not rebuilt from a
+separate worktree here, because the disk is 98% full.
+
+**Checks.** `tmp/fullcheck.sh` plus the five private-bus tests it omits: all 33 steps passed.

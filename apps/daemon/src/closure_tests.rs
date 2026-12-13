@@ -555,9 +555,14 @@ impl Harness {
 
     /// A daemon restart: new operations and a fresh runtime over the same durable state.
     pub(crate) fn restart(&self) -> (Arc<HostOperations>, FakeRuntime) {
+        self.restart_in(&self.host_dir)
+    }
+
+    /// A daemon restart over the durable state in `dir` (a copy of the host's state directory).
+    pub(crate) fn restart_in(&self, dir: &std::path::Path) -> (Arc<HostOperations>, FakeRuntime) {
         let runtime = FakeRuntime::default();
         let operations = Arc::new(SingleStarNetworkOperations::with_runtime_and_generator(
-            NetworkMembershipStore::new(self.host_dir.join("memberships-v1")),
+            NetworkMembershipStore::new(dir.join("memberships-v1")),
             DaemonConfig::default(),
             self.capabilities.clone(),
             runtime.clone(),
@@ -643,11 +648,16 @@ impl Harness {
     /// state: its startup and then its maintenance tick, each on a fresh restart. Returns the
     /// host starts and reasserts they made.
     pub(crate) fn older_daemon_restores(&self) -> (usize, usize) {
+        self.older_daemon_restores_in(&self.host_dir)
+    }
+
+    /// As `older_daemon_restores`, over the durable state in `dir`.
+    pub(crate) fn older_daemon_restores_in(&self, dir: &std::path::Path) -> (usize, usize) {
         use crate::single_star::af56171_restore;
-        let (operations, runtime) = self.restart();
+        let (operations, runtime) = self.restart_in(dir);
         let _ = futures_lite::future::block_on(af56171_restore::reconcile_on_startup(&*operations));
         let starts = runtime.0.starts.load(Ordering::SeqCst);
-        let (operations, runtime) = self.restart();
+        let (operations, runtime) = self.restart_in(dir);
         let _ = futures_lite::future::block_on(af56171_restore::reconcile_running(&*operations));
         (starts, runtime.0.reasserts.load(Ordering::SeqCst))
     }
@@ -1570,6 +1580,8 @@ fn heal(faults: &crate::closing::SaveFaults) {
         &faults.clear_commit,
         &faults.guard,
         &faults.guard_lands,
+        &faults.final_lands,
+        &faults.clear_commit_lands,
     ] {
         fault.store(false, Ordering::SeqCst);
     }
@@ -2247,4 +2259,258 @@ fn unreadable_closing_records_fail_closed_and_are_kept() {
         assert!(unresolved.reason.contains("closing record cannot be read"));
         assert_eq!(harness.role(), Some(MembershipRole::Host));
     }
+}
+
+// CCR-R1-07: the regression matrix over the production stores. A crash is simulated by copying
+// the state directory after every durable write of a leave (the test observer in the closing
+// store) and starting both daemons from each copy: whatever the boundary, a network whose
+// clients may have been told is never hosted again, and one that was not committed is hosted
+// again with nothing left over. Faults that land before their error are covered after it.
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o700)).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// The durable state after one write, and whether clients may have been told by then.
+struct Snapshot {
+    after: &'static str,
+    dir: PathBuf,
+    told: bool,
+}
+
+fn record_snapshots(harness: &Harness, root: PathBuf) -> Arc<Mutex<Vec<Snapshot>>> {
+    let snapshots = Arc::new(Mutex::new(Vec::<Snapshot>::new()));
+    let told = Arc::new(AtomicBool::new(false));
+    let (list, host_dir) = (snapshots.clone(), harness.host_dir.clone());
+    *harness
+        .operations
+        .closing_store_for_tests()
+        .observer
+        .lock()
+        .unwrap() = Some(Box::new(move |what| {
+        if what == "announcing" {
+            told.store(true, Ordering::SeqCst);
+            return;
+        }
+        let mut list = list.lock().unwrap();
+        let dir = root.join(list.len().to_string());
+        copy_dir(&host_dir, &dir);
+        list.push(Snapshot {
+            after: what,
+            dir,
+            told: told.load(Ordering::SeqCst),
+        });
+    }));
+    snapshots
+}
+
+/// Start the older daemon and the current daemon from a snapshot and check the invariant.
+fn check_snapshot(harness: &Harness, snapshot: &Snapshot) {
+    let context = format!("after {:?} (told: {})", snapshot.after, snapshot.told);
+    let older = snapshot.dir.with_extension("older");
+    copy_dir(&snapshot.dir, &older);
+    let (older_starts, older_reasserts) = harness.older_daemon_restores_in(&older);
+    let records =
+        crate::closing::ClosingStore::new(snapshot.dir.join(crate::closing::CLOSING_DIRECTORY));
+    let committed = records.load().unwrap().is_some();
+    let (operations, runtime) = harness.restart_in(&snapshot.dir);
+    futures_lite::future::block_on(operations.reconcile_on_startup())
+        .unwrap_or_else(|error| panic!("{context}: startup failed: {error}"));
+    let registry = NetworkMembershipStore::new(snapshot.dir.join("memberships-v1"))
+        .load()
+        .unwrap();
+    let membership = registry.network(&network()).unwrap();
+    let starts = runtime.0.starts.load(Ordering::SeqCst);
+    if snapshot.told || committed {
+        assert_eq!(
+            starts, 0,
+            "{context}: the current daemon hosted a closed network"
+        );
+        assert_eq!(
+            (older_starts, older_reasserts),
+            (0, 0),
+            "{context}: the older daemon hosted a closed network"
+        );
+        assert_eq!(membership.state, MembershipState::NotMember, "{context}");
+    } else {
+        assert_eq!(
+            starts, 1,
+            "{context}: an uncommitted leave was not rolled back"
+        );
+        assert_eq!(membership.role, Some(MembershipRole::Host), "{context}");
+        assert_eq!(membership.state, MembershipState::Member, "{context}");
+    }
+    assert!(records.load().unwrap().is_none(), "{context}");
+    assert_eq!(records.load_prepared().unwrap(), None, "{context}");
+    assert_eq!(operations.closing_status(), None, "{context}");
+    assert_eq!(operations.unresolved_leave(), None, "{context}");
+}
+
+/// Run one leave scenario, snapshotting every write; return the writes in order.
+fn crash_matrix(arrange: impl FnOnce(&Harness), expect_told: bool) -> Vec<&'static str> {
+    let harness = Harness::with_client();
+    let root = tempfile::Builder::new()
+        .prefix("blueroute-ccr-r1-07-")
+        .tempdir()
+        .unwrap();
+    let snapshots = record_snapshots(&harness, root.path().to_owned());
+    arrange(&harness);
+    let _ = harness.leave();
+    *harness
+        .operations
+        .closing_store_for_tests()
+        .observer
+        .lock()
+        .unwrap() = None;
+    assert_eq!(harness.wait_client_terminal(5), expect_told);
+    let snapshots = snapshots.lock().unwrap();
+    for snapshot in snapshots.iter() {
+        check_snapshot(&harness, snapshot);
+    }
+    snapshots.iter().map(|snapshot| snapshot.after).collect()
+}
+
+#[test]
+fn a_crash_after_any_write_of_a_completed_leave_never_hosts_it_again() {
+    let writes = crash_matrix(|_| {}, true);
+    assert_eq!(
+        writes,
+        [
+            "preparation",
+            "guard",
+            "closing record",
+            "preparation retired",
+            "left",
+            "closing record cleared"
+        ]
+    );
+}
+
+#[test]
+fn a_crash_after_any_write_of_a_leave_with_failed_teardown_never_hosts_it_again() {
+    let writes = crash_matrix(
+        |harness| *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck()),
+        true,
+    );
+    assert_eq!(
+        writes,
+        [
+            "preparation",
+            "guard",
+            "closing record",
+            "preparation retired",
+            "closing record"
+        ]
+    );
+}
+
+#[test]
+fn a_crash_after_any_write_of_a_leave_with_a_failed_final_save_never_hosts_it_again() {
+    let writes = crash_matrix(|harness| set(&harness.faults().final_lands), true);
+    assert_eq!(
+        writes,
+        [
+            "preparation",
+            "guard",
+            "closing record",
+            "preparation retired",
+            "left",
+            "closing record"
+        ]
+    );
+}
+
+#[test]
+fn a_crash_after_any_write_of_a_refused_commit_hosts_again_and_tells_nobody() {
+    let writes = crash_matrix(|harness| set(&harness.faults().commit), false);
+    assert_eq!(
+        writes,
+        [
+            "preparation",
+            "guard",
+            "closing record cleared",
+            "host role restored",
+            "preparation retired"
+        ]
+    );
+}
+
+#[test]
+fn a_crash_after_any_write_of_a_refused_guard_hosts_again_and_tells_nobody() {
+    let writes = crash_matrix(|harness| set(&harness.faults().guard_lands), false);
+    assert_eq!(
+        writes,
+        [
+            "preparation",
+            "guard",
+            "host role restored",
+            "preparation retired"
+        ]
+    );
+}
+
+/// The final `NotMember` save landed and then reported an error: the leave is pending, the
+/// record stays, and the tick clears it; status follows and the host is never started.
+#[test]
+fn a_final_save_that_landed_before_its_error_is_finished_by_the_tick() {
+    let harness = Harness::with_client();
+    set(&harness.faults().final_lands);
+    assert!(is_pending(&harness.leave().unwrap_err()));
+    assert!(harness.wait_client_terminal(5));
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(harness.intent_on_disk().is_some());
+    harness.service.sync_closure();
+    assert_eq!(
+        harness.service.status_snapshot().unwrap().health,
+        HealthLevel::Degraded
+    );
+    heal(harness.faults());
+    harness.operations.expire_closing_backoff_for_tests();
+    futures_lite::future::block_on(harness.operations.reconcile_running()).unwrap();
+    harness.service.sync_closure();
+    let status = harness.service.status_snapshot().unwrap();
+    assert_eq!(status.health, HealthLevel::Healthy);
+    assert_eq!(status.current_network, None);
+    assert!(harness.intent_on_disk().is_none());
+    assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.runtime.0.reasserts.load(Ordering::SeqCst), 0);
+}
+
+/// Clearing the closing record landed and then reported an error. The leave reports pending,
+/// and recording that attempt writes the record again, so the disk agrees with the report
+/// (`NotMember` beside a closing record, which nothing hosts). The next check clears it, and
+/// status stops showing the closure.
+#[test]
+fn a_record_clear_that_landed_before_its_error_is_rewritten_and_finished_by_the_tick() {
+    let harness = Harness::with_client();
+    set(&harness.faults().clear_commit_lands);
+    assert!(is_pending(&harness.leave().unwrap_err()));
+    assert!(harness.wait_client_terminal(5));
+    assert!(
+        harness
+            .intent_on_disk()
+            .is_some_and(|intent| intent.attempts == 1)
+    );
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(harness.operations.closing_status().is_some());
+    heal(harness.faults());
+    harness.operations.expire_closing_backoff_for_tests();
+    futures_lite::future::block_on(harness.operations.reconcile_running()).unwrap();
+    assert_eq!(harness.operations.closing_status(), None);
+    harness.service.sync_closure();
+    let status = harness.service.status_snapshot().unwrap();
+    assert_eq!(status.health, HealthLevel::Healthy);
+    assert_eq!(status.current_network, None);
+    assert_eq!(harness.runtime.0.reasserts.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.older_daemon_restores(), (0, 0));
 }
