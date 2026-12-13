@@ -148,6 +148,36 @@ and C-02 at their fix revisions.
   commit messages. The mutation outputs are summarised under
   [Regression-sensitivity outputs](#regression-sensitivity-outputs).
 
+## CCR-INTEGRATION-03 retained regressions
+
+Each guarantee and the tests that hold it. All run in the CCR-VALIDATE candidate run.
+
+| Guarantee | Tests |
+| --- | --- |
+| BR-01 TUI trailing reads (`a803616`) | `apps/tui/src/app.rs`: `a_signal_during_a_read_causes_one_trailing_read`, `a_burst_of_signals_coalesces_into_one_trailing_read`, `a_finished_request_during_a_read_also_gets_a_trailing_read` |
+| BR-04 complete-token redaction (`9d499ec`) | `support_bundle.rs`: `a_name_that_is_an_identifier_prefix_cannot_leave_a_suffix_visible`, `names_that_match_key_or_mac_prefixes_cannot_leave_a_suffix_visible`, `a_name_inside_ordinary_text_is_still_replaced_beside_identifiers` |
+| BR-02 bridge re-observation (`1363700`) | `client_leave.rs`: `a_replaced_foreign_bridge_gets_no_client_disconnect` |
+| BR-06 strict client leave and the missing-device/no-adapter decision | `client_leave.rs`: the `br_06_*` tests and `with_no_host_record_and_no_adapter_at_all_leave_completes` |
+| Owner-bound commands (CR-F8) | `blueroute-client` private-bus suites `owner_race`, `event_owner_race`, `ownership_period`, `owner_watch` |
+| Watcher progress (CR-F1, FU-01, FU-05) | `state_events` (`cr_f1_*`), `publisher_progress` (`fu_01_*`, `fu_05_*`), desktop `watch_integration`/`watch_handover`, TUI `tui_watcher_*` |
+| Pin and channel binding | `control_tls_allowlist_regressions` (`cross_network_pin_and_self_identity_fail_closed`); `approved_transport.rs` (`derived_inbound_pins_refuse_trust_only_and_wrong_network_before_tls`, `corrupted_durable_peer_pins_fail_closed_before_tls_in_both_directions`); protocol `wrong_peer_network_exporter_and_handshake_replay_fail_closed`, `mismatched_network_node_or_exporter_prevents_either_side_from_joining`; `session.rs` `authenticated_hello_runs_inside_the_verified_tls_channel` |
+| Revocation | `pinned_ingress.rs` (`revocation_blocks_next_frame_and_reapproval_cannot_revive_old_session` and two more), `approved_transport.rs` (`revoked_registered_peer_closes_socket_*`, `stale_revoked_pin_cannot_deny_a_different_approved_tls_peer`), `enrollment_transport.rs` (two), `attempt_socket.rs`, `outbound_control.rs` (two), `peer_trust.rs` |
+| A fault in one peer or network does not reach another generation | `registered_generation`, `registered_terminal_teardown` (`stale_cancel_does_not_close_replacement_tls_generation`), `generation_guard.rs`, `nap_control_admission.rs` (two), `approved_transport.rs` (`obsolete_registered_owner_cannot_deliver_frames_after_generation_replacement`), `attempt_socket.rs` (two); for C-02, `control_worker` `a_request_is_scoped_to_its_network_and_dropping_the_waiter_withdraws_it` and `closure_tests` `a_network_created_after_a_finished_closure_starts_clean` |
+
+## CCR-INTEGRATION-04 private-broker tests in CI
+
+Every source file with `#[ignore]` tests (26) is run by a CI step in `.github/workflows/ci.yml`,
+each under its own `dbus-run-session` (a private session bus). Tests that need the system bus
+re-run their own binary with `DBUS_SYSTEM_BUS_ADDRESS` set to that private bus, and a guard stops
+them outside that child. Stand-ins replace BlueZ, NetworkManager, logind and PolicyKit; stores are
+temporary directories; control sessions use mutual TLS on loopback. Failure injection: BlueZ
+registration rejection and service loss (C-01), runtime stop/start failures, an unwritable
+membership directory, a zero write budget and cancelled waits (C-02), and owner replacement,
+queue saturation and emission failure (client and watcher suites). The C-01 and C-02 steps were
+added in `33a99d3` and `fc324c3`. `deliberate_ci_failure_probe` runs only in the expected-failure
+gate, which checks that the test runner reports failures. The command for each suite is in
+`CLAUDE.md`.
+
 ## Regression-sensitivity outputs
 
 Each check below restored a reviewed defect or removed a guarded behaviour, ran the named tests,

@@ -79,7 +79,7 @@ These decisions are inputs to this work. They are recorded with rationale in the
 | C-01 | Advertisement recovery progresses after failed registration | CCR-BASE | [-] |
 | C-02 | Host closure and client recovery agree through failures | CCR-BASE and documented transaction design | [-] |
 | C-03 | Current documents and task inventories agree with code and decisions | CCR-BASE, then C-01/C-02 for final comparison | [x] |
-| CCR-INTEGRATION | Actual backend and service/client boundaries are exercised | Relevant C-01/C-02 implementation | [-] |
+| CCR-INTEGRATION | Actual backend and service/client boundaries are exercised | Relevant C-01/C-02 implementation | [x] |
 | CCR-VALIDATE | Exact candidate software and package validation | C-01/C-02, CCR-INTEGRATION and current documentation | [ ] |
 | CCR-QUALIFY | Scoped physical and installed-system evidence | Software candidate and designated isolated equipment | [ ] |
 | CCR-CLOSEOUT | Findings, requirements and original gates reconciled | Applicable tasks and recorded qualification outcomes | [ ] |
@@ -347,11 +347,17 @@ actual state. The next review can reproduce the findings without temporary revie
   `announced_then_ownership_refusal_must_not_strand_the_client` and
   `a_cancelled_leave_after_the_commit_is_finished_by_the_tick_and_never_restored`. Both pass on
   the fix. Outputs: [evidence record](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-integration-02-announce-first-order-restored-in-single_starrs-at-33a99d3).
-- [ ] **CCR-INTEGRATION-03** Recheck retained BR-01/BR-04, bridge ownership, strict client leave,
+- [x] **CCR-INTEGRATION-03** Recheck retained BR-01/BR-04, bridge ownership, strict client leave,
   owner-bound commands, watcher progress, pin/channel binding and revocation regressions.
   Verify faults in one peer or network do not corrupt another generation.
-- [ ] **CCR-INTEGRATION-04** Add explicit private-broker invocations to CI when tests are ignored
+  Evidence: [mapping](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-integration-03-retained-regressions).
+  Each retained guarantee has named regression tests in the ordinary or private-bus suites. All of
+  them pass in the CCR-VALIDATE run on the candidate.
+- [x] **CCR-INTEGRATION-04** Add explicit private-broker invocations to CI when tests are ignored
   by the ordinary suite. Document commands, isolation and failure-injection scope in evidence.
+  Evidence: [inventory](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-integration-04-private-broker-tests-in-ci):
+  all 26 source files with `#[ignore]` tests are invoked by a CI step (C-01 and C-02 steps added in
+  `33a99d3` and `fc324c3`); commands, isolation and failure injection listed there.
 
 **Acceptance.** The actual producer/consumer and backend boundaries fail under the restored
 defects and pass with the corrections. Fixture behavior matches the production failure contract.
@@ -514,7 +520,7 @@ results go in the evidence record named at the top; each row links to its sectio
 | C-01 | `3e578b9` (software, 2026-12-12) | `advertisement_lifecycle` private-bus test: 3 of 5 scenarios failed before the fix and again with it reverted; 6 of 6 pass with it; CI run 48984583103 passed. Daemon repair with real cleanup failures and Degraded-until-repaired health added in `bfd3800`; mutation check repeated (CCR-INTEGRATION-01). Repair entry point with the real backend on a private bus (`fc324c3`, C-01-04) | Adapter replug, repair without restart, discovery, join and traffic on the rig (CCR-QUALIFY-02, [record](BR-RIG-EVIDENCE-2026-12-12.md)); host pairing-window trust fix `f9b6bbc` | Qualification on the candidate |
 | C-02 | `d1544f6`, `8512c66` (software, 2026-12-12) | `closure_tests` (13): 3 regressions failed on the old ordering, 7 of 13 fail with it restored, all pass with the fix; CI run 48986977966 passed. Open: no dedicated write-failure or slow-reader fixture; a client admitted in the same worker iteration as `begin_closing` can miss the message (ordinary loss); desktop has no diagnostics line for the closing network; tests stand in for the worker's endpoint check | Successful committed leave passed on the rig, H and C on `8512c66` ([record](BR-RIG-EVIDENCE-2026-12-12.md#c-01-and-c-02-build-on-the-rig)); failed-teardown rerun pending (CCR-QUALIFY-03) | Private-bus test `33a99d3` (CCR-INTEGRATION-02 done). C-02-04/-07 gaps closed in `857235f`. Open: qualification |
 | C-03 | `c8ec46b` and the C-03-06 commit (2026-12-12) | C-03-01 to -07 done: closure vocabulary table, 0 broken links, 154/154 IDs, two status rows corrected, policy and TUI wording fixed | Preserve scoped earlier records | None |
-| CCR-INTEGRATION | `3e578b9`, `8512c66`, `33a99d3` | -01 and -02 done (restored defects detected for the stated reason); -03, -04 open | Applicable scenarios in CCR-QUALIFY | Boundary and regression acceptance |
+| CCR-INTEGRATION | `3e578b9`, `8512c66`, `33a99d3` | -01 to -04 done: restored defects detected for the stated reason; retained regressions mapped; every ignored suite in CI | Applicable scenarios in CCR-QUALIFY | Boundary and regression acceptance |
 | CCR-VALIDATE | Pending | Exact-revision checks, CI and package hashes | Applicable scenarios in CCR-QUALIFY | Software candidate acceptance |
 | CCR-QUALIFY | Pending | Software evidence referenced separately | Pending designated system/rig results | Recorded original and new qualification |
 | CCR-CLOSEOUT | Pending | Requirement and finding reconciliation | Record remaining original gates | Final review |
