@@ -568,6 +568,43 @@ impl Harness {
             .unwrap()
     }
 
+    fn closing_store(&self) -> crate::closing::ClosingStore {
+        crate::closing::ClosingStore::new(self.host_dir.join(crate::closing::CLOSING_DIRECTORY))
+    }
+
+    /// The leave's preparation record, read from disk (CCR-R1-02).
+    pub(crate) fn prepared_on_disk(&self) -> Option<crate::closing::PreparedLeave> {
+        self.closing_store().load_prepared().unwrap()
+    }
+
+    /// The durable state an interrupted leave leaves behind: a preparation for the network and
+    /// the membership role set to `role`, with no commit record.
+    pub(crate) fn seed_preparation(&self, role: Option<MembershipRole>) {
+        self.closing_store()
+            .save_prepared(Some(&crate::closing::PreparedLeave::new(network())))
+            .unwrap();
+        self.set_role(role);
+    }
+
+    pub(crate) fn set_role(&self, role: Option<MembershipRole>) {
+        let mut registry = self.store.load().unwrap();
+        registry.network_mut(&network()).unwrap().role = role;
+        self.store.save(&registry).unwrap();
+    }
+
+    pub(crate) fn role(&self) -> Option<MembershipRole> {
+        self.store
+            .load()
+            .unwrap()
+            .network(&network())
+            .and_then(|membership| membership.role)
+    }
+
+    /// Faults in the running daemon's closing store.
+    pub(crate) fn faults(&self) -> &crate::closing::SaveFaults {
+        &self.operations.closing_store_for_tests().faults
+    }
+
     pub(crate) fn membership_state(&self) -> Option<MembershipState> {
         self.store
             .load()
@@ -1510,4 +1547,242 @@ fn ccr_r2_a_failed_announcement_write_then_failed_cleanup_is_pending_with_nobody
     std::thread::sleep(Duration::from_millis(500));
     assert!(!harness.client_is_terminal());
     assert!(harness.intent_on_disk().is_some());
+}
+
+// CCR-R1-02: the leave's preparation record. It is written before anything changes the role
+// and retired once the commit record decides; without a commit record it is rolled back, so a
+// refused or interrupted leave leaves the network hosted, nobody told, and nothing closed.
+
+fn set(fault: &AtomicBool) {
+    fault.store(true, Ordering::SeqCst);
+}
+
+fn heal(faults: &crate::closing::SaveFaults) {
+    for fault in [&faults.commit, &faults.prepare, &faults.clear_prepared] {
+        fault.store(false, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn a_completed_leave_leaves_no_preparation_behind() {
+    let harness = Harness::host_only();
+    harness.leave().unwrap();
+    assert_eq!(harness.prepared_on_disk(), None);
+    assert!(harness.intent_on_disk().is_none());
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+}
+
+#[test]
+fn a_refused_preparation_write_changes_nothing_and_tells_nobody() {
+    let harness = Harness::with_client();
+    set(&harness.faults().prepare);
+    let error = harness.leave().unwrap_err();
+    assert!(!is_pending(&error), "{error}");
+    assert_client_unaffected(&harness);
+    assert!(harness.restorable_host() && harness.hosting());
+    assert_eq!(harness.runtime.0.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.prepared_on_disk(), None);
+    assert!(harness.intent_on_disk().is_none());
+    assert!(harness.operations.closing_status().is_none());
+}
+
+/// Outcome R1: the commit write fails, the preparation is retired, and the leave is refused
+/// exactly as a refusal before the preparation would be.
+#[test]
+fn a_refused_commit_rolls_the_preparation_back_and_tells_nobody() {
+    let harness = Harness::with_client();
+    set(&harness.faults().commit);
+    let error = harness.leave().unwrap_err();
+    assert!(!is_pending(&error), "{error}");
+    assert_client_unaffected(&harness);
+    assert!(harness.restorable_host() && harness.hosting());
+    assert_eq!(harness.runtime.0.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.prepared_on_disk(), None);
+    assert!(harness.intent_on_disk().is_none());
+    assert!(harness.operations.closing_status().is_none());
+    heal(harness.faults());
+    harness.leave().unwrap();
+    assert!(harness.wait_client_terminal(5));
+}
+
+/// Outcome R2: the commit write fails and so does retiring the preparation. The refusal says
+/// the leave did not happen; the record stays, proves nothing to close, and the tick retires
+/// it while hosting continues.
+#[test]
+fn a_preparation_that_cannot_be_retired_is_reported_and_the_tick_undoes_it() {
+    let harness = Harness::with_client();
+    set(&harness.faults().commit);
+    set(&harness.faults().clear_prepared);
+    let error = harness.leave().unwrap_err();
+    assert!(!is_pending(&error), "{error}");
+    assert!(error.to_string().contains("did not happen"), "{error}");
+    assert_client_unaffected(&harness);
+    assert!(harness.restorable_host() && harness.hosting());
+    assert_eq!(harness.runtime.0.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        harness.prepared_on_disk().map(|prepared| prepared.network),
+        Some(network())
+    );
+    assert!(harness.intent_on_disk().is_none());
+    // Nothing was committed, so the older daemon may host it: no client was told otherwise.
+    assert_eq!(harness.older_daemon_restores(), (1, 1));
+    // While it cannot be retired, the tick keeps hosting and keeps the record, and reports it
+    // so health stays Degraded.
+    assert!(futures_lite::future::block_on(harness.operations.reconcile_running()).is_err());
+    assert_eq!(harness.runtime.0.reasserts.load(Ordering::SeqCst), 1);
+    assert!(harness.prepared_on_disk().is_some());
+    heal(harness.faults());
+    futures_lite::future::block_on(harness.operations.reconcile_running()).unwrap();
+    assert_eq!(harness.prepared_on_disk(), None);
+    assert!(harness.restorable_host() && harness.hosting());
+    harness.leave().unwrap();
+    assert!(harness.wait_client_terminal(5));
+}
+
+/// Boundary B1: a crash after the preparation was written. The restart retires it and hosts.
+#[test]
+fn a_restart_after_the_preparation_hosts_again_and_retires_it() {
+    let harness = Harness::host_only();
+    harness.seed_preparation(Some(MembershipRole::Host));
+    let (operations, runtime) = harness.restart();
+    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.prepared_on_disk(), None);
+    assert_eq!(harness.role(), Some(MembershipRole::Host));
+}
+
+/// Boundary B2: the preparation and a suppressed role, with no commit. The preparation proves
+/// the provenance, so startup restores the role and hosts; it never closes the network.
+#[test]
+fn a_restart_after_the_role_was_suppressed_rolls_back_to_hosting() {
+    let harness = Harness::host_only();
+    harness.seed_preparation(None);
+    assert!(!harness.restorable_host());
+    let (operations, runtime) = harness.restart();
+    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(runtime.0.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.role(), Some(MembershipRole::Host));
+    assert_eq!(harness.membership_state(), Some(MembershipState::Member));
+    assert_eq!(harness.prepared_on_disk(), None);
+    assert!(harness.intent_on_disk().is_none());
+}
+
+/// A rollback that cannot be saved hosts nothing and keeps the proof; the tick finishes it.
+#[test]
+fn a_rollback_that_cannot_be_saved_keeps_the_proof_and_the_tick_retries_it() {
+    let harness = Harness::host_only();
+    harness.seed_preparation(None);
+    let (operations, runtime) = harness.restart();
+    std::fs::set_permissions(&harness.host_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let error = futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::PersistenceError, "{error}");
+    assert!(futures_lite::future::block_on(operations.reconcile_running()).is_err());
+    assert!(futures_lite::future::block_on(operations.leave_network()).is_err());
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.0.reasserts.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.0.stops.load(Ordering::SeqCst), 0);
+    harness.repair_membership_save();
+    assert!(harness.prepared_on_disk().is_some());
+    assert_eq!(harness.role(), None);
+    futures_lite::future::block_on(operations.reconcile_running()).unwrap();
+    assert_eq!(runtime.0.reasserts.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.role(), Some(MembershipRole::Host));
+    assert_eq!(harness.prepared_on_disk(), None);
+}
+
+/// A preparation naming a network this node joined as a client acquires no host authority.
+#[test]
+fn a_preparation_for_a_client_network_is_refused_and_kept() {
+    let harness = Harness::host_only();
+    harness.seed_preparation(Some(MembershipRole::Client));
+    let (operations, runtime) = harness.restart();
+    let error = futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidState, "{error}");
+    assert!(futures_lite::future::block_on(operations.reconcile_running()).is_err());
+    assert!(futures_lite::future::block_on(operations.leave_network()).is_err());
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.0.reasserts.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.0.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.role(), Some(MembershipRole::Client));
+    assert!(harness.prepared_on_disk().is_some());
+}
+
+/// A preparation for a network already left is stale: it is retired and grants nothing. Until
+/// then a new network is refused.
+#[test]
+fn a_stale_preparation_is_retired_and_grants_nothing() {
+    let harness = Harness::host_only();
+    harness.leave().unwrap();
+    harness
+        .closing_store()
+        .save_prepared(Some(&crate::closing::PreparedLeave::new(network())))
+        .unwrap();
+    let name = || DisplayName::new("Next").unwrap();
+    assert!(futures_lite::future::block_on(harness.operations.create_network(name())).is_err());
+    let (operations, runtime) = harness.restart();
+    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.prepared_on_disk(), None);
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    futures_lite::future::block_on(operations.create_network(name())).unwrap();
+}
+
+/// An invalid preparation stops restore, reassert and leave, and is kept byte for byte.
+#[test]
+fn an_invalid_preparation_fails_closed_and_is_kept() {
+    let harness = Harness::host_only();
+    let path = harness
+        .host_dir
+        .join(crate::closing::CLOSING_DIRECTORY)
+        .join("leave-prepared-v1");
+    let body = b"BLUEROUTE_LEAVE_PREPARED_V9\nfrom a later version\n";
+    std::fs::write(&path, body).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let (operations, runtime) = harness.restart();
+    assert!(futures_lite::future::block_on(operations.reconcile_on_startup()).is_err());
+    assert!(futures_lite::future::block_on(operations.reconcile_running()).is_err());
+    assert!(futures_lite::future::block_on(operations.leave_network()).is_err());
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.0.reasserts.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.0.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(std::fs::read(&path).unwrap(), body);
+    assert!(harness.restorable_host());
+}
+
+/// A preparation left beside a commit record changes nothing: the commit decides, and the
+/// cleanup retires the preparation before the commit record, never hosting again.
+#[test]
+fn a_preparation_left_beside_the_commit_is_retired_by_the_cleanup() {
+    let harness = Harness::with_client();
+    set(&harness.faults().clear_prepared);
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    let error = harness.leave().unwrap_err();
+    assert!(is_pending(&error), "{error}");
+    assert!(harness.wait_client_terminal(5));
+    assert!(harness.prepared_on_disk().is_some());
+    assert!(harness.intent_on_disk().is_some());
+    let (operations, runtime) = harness.restart();
+    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.prepared_on_disk(), None);
+    assert!(harness.intent_on_disk().is_none());
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+}
+
+/// Boundary B1 with a record that cannot be retired: startup still hosts, and reports the
+/// record so health stays Degraded until a later check retires it.
+#[test]
+fn a_restart_hosts_even_when_the_preparation_cannot_be_retired_yet() {
+    let harness = Harness::host_only();
+    harness.seed_preparation(Some(MembershipRole::Host));
+    let (operations, runtime) = harness.restart();
+    set(&operations.closing_store_for_tests().faults.clear_prepared);
+    let error = futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::PersistenceError, "{error}");
+    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 1);
+    assert!(harness.prepared_on_disk().is_some());
+    heal(&operations.closing_store_for_tests().faults);
+    futures_lite::future::block_on(operations.reconcile_running()).unwrap();
+    assert_eq!(harness.prepared_on_disk(), None);
 }

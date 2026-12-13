@@ -9,7 +9,12 @@
 //! The intent lives beside the membership file in its own owner-only record, modelled on
 //! `pending-join-v1`, so the v3 membership schema is unchanged. It is scoped to one `NetworkId`.
 //! An empty body means no intent.
+//!
+//! The same directory holds the leave's preparation record (`leave-prepared-v1`, CCR-R1): the
+//! durable proof, written before anything suppresses the membership role, that this node hosted
+//! the network it is about to close. See `docs/CCR-R1-DURABLE-CLOSURE-DESIGN.md`.
 
+use std::fs::File;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -24,6 +29,19 @@ const FILE_NAME: &str = "closing-host-v1";
 const HEADER: &str = "BLUEROUTE_CLOSING_HOST_V1";
 const MAX_BYTES: usize = 1024;
 const MAX_ERROR_CHARS: usize = 200;
+const PREPARED_FILE_NAME: &str = "leave-prepared-v1";
+const PREPARED_HEADER: &str = "BLUEROUTE_LEAVE_PREPARED_V1";
+const PREPARED_MAX_BYTES: usize = 512;
+/// The only prior role a preparation records: a leave is prepared only by a host.
+const PREPARED_PRIOR_ROLE: &str = "host";
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
 
 /// The committed decision to close one hosted network.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -38,14 +56,9 @@ pub(crate) struct ClosingIntent {
 
 impl ClosingIntent {
     pub(crate) fn new(network: NetworkId) -> Self {
-        let committed_unix_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| {
-                u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-            });
         Self {
             network,
-            committed_unix_ms,
+            committed_unix_ms: now_unix_ms(),
             attempts: 0,
             last_error: None,
         }
@@ -90,15 +103,145 @@ pub(crate) trait ClosureAnnouncer: Send + Sync {
     fn finished(&self, network: NetworkId);
 }
 
+/// A prepared, not yet committed, host leave (CCR-R1 design, section 3): this node hosted
+/// `network` when the leave began. With no commit record beside it, it means the leave was
+/// interrupted or refused and is rolled back; it never authorizes closing anything.
+///
+/// Format: header `BLUEROUTE_LEAVE_PREPARED_V1`, then at most one line `<network>\thost\t<ms>`.
+/// The header alone means no preparation, which is how the record is retired. Anything else
+/// (another version, another role, a zero network, extra fields or lines, more than 512 bytes)
+/// is invalid: it is refused and kept, never rewritten.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PreparedLeave {
+    pub(crate) network: NetworkId,
+    pub(crate) prepared_unix_ms: u64,
+}
+
+impl PreparedLeave {
+    pub(crate) fn new(network: NetworkId) -> Self {
+        Self {
+            network,
+            prepared_unix_ms: now_unix_ms(),
+        }
+    }
+}
+
+/// Test-only faults: the next saves of a kind fail without touching the file while set.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct SaveFaults {
+    /// Writing a commit record.
+    pub(crate) commit: std::sync::atomic::AtomicBool,
+    /// Writing a preparation record.
+    pub(crate) prepare: std::sync::atomic::AtomicBool,
+    /// Retiring a preparation record.
+    pub(crate) clear_prepared: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(test)]
+fn injected(fault: &std::sync::atomic::AtomicBool) -> Result<(), CoreError> {
+    if fault.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(CoreError::new(
+            ErrorKind::PersistenceError,
+            "injected closing-store fault",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) struct ClosingStore {
     secrets: SecretFileStore,
+    #[cfg(test)]
+    pub(crate) faults: SaveFaults,
 }
 
 impl ClosingStore {
     pub(crate) fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
             secrets: SecretFileStore::new(directory),
+            #[cfg(test)]
+            faults: SaveFaults::default(),
         }
+    }
+
+    /// Make the owner-only record directory exist durably: create it if absent, then `fsync`
+    /// the state directory that holds it, so a crash cannot lose the directory entry together
+    /// with the records written into it.
+    pub(crate) fn make_durable(&self) -> Result<(), CoreError> {
+        // Loading creates the directory (owner-only) when it is absent.
+        self.secrets.load(PREPARED_FILE_NAME)?;
+        let parent = self
+            .secrets
+            .directory()
+            .parent()
+            .ok_or_else(|| invalid("closing record directory has no parent"))?;
+        File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|error| {
+                CoreError::with_diagnostic(
+                    ErrorKind::PersistenceError,
+                    "failed to sync the BlueRoute state directory",
+                    error.to_string(),
+                )
+            })
+    }
+
+    pub(crate) fn load_prepared(&self) -> Result<Option<PreparedLeave>, CoreError> {
+        let Some(bytes) = self.secrets.load(PREPARED_FILE_NAME)? else {
+            return Ok(None);
+        };
+        if bytes.expose().len() > PREPARED_MAX_BYTES {
+            return Err(invalid("leave preparation record exceeds size limit"));
+        }
+        let document = std::str::from_utf8(bytes.expose())
+            .map_err(|_| invalid("leave preparation record is not valid UTF-8"))?;
+        let mut lines = document.lines();
+        if lines.next() != Some(PREPARED_HEADER) {
+            return Err(invalid(
+                "missing or unsupported leave preparation record version",
+            ));
+        }
+        let Some(record) = lines.next() else {
+            return Ok(None);
+        };
+        if lines.next().is_some() {
+            return Err(invalid("leave preparation holds more than one record"));
+        }
+        let mut fields = record.split('\t');
+        let network = parse_network(fields.next(), "leave preparation")?;
+        if fields.next() != Some(PREPARED_PRIOR_ROLE) {
+            return Err(invalid("leave preparation does not record a host role"));
+        }
+        let prepared_unix_ms = fields
+            .next()
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(|| invalid("invalid leave preparation time"))?;
+        if fields.next().is_some() {
+            return Err(invalid("unexpected leave preparation fields"));
+        }
+        Ok(Some(PreparedLeave {
+            network,
+            prepared_unix_ms,
+        }))
+    }
+
+    /// Write a preparation, or retire it with `None`. Never called over an invalid record.
+    pub(crate) fn save_prepared(&self, prepared: Option<&PreparedLeave>) -> Result<(), CoreError> {
+        #[cfg(test)]
+        injected(match prepared {
+            Some(_) => &self.faults.prepare,
+            None => &self.faults.clear_prepared,
+        })?;
+        let mut text = String::from(PREPARED_HEADER);
+        text.push('\n');
+        if let Some(prepared) = prepared {
+            text.push_str(&format!(
+                "{}\t{PREPARED_PRIOR_ROLE}\t{}\n",
+                prepared.network, prepared.prepared_unix_ms
+            ));
+        }
+        self.secrets
+            .save(PREPARED_FILE_NAME, &Secret::new(text.into_bytes()))
     }
 
     pub(crate) fn load(&self) -> Result<Option<ClosingIntent>, CoreError> {
@@ -121,14 +264,7 @@ impl ClosingStore {
             return Err(invalid("closing record holds more than one record"));
         }
         let mut fields = record.split('\t');
-        let network: NetworkId = fields
-            .next()
-            .ok_or_else(|| invalid("missing closing network identity"))?
-            .parse()
-            .map_err(|_| invalid("invalid closing network identity"))?;
-        if network == NetworkId::from_bytes([0; 16]) {
-            return Err(invalid("closing record has a zero network identity"));
-        }
+        let network = parse_network(fields.next(), "closing record")?;
         let committed_unix_ms = fields
             .next()
             .and_then(|value| value.parse().ok())
@@ -153,6 +289,10 @@ impl ClosingStore {
     }
 
     pub(crate) fn save(&self, intent: Option<&ClosingIntent>) -> Result<(), CoreError> {
+        #[cfg(test)]
+        if intent.is_some() {
+            injected(&self.faults.commit)?;
+        }
         let mut text = String::from(HEADER);
         text.push('\n');
         if let Some(intent) = intent {
@@ -171,6 +311,22 @@ impl ClosingStore {
         self.secrets
             .save(FILE_NAME, &Secret::new(text.into_bytes()))
     }
+}
+
+fn parse_network(field: Option<&str>, record: &str) -> Result<NetworkId, CoreError> {
+    let network: NetworkId = field.and_then(|value| value.parse().ok()).ok_or_else(|| {
+        CoreError::new(
+            ErrorKind::PersistenceError,
+            format!("invalid {record} network identity"),
+        )
+    })?;
+    if network == NetworkId::from_bytes([0; 16]) {
+        return Err(CoreError::new(
+            ErrorKind::PersistenceError,
+            format!("{record} has a zero network identity"),
+        ));
+    }
+    Ok(network)
 }
 
 fn invalid(message: &'static str) -> CoreError {
@@ -231,6 +387,61 @@ mod tests {
                 .unwrap();
             assert!(store.load().is_err(), "accepted {body:?}");
         }
+    }
+
+    #[test]
+    fn a_preparation_round_trips_beside_an_intent_and_retiring_it_leaves_none() {
+        let (_dir, store) = store();
+        assert_eq!(store.load_prepared().unwrap(), None);
+        store.make_durable().unwrap();
+        let prepared = PreparedLeave::new(NetworkId::from_bytes([3; 16]));
+        store.save_prepared(Some(&prepared)).unwrap();
+        let intent = ClosingIntent::new(NetworkId::from_bytes([3; 16]));
+        store.save(Some(&intent)).unwrap();
+        assert_eq!(store.load_prepared().unwrap(), Some(prepared));
+        assert_eq!(store.load().unwrap(), Some(intent));
+        store.save_prepared(None).unwrap();
+        assert_eq!(store.load_prepared().unwrap(), None);
+        assert!(store.load().unwrap().is_some());
+    }
+
+    #[test]
+    fn malformed_preparations_are_refused_rather_than_ignored() {
+        let (dir, store) = store();
+        let secrets = SecretFileStore::new(dir.path().join("closing"));
+        let id = NetworkId::from_bytes([1; 16]);
+        for body in [
+            "BLUEROUTE_LEAVE_PREPARED_V2\n".to_owned(),
+            format!("{HEADER}\n{id}\t1\t0\t\n"),
+            format!("{PREPARED_HEADER}\nnot-a-network\thost\t1\n"),
+            format!("{PREPARED_HEADER}\n{id}\tclient\t1\n"),
+            format!("{PREPARED_HEADER}\n{id}\t\t1\n"),
+            format!("{PREPARED_HEADER}\n{id}\thost\tx\n"),
+            format!("{PREPARED_HEADER}\n{id}\thost\n"),
+            format!("{PREPARED_HEADER}\n{id}\thost\t1\textra\n"),
+            format!("{PREPARED_HEADER}\n{id}\thost\t1\n{id}\thost\t1\n"),
+            format!(
+                "{PREPARED_HEADER}\n{}\thost\t1\n",
+                NetworkId::from_bytes([0; 16])
+            ),
+            format!(
+                "{PREPARED_HEADER}\n{id}\thost\t1\n{}",
+                " ".repeat(PREPARED_MAX_BYTES)
+            ),
+        ] {
+            secrets
+                .save(PREPARED_FILE_NAME, &Secret::new(body.clone().into_bytes()))
+                .unwrap();
+            assert!(store.load_prepared().is_err(), "accepted {body:?}");
+        }
+        // A preparation never stands in for the commit record, nor the reverse.
+        secrets
+            .save(
+                FILE_NAME,
+                &Secret::new(format!("{PREPARED_HEADER}\n{id}\thost\t1\n").into_bytes()),
+            )
+            .unwrap();
+        assert!(store.load().is_err());
     }
 
     #[test]

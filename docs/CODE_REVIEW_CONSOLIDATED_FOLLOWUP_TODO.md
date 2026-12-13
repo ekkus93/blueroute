@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted and CCR-R1-01 done 2026-12-13; all corrective acceptance open  
+**Status** · CCF-BASE accepted, CCR-R1-01 and CCR-R1-02 done 2026-12-13; all corrective acceptance open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -77,7 +77,7 @@ comparison, source SHA and fixture scope. Every subsequent task has an identifie
   preparation, older-reader guard, commit, notification, teardown, final save, record retirement,
   cancellation and every restart/write boundary. Reconcile SPEC invariant 14 and the C-02 design.
   Prove how the chosen protocol preserves v3 compatibility, or explicitly resolve any proposed change.
-- [ ] **CCR-R1-02** Implement validated preparation/recovery if the chosen protocol needs it.
+- [x] **CCR-R1-02** Implement validated preparation/recovery if the chosen protocol needs it.
   Preserve host provenance before suppressing the role; recover interrupted preparation and
   rollback failure without fabricating host ownership, announcing closure or hiding unresolved state.
   Bound/validate new records and define their exact version/retirement behavior.
@@ -305,7 +305,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | Work | Candidate / correction | Sensitive regression or comparison | Validation / qualification | Remaining acceptance |
 | --- | --- | --- | --- | --- |
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
-| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); no code yet | Pending | Pending | CCR-R1-02 through -08 and parent acceptance |
+| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery implemented (CCR-R1-02, 2026-12-13, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) | CCR-R1-02 regressions over the production stores with injected store faults; the CCF-BASE expectation still fails, as it should until CCR-R1-03 | Software only | CCR-R1-03 through -08 and parent acceptance |
 | CCR-R2 | Pending | Pending | Pending | CCR-R2-01 through -04 and parent acceptance |
 | CCR-R3 | Pending | Pending | Pending | CCR-R3-01 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
@@ -469,3 +469,49 @@ older daemon refuses it without hosting.
 **Reconciled.** SPEC invariant 14 carries a dated amendment marked selected and not yet
 implemented; the [C-02 design](C-02-HOST-CLOSURE-DESIGN.md) carries a dated amendment and a note
 at §3.11. The CCR-R1 parent stays open until CCR-R1-02 to -08 and its acceptance hold.
+
+### CCR-R1-02: preparation record and its recovery (2026-12-13)
+
+**Source.** `e41ea6a` plus this change. Requirement CF-DOWN-03; design sections 3, 4 (step 1,
+outcomes R1 and R2), 5.2 and 5.4.
+
+**Implemented.** `apps/daemon/src/closing.rs` adds `PreparedLeave` and its store methods beside
+the commit record: file `closing-host/leave-prepared-v1`, header `BLUEROUTE_LEAVE_PREPARED_V1`,
+at most one line `<network>\thost\t<prepare ms>`, at most 512 bytes, owner-only through
+`SecretFileStore`. The header alone means no preparation and is how the record is retired.
+Another version, another role, a zero network, extra fields or lines, bad UTF-8 or an oversized
+file is invalid, refused and never rewritten. `make_durable` creates the record directory if
+absent and `fsync`s the state directory before the first write. In `single_star.rs`:
+
+- The leave writes the preparation after the read-only checks and before the commit, with no
+  `await` between them. If that write or the commit write fails, the preparation is retired
+  (checked): the refusal is the step's own error (R1) or, when retiring fails, a
+  `PersistenceError` saying the leave did not happen and BlueRoute will retry (R2). Nothing is
+  announced either way. After the commit the preparation is retired at once, best effort.
+- Startup, the maintenance tick and a repeated leave resolve a preparation without a commit
+  record (section 5.2): `Member`/`host` hosts and retires it; `Member`/`none` saves role `host`
+  (the preparation proves it), then retires it and hosts; a failed rollback hosts nothing, keeps
+  the record and fails, and the tick retries; `Member`/`client` fails closed and keeps the record;
+  `NotMember` or no row retires it as stale. An invalid preparation stops restore, reassert and
+  leave (section 5.4). A record that cannot be retired after a good rollback keeps hosting and
+  makes startup and the tick report a `PersistenceError`, so health stays Degraded.
+- The cleanup retires the preparation before the commit record, and keeps both when the
+  preparation is invalid. Create is refused while a preparation exists.
+
+**Interim state.** Until CCR-R1-03 the role guard is still the best-effort write after the
+commit, so the CCF-BASE reproduction still passes and its ignored expectation still fails (checked).
+A commit write that replaced the file and then reported an error is still treated as a refusal
+(CCR-R1-03, outcome U). Removal does not read the preparation yet: `Member`/`none` with only a
+preparation is UnknownRole and fails untouched, and an invalid preparation does not yet stop
+removal (CCR-R1-06). The join gate, status line and diagnostics for a preparation are CCR-R1-04.
+
+**Tests.** `closing::tests` adds a round trip and 11 malformed bodies. `closure_tests.rs` adds
+12 regressions over the real stores, with test-only store faults (`closing::SaveFaults`):
+completed leave leaves no record; refused preparation write; R1; R2 with the tick retiring the
+record while hosting continues; restarts at B1 and B2; B1 with a record that cannot be retired;
+a rollback that cannot be saved; client-network, stale and invalid records; and a preparation
+left beside a commit. Negative control: removing the startup resolution and the commit-failure
+rollback makes 7 of them fail.
+
+**Checks.** `tmp/fullcheck.sh` (fmt, check, both clippy configurations, workspace tests, the
+experimental-join tests and every private-bus integration test in CLAUDE.md): all 29 steps passed. The five library and lifecycle private-bus tests the script omits (`advertisement_lifecycle`, `removed_adapter_bus`, `repair_bus_tests`, `refused_join_bus_tests` and the C-02 closure D-Bus test) were run separately and passed.

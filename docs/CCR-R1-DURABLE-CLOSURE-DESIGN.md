@@ -1,6 +1,8 @@
 # CCR-R1 durable host closure: transaction and durable-state design
 
-**Status** · SELECTED 2026-12-13 (CCR-R1-01); implementation pending CCR-R1-02 to CCR-R1-06. It
+**Status** · SELECTED 2026-12-13 (CCR-R1-01). CCR-R1-02 implemented 2026-12-13: the preparation
+record, step 1 with outcomes R1 and R2, section 5.2 and section 5.4 for P. CCR-R1-03 to CCR-R1-06
+pending; until CCR-R1-03 the guard is still written after the commit. It
 changes no schema and no accepted policy, so the follow-up's rule lets it proceed without a new
 maintainer decision  
 **Baseline** · `b1dd4f9` (reviewed source `b5d7b41` plus the CCF-BASE reproductions)  

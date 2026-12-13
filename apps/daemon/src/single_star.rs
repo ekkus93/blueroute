@@ -22,7 +22,9 @@ use blueroute_linux::{
 };
 use blueroute_protocol::{ClosingNetwork, DiagnosticInterface, NetworkSummary};
 
-use crate::closing::{CLOSING_DIRECTORY, ClosingIntent, ClosingStore, ClosureAnnouncer};
+use crate::closing::{
+    CLOSING_DIRECTORY, ClosingIntent, ClosingStore, ClosureAnnouncer, PreparedLeave,
+};
 
 pub type NetworkOperationFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, CoreError>> + Send + 'a>>;
@@ -953,6 +955,11 @@ where
     }
 
     #[cfg(test)]
+    pub(crate) fn closing_store_for_tests(&self) -> &ClosingStore {
+        &self.closing
+    }
+
+    #[cfg(test)]
     pub(crate) fn expire_closing_backoff_for_tests(&self) {
         if let Ok(mut retry) = self.closing_retry_at.lock() {
             *retry = None;
@@ -990,6 +997,89 @@ where
                 cause.diagnostic().unwrap_or("no detail")
             ),
         )
+    }
+
+    /// A leave refused after its preparation record may have been written: retire the record,
+    /// checked. Nothing was committed or announced either way, and the network is still
+    /// hosted. If the record cannot be retired the refusal says so; startup and the tick roll
+    /// it back (CCR-R1 design, outcome R2).
+    fn abandon_preparation(&self, cause: CoreError) -> CoreError {
+        match self.closing.save_prepared(None) {
+            Ok(()) => cause,
+            Err(clear) => CoreError::with_diagnostic(
+                ErrorKind::PersistenceError,
+                "the leave did not happen and the network is still hosted; BlueRoute could not \
+                 undo its preparation and will retry",
+                format!(
+                    "{}: {}; retiring the preparation: {}: {}",
+                    cause.message(),
+                    cause.diagnostic().unwrap_or("no detail"),
+                    clear.message(),
+                    clear.diagnostic().unwrap_or("no detail")
+                ),
+            ),
+        }
+    }
+
+    /// With no commit record, a preparation record is a leave that was interrupted or refused
+    /// before its commit: roll it back so the network is hosted again, never closed (CCR-R1
+    /// design, section 5.2). Fails, keeping the record, when that cannot be done safely. The
+    /// caller holds the transition guard and has already handled a commit record.
+    ///
+    /// Returns the error to report, after hosting, when the rollback is done but the record could
+    /// not be retired: hosting continues, health stays Degraded and the next check retries.
+    fn resolve_preparation(&self) -> Result<Option<CoreError>, CoreError> {
+        let Some(prepared) = self.closing.load_prepared()? else {
+            return Ok(None);
+        };
+        let network = prepared.network;
+        let mut registry = self.store.load()?;
+        if let Some(membership) = registry
+            .network_mut(&network)
+            .filter(|membership| membership.state == MembershipState::Member)
+        {
+            match membership.role {
+                Some(MembershipRole::Client) => {
+                    return Err(CoreError::new(
+                        ErrorKind::InvalidState,
+                        "an interrupted host leave names a network this node joined as a \
+                         client; BlueRoute keeps its record and changes nothing",
+                    ));
+                }
+                // The preparation proves this node hosted the network: restore the role.
+                None => {
+                    membership.role = Some(MembershipRole::Host);
+                    self.store.save(&registry).map_err(|error| {
+                        CoreError::with_diagnostic(
+                            ErrorKind::PersistenceError,
+                            "BlueRoute could not undo an interrupted leave; the network stays \
+                             stopped until it can",
+                            format!(
+                                "{}: {}",
+                                error.message(),
+                                error.diagnostic().unwrap_or("no detail")
+                            ),
+                        )
+                    })?;
+                }
+                Some(MembershipRole::Host) => {}
+            }
+        }
+        // Rolled back, or stale (the network was left by a daemon that ignores this record):
+        // either way the record has nothing more to prove. A failure to retire it leaves an
+        // uncommitted host, which keeps hosting; the next check retries.
+        Ok(self.closing.save_prepared(None).err().map(|error| {
+            CoreError::with_diagnostic(
+                ErrorKind::PersistenceError,
+                "an undone leave preparation could not be retired; BlueRoute keeps hosting and \
+                 will retry",
+                format!(
+                    "{}: {}",
+                    error.message(),
+                    error.diagnostic().unwrap_or("no detail")
+                ),
+            )
+        }))
     }
 
     /// Finish a committed closure: stop the host (idempotent, owned state only), record the
@@ -1033,7 +1123,16 @@ where
                 return Err(self.cleanup_pending(&mut intent, error));
             }
         }
-        if let Err(error) = self.closing.save(None) {
+        // The preparation goes before the commit record, so a preparation without one always
+        // means an uncommitted leave. An invalid one is kept, and so is the commit record.
+        let prepared = self
+            .closing
+            .load_prepared()
+            .and_then(|prepared| match prepared {
+                Some(_) => self.closing.save_prepared(None),
+                None => Ok(()),
+            });
+        if let Err(error) = prepared.and_then(|()| self.closing.save(None)) {
             return Err(self.cleanup_pending(&mut intent, error));
         }
         self.show_closing(None);
@@ -1057,7 +1156,7 @@ where
     fn create_network_inner(&self, name: DisplayName) -> NetworkOperationFuture<'_, NetworkId> {
         Box::pin(async move {
             let _creating = TransitionGuard::claim(&self.creating)?;
-            if self.closing.load()?.is_some() {
+            if self.closing.load()?.is_some() || self.closing.load_prepared()?.is_some() {
                 return Err(closing_refusal());
             }
             ensure_nap_capability(&self.current_capabilities()?)?;
@@ -1289,6 +1388,8 @@ where
             if let Some(intent) = self.closing.load()? {
                 return self.finish_closing(intent).await;
             }
+            // A record that could not be retired is rewritten by this leave's own preparation.
+            let _unretired = self.resolve_preparation()?;
             // Prepare: every check that can fail, with nothing changed and nobody told.
             let mut registry = self.store.load()?;
             let Some(network) = current_network(&registry)? else {
@@ -1309,11 +1410,29 @@ where
                 .prepare_stop_host(network, bridge, address)
                 .await?;
 
+            // Prepare durably: record that this node hosts the network before anything
+            // suppresses its role, so an interrupted leave is rolled back rather than guessed
+            // (CCR-R1 design, step 1). No await from here to the commit's result.
+            let prepared = PreparedLeave::new(network);
+            if let Err(error) = self
+                .closing
+                .make_durable()
+                .and_then(|()| self.closing.save_prepared(Some(&prepared)))
+            {
+                return Err(self.abandon_preparation(error));
+            }
+
             // Commit: the durable intent. From here the leave is finished, never undone, and
             // nothing may start hosting this network again.
             let intent = ClosingIntent::new(network);
-            self.closing.save(Some(&intent))?;
+            if let Err(error) = self.closing.save(Some(&intent)) {
+                return Err(self.abandon_preparation(error));
+            }
             self.show_closing(Some(&intent));
+            // The commit record now decides; the preparation is retired here or by the cleanup.
+            if let Err(error) = self.closing.save_prepared(None) {
+                eprintln!("BlueRoute could not retire the leave preparation yet: {error}");
+            }
             // Also record the role as unknown, which every restore path refuses, so even a
             // daemon that ignores the intent will not restore this host. The intent is what
             // counts; a failure here changes nothing about the commit.
@@ -1350,24 +1469,26 @@ where
             if let Some(intent) = self.closing.load()? {
                 return self.finish_closing(intent).await;
             }
+            // An uncommitted leave is rolled back first; one that cannot be is never hosted.
+            let unretired = self.resolve_preparation()?;
             let registry = self.store.load()?;
-            let Some(network) = current_network(&registry)? else {
-                return Ok(());
-            };
-            // The persisted role decides what this node is. A joined client must never be
-            // restored as a host, and an unknown role is never guessed (P6-009).
-            let role = registry
-                .network(&network)
-                .and_then(|membership| membership.role);
-            require_host_role(role, "restore")?;
-            ensure_nap_capability(&self.current_capabilities()?)?;
-            self.runtime
-                .start_host(
-                    network,
-                    bridge_name(network)?,
-                    local_star_address(network, &self.config)?,
-                )
-                .await
+            if let Some(network) = current_network(&registry)? {
+                // The persisted role decides what this node is. A joined client must never be
+                // restored as a host, and an unknown role is never guessed (P6-009).
+                let role = registry
+                    .network(&network)
+                    .and_then(|membership| membership.role);
+                require_host_role(role, "restore")?;
+                ensure_nap_capability(&self.current_capabilities()?)?;
+                self.runtime
+                    .start_host(
+                        network,
+                        bridge_name(network)?,
+                        local_star_address(network, &self.config)?,
+                    )
+                    .await?;
+            }
+            unretired.map_or(Ok(()), Err)
         })
     }
 
@@ -1394,23 +1515,26 @@ where
                 }
                 return self.finish_closing(intent).await.map(|()| true);
             }
+            let unretired = self.resolve_preparation()?;
             let registry = self.store.load()?;
-            let Some(network) = current_network(&registry)? else {
-                return Ok(false);
+            let hosted = current_network(&registry)?.filter(|network| {
+                registry
+                    .network(network)
+                    .is_some_and(|membership| membership.role == Some(MembershipRole::Host))
+            });
+            let repaired = match hosted {
+                Some(network) => {
+                    self.runtime
+                        .reassert_host(
+                            network,
+                            bridge_name(network)?,
+                            local_star_address(network, &self.config)?,
+                        )
+                        .await?
+                }
+                None => false,
             };
-            let hosting = registry
-                .network(&network)
-                .is_some_and(|membership| membership.role == Some(MembershipRole::Host));
-            if !hosting {
-                return Ok(false);
-            }
-            self.runtime
-                .reassert_host(
-                    network,
-                    bridge_name(network)?,
-                    local_star_address(network, &self.config)?,
-                )
-                .await
+            unretired.map_or(Ok(repaired), Err)
         })
     }
 
