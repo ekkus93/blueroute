@@ -194,6 +194,25 @@ impl IncomingPairingWindow {
     }
 }
 
+/// Returns the peers that are paired in `after` but were not paired in `before`, in `after`
+/// order.
+///
+/// An incoming pairing window uses this to give Bluetooth transport trust only to peers that
+/// paired while it was open, leaving every other device as it was. Trust here is BlueZ service
+/// authorization (for example NAP), not BlueRoute membership.
+pub fn peers_paired_since(before: &[DiscoveredPeer], after: &[DiscoveredPeer]) -> Vec<PeerHandle> {
+    after
+        .iter()
+        .filter(|peer| peer.paired)
+        .filter(|peer| {
+            !before
+                .iter()
+                .any(|earlier| earlier.handle == peer.handle && earlier.paired)
+        })
+        .map(|peer| peer.handle.clone())
+        .collect()
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BluetoothPeerEvent {
     Added(DiscoveredPeer),
@@ -628,6 +647,50 @@ mod tests {
         let window = resolve(backend.begin_incoming_pairing(adapters[0].handle.clone())).unwrap();
         assert_eq!(window.adapter(), &adapters[0].handle);
         resolve(backend.end_incoming_pairing(window)).unwrap();
+    }
+
+    fn peer(path: &str, paired: bool, trusted: bool) -> DiscoveredPeer {
+        DiscoveredPeer {
+            handle: PeerHandle::new(path).unwrap(),
+            display_name: None,
+            paired,
+            trusted,
+        }
+    }
+
+    #[test]
+    fn only_peers_that_paired_during_the_window_are_selected() {
+        let before = [
+            peer("/org/bluez/hci0/dev_AA", true, false),
+            peer("/org/bluez/hci0/dev_BB", false, false),
+            peer("/org/bluez/hci0/dev_DD", true, true),
+        ];
+        let after = [
+            // Already paired before the window: left alone even though untrusted.
+            peer("/org/bluez/hci0/dev_AA", true, false),
+            // Known but unpaired before, paired now.
+            peer("/org/bluez/hci0/dev_BB", true, false),
+            // Not present before (removed and paired again, or new).
+            peer("/org/bluez/hci0/dev_CC", true, false),
+            // Already paired and trusted.
+            peer("/org/bluez/hci0/dev_DD", true, true),
+            // Seen during the window but never paired.
+            peer("/org/bluez/hci0/dev_EE", false, false),
+        ];
+        assert_eq!(
+            peers_paired_since(&before, &after),
+            vec![
+                PeerHandle::new("/org/bluez/hci0/dev_BB").unwrap(),
+                PeerHandle::new("/org/bluez/hci0/dev_CC").unwrap(),
+            ]
+        );
+    }
+
+    #[test]
+    fn no_new_pairing_selects_nothing() {
+        let peers = [peer("/org/bluez/hci0/dev_AA", true, false)];
+        assert!(peers_paired_since(&peers, &peers).is_empty());
+        assert!(peers_paired_since(&peers, &[]).is_empty());
     }
 
     #[test]

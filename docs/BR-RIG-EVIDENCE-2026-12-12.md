@@ -226,4 +226,14 @@ The injected registration-failure regression is covered by its software test
 **Follow-up found.** When a host's own pairing window accepts the joiner, the joiner is left
 untrusted, so BlueZ refuses NAP without an agent. Earlier runs never hit this: H hosted and the
 joiner's pairing tool trusted the host. Either the host-side window should trust the paired peer,
-or the procedure should say so. Not fixed here.
+or the procedure should say so.
+
+**Fixed and rechecked.** The accept tool (`examples/bluez_pair_accept.rs`) now records which
+peers were paired before its window opens. When the window closes, it trusts only those that
+paired during it (`peers_paired_since`, unit tested). Peers paired earlier keep their state. The
+daemon has no incoming-pairing path, so it is unchanged. Rig recheck: C hosted a fresh network
+with H's key enrolled. C's old record of H was deleted, then H re-paired. The tool printed
+`trusted newly paired peer` and listed H as `paired=true trusted=true`. H joined on the first
+attempt in 5 s ("connected to the host", Healthy), with no manual trust step, and C's
+bluetoothd logged no `without agent` refusal. Ping 5/5, rtt average 38.8 ms. C's leave reached H
+as "the host closed this network", and C was left with no `brb-`/`bnep` interface.
