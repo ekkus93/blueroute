@@ -237,3 +237,67 @@ with H's key enrolled. C's old record of H was deleted, then H re-paired. The to
 attempt in 5 s ("connected to the host", Healthy), with no manual trust step, and C's
 bluetoothd logged no `without agent` refusal. Ping 5/5, rtt average 38.8 ms. C's leave reached H
 as "the host closed this network", and C was left with no `brb-`/`bnep` interface.
+
+## CCR-QUALIFY-01 and -03: the rig candidate `6151bd1` (2026-12-12 evening)
+
+**Build.** H ran the `6151bd1` package (`blueroute_0.1.0_amd64.deb`, SHA-256
+`69144e6f371e273999a8c37cc871c74312c8fbfd3b35729ddecbbcfbaec4fc47`; daemon
+`f94a03735e98c439f0472c3e8f3e458022e42dad58129eec6ee6af23cfd44254`), installed over the earlier
+build with `dpkg -i`. This is the build CCR-VALIDATE checked (CI run `49075100586`). C ran the same
+package, with its daemon replaced for the session by the `6151bd1` source built with
+`--features experimental-join` (SHA-256
+`d1aa2a847d79299e610fb3e63e44592e1db9a8dd98fb512edf48838454135b5c`), since joining needs the
+hardware-test gate. C's log read "join gate OPEN: hardware-test build". The CLI
+(`a3b777c9…f5f8`) was the packaged one on both machines. Afterwards C's package daemon was
+reinstalled, which closed the gate again. Environment, controllers and topology are as at the top of
+this record, with H hosting and C joining. Traffic was bound to the PAN interface (`ping -I`), and
+the wired link, Wi-Fi, NetworkManager and BlueZ services were not changed. H's headset stayed
+connected throughout.
+
+**Setup.** H created `RigQ` (`b88922f3b17c5fa940940bbbaf0580e4`) and enrolled C's key (SPKI
+`d9d0b161…40a0`). C's BlueZ record of H lacked the network service (they last paired while C
+hosted), so the pair was paired again with H's network running, using the usual pairing window,
+which now trusts the new peer. C recorded H (NodeId `c08c46e0…`, SPKI `886aeb3b…00c2`, the pair
+confirmed earlier) as its join host and joined in 23 s. Link: "connected to the host", 5/5 pings,
+about 35 ms.
+
+### Client recovery after ordinary loss: PASSED
+
+On C, `Device1.Disconnect` on H's device dropped the link without any BlueRoute leave. C's state
+was sampled once a second. At +2 s it read Reconnecting, "connecting to the host (attempt 1)", and
+at +10 s "connected to the host" again, with 3/3 pings. There was no daemon restart.
+
+### Host-close notification: PASSED
+
+With C joined, C's link and health were sampled once a second for 4 minutes while H ran
+`sudo blueroute network leave` ("Left BlueRoute network"). At 22:28:23.89, C logged "BlueRoute's
+host closed the network; not reconnecting". At the next sample, 22:28:24.39, the link read "the
+host closed this network" (health Degraded). That held for the rest of the window, with **0
+reconnect attempts** in C's journal. C kept `Member` and had no PAN address. On H: in no network,
+Healthy, no bridge, BNEP link or 10.201 address. The only NetworkManager change was BlueRoute's own
+bridge profile removed. Every other interface, the three pairings and the connected headset were
+unchanged. C then ran `blueroute network leave`: "Left BlueRoute network" in 0.37 s, in no network,
+Healthy, NetworkManager as before the join, `Network1.Connected=false`.
+
+### Normal client leave while the host keeps hosting: PASSED
+
+H created `RigQ2` (`9c633bae39c86866ff64984271f620ee`) and enrolled C again. C's first join was
+refused after its 30 s scan with "no nearby device is advertising that BlueRoute network" (see
+below). Nothing was set up, and the retry was admitted (P6-011). The retry joined in 7.6 s, 5/5
+pings. C then left: 0.66 s, in no network, Healthy, no PAN address, NetworkManager as before the
+join, `Network1.Connected=false`, H still paired. H kept hosting `RigQ2`, Healthy, with its bridge
+and address, and only C's BNEP session gone. H then left to clean up: no bridge, BNEP link or
+BlueRoute profile.
+
+### Observation: the host's advertisement is rarely received (P6-012)
+
+When the join was refused, C's BlueZ still cached H's manufacturer data for the network H had left
+(`BR` 1 1 `b88922f3…`). H was advertising the new network: one active advertisement, NAP listed. A
+25 s `btmon` capture on C during a normal scan received H's BlueRoute advertisement
+(`425201019c633bae…20ee`) **once**, about 18 s in. H's other reports in that capture carried only a
+3-byte TX-power advertisement. So the locator's 30 s scan can miss the host. That matches the
+earlier "up to about 40 s" note in `peer_locator.rs`, and the 23 s first join. The data is correct;
+reception is intermittent. Filed as [P6-012](TODO.md#p6-012--a-join-can-miss-a-host-advertisement-that-is-rarely-received).
+
+**End state.** Both machines idle, in no network, Healthy, on the `6151bd1` package daemon, paired
+with each other (C's record of H now includes NAP), no BlueRoute-owned NetworkManager state.

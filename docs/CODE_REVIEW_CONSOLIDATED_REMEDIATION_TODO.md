@@ -424,10 +424,13 @@ environmental condition has a named affected requirement and qualification task.
 **Requirements** · VERIFY-03.  
 **Original gates** · BR-03, CR-QUALIFY-06/08, P6-008, P13 and P7-006 as affected.
 
-- [ ] **CCR-QUALIFY-01** Prepare the designated isolated system or rig, recording source/build
+- [x] **CCR-QUALIFY-01** Prepare the designated isolated system or rig, recording source/build
   hashes, controller and software versions, topology, traffic-path isolation and the exact
   procedure. Use the [existing hardware tracker](HARDWARE_ACCEPTANCE_BACKLOG.md) and
   [cleanup procedure](CR-QUALIFY-PROCEDURE.md) where applicable.
+  Evidence: [rig record](BR-RIG-EVIDENCE-2026-12-12.md#ccr-qualify-01-and--03-the-rig-candidate-6151bd1-2026-12-12-evening): `6151bd1` package hashes on both machines, the client's
+  experimental-join daemon hash, CLI hash, environment, topology, PAN-bound traffic and the
+  procedure.
 - [x] **CCR-QUALIFY-02** After host backend/adapter recovery, discover the repaired advertisement
   from the other computer and verify traffic, health, one owned resource set and preserved
   foreign state. Attribute the injected registration-failure regression to its software test.
@@ -438,9 +441,14 @@ environmental condition has a named affected requirement and qualification task.
   attributed to `advertisement_lifecycle.rs`. See `BR-RIG-EVIDENCE-2026-12-12.md`, section
   "C-01: advertisement repair". Follow-up: the host-side pairing window leaves the joiner
   untrusted, so NAP is refused without an agent.
-- [ ] **CCR-QUALIFY-03** Repeat successful host-close notification, client bounded recovery after
+- [x] **CCR-QUALIFY-03** Repeat successful host-close notification, client bounded recovery after
   ordinary loss, and normal client leave on the corrected candidate. Exercise failed host leave
   and restart recovery on an isolated fixture with controlled failures where feasible.
+  Evidence: [rig record](BR-RIG-EVIDENCE-2026-12-12.md#ccr-qualify-01-and--03-the-rig-candidate-6151bd1-2026-12-12-evening) on `6151bd1`: ordinary loss recovered in 10 s; host close seen
+  in 0.5 s with 0 reconnect attempts over 4 min; client leave with the host still hosting. Failed
+  host leave and restart recovery: `closure_tests` (controlled failures) and the installed
+  recheck on C (CCR-QUALIFY-04). A rarely received host advertisement made one join need a retry
+  (P6-012).
 - [x] **CCR-QUALIFY-04** Verify affected install/upgrade/remove/purge cases against the new
   candidate and retained durable intent. Carry the separate unrelated third-device PANU check
   forward until equipment and acceptance evidence exist.
@@ -541,5 +549,5 @@ results go in the evidence record named at the top; each row links to its sectio
 | C-03 | `c8ec46b` and the C-03-06 commit (2026-12-12) | C-03-01 to -07 done: closure vocabulary table, 0 broken links, 154/154 IDs, two status rows corrected, policy and TUI wording fixed | Preserve scoped earlier records | None |
 | CCR-INTEGRATION | `3e578b9`, `8512c66`, `33a99d3` | -01 to -04 done: restored defects detected for the stated reason; retained regressions mapped; every ignored suite in CI | Applicable scenarios in CCR-QUALIFY | Boundary and regression acceptance |
 | CCR-VALIDATE | `5d89b3b`, CI `49071194211`; rig candidate `6151bd1` (2026-12-12) | All candidate checks pass; package hashes recorded | Applicable scenarios in CCR-QUALIFY | Removal of a pending closure changed afterwards; the rig build is revalidated |
-| CCR-QUALIFY | Pending | Software evidence referenced separately | Pending designated system/rig results | Recorded original and new qualification |
+| CCR-QUALIFY | `6151bd1` on the rig, 2026-12-12 | -01 to -04 done (rig setup, adapter repair, host close, ordinary-loss recovery, client leave, installed package cases on C) | -05 open: link results into the original records | One join needed a retry (P6-012); BR-02 third device |
 | CCR-CLOSEOUT | Pending | Requirement and finding reconciliation | Record remaining original gates | Final review |

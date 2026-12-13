@@ -1186,6 +1186,27 @@ rig failure. It runs in CI. P6-011 is complete.
 - On the rig, a join refused for a missing network service, followed by re-pairing, joins without
   a daemon restart.
 
+
+## P6-012 — A join can miss a host advertisement that is rarely received
+
+Found in the 2026-12-12 rig run on `6151bd1` ([evidence](BR-RIG-EVIDENCE-2026-12-12.md#observation-the-hosts-advertisement-is-rarely-received-p6-012)):
+a join was refused after its 30 s scan with "no nearby device is advertising that BlueRoute
+network", although H was advertising it. A `btmon` capture on C received H's BlueRoute
+advertisement once in 25 s. C's BlueZ meanwhile cached H's previous network. The retry joined in
+7.6 s. Nothing was set up by the refused attempt.
+
+- [ ] find why H's network advertisement reaches C so rarely (advertising interval, the other
+      advertisement H's controller interleaves, C's scan parameters), on more than one adapter.
+- [ ] decide the fix: a longer or adaptive scan budget, explicit advertising intervals, or a
+      refusal message that says the host may need a moment and to try again.
+- [ ] tests for whatever changes; a rig run where a join made right after the host creates its
+      network succeeds without a manual retry.
+
+**Acceptance**
+
+- On the rig, joins made right after the host creates its network succeed without a manual retry,
+  or the refusal tells the user plainly to try again.
+
 ---
 
 # P7 — Inter-node control plane
