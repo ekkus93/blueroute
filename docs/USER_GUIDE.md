@@ -113,7 +113,7 @@ blueroute network leave
 blueroute status
 ```
 
-Leave also works after a daemon restart in which the network could not be restarted: it removes only what carries this network's BlueRoute ownership. If cleanup fails, you stay in the network and can run leave again. A refused leave is not a successful teardown.
+Leave first tells every connected computer that the network is closing, so they stop trying to reconnect and say so (they still choose when to leave it themselves). Leave also works after a daemon restart in which the network could not be restarted: it removes only what carries this network's BlueRoute ownership. If a check fails before anything changes, the leave is refused, you stay in the network and the connected computers are not told. Once they have been told, the leave counts as done and this computer never hosts the network again; if removing its state then fails, `blueroute network leave` exits with status 6, `blueroute diagnostics show` lists the network as closing, and running leave again finishes it (the daemon also retries by itself). A refused leave is not a successful teardown.
 
 Leaving disconnects every computer connected to the network from this one completely: if one of them also used another Bluetooth connection with this computer (for example audio), that connection drops too. Their connections to other devices are not affected.
 

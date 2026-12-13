@@ -73,7 +73,7 @@ Check that discovery sees the expected BlueRoute network and that both nodes hav
 On a host, `blueroute diagnostics show` lists the computers holding an authenticated control session. On a joined client, `blueroute network link` shows the link to the host:
 
 - `connecting` / `waiting`: BlueRoute is retrying with growing delays; nothing to do yet.
-- `needs_attention`: the reason says what to fix (for example a missing host key); fix it, then run `blueroute network reconnect`. When the reason is that no powered Bluetooth adapter is available, nothing is needed: BlueRoute reconnects by itself once the adapter is back.
+- `needs_attention`: the reason says what to fix (for example a missing host key); fix it, then run `blueroute network reconnect`. When the reason is `the host closed this network`, the host left on purpose: there is nothing to reconnect to, so run `blueroute network leave`. When the reason is that no powered Bluetooth adapter is available, nothing is needed: BlueRoute reconnects by itself once the adapter is back.
 - `gave_up`: the host was unreachable for every attempt, about 30 minutes of retrying; membership is kept. When the host is back, run `blueroute network reconnect`. Waking the computer from sleep also starts it again.
 
 Joining is not available in packaged builds yet, so these states only appear on a test rig. Capture daemon, BlueZ and NetworkManager logs plus capability-probe output for investigation.
