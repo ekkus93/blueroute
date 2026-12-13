@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2, CCR-R3, integration, validation and closeout open  
+**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2-01 done 2026-12-13; CCR-R2 (rest), CCR-R3, integration, validation and closeout open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -39,7 +39,7 @@ or acceptance item.
 | --- | --- | --- | --- |
 | CCF-BASE | Reproducible baseline, inventories and sensitive reproductions | Current source and accepted guidance | [x] |
 | CCR-R1 | Durable closure prevents older-reader Host restoration | CCF-BASE; documented transaction protocol | [x] |
-| CCR-R2 | Public outcomes accurately distinguish closure and notification | CCF-BASE; final transaction outcome vocabulary | [ ] |
+| CCR-R2 | Public outcomes accurately distinguish closure and notification | CCF-BASE; final transaction outcome vocabulary | [-] |
 | CCR-R3 | Current registers and complete comparison evidence agree | CCF-BASE; final CCR-R1/R2 behavior for closeout | [ ] |
 | CCF-INTEGRATION | Actual service/store/client/older-reader boundaries verified | Relevant CCR-R1/R2 implementation | [ ] |
 | CCF-VALIDATE | Exact candidate software and isolated package qualification | CCR-R1/R2, CCF-INTEGRATION and current docs | [ ] |
@@ -112,7 +112,7 @@ after correction. Simulated compatibility is labelled separately from installed 
 
 ## CCR-R2 — Report committed closure without promising delivery
 
-- [ ] **CCR-R2-01** Define the guarantee of successful closure, refused preparation and
+- [x] **CCR-R2-01** Define the guarantee of successful closure, refused preparation and
   `LeaveCleanupPending`. Distinguish commit, attempted/completed notification writes, peer receipt
   and cleanup. Preserve typed error names, CLI exit 6 and older-reader API compatibility as applicable.
 - [ ] **CCR-R2-02** Correct CLI human/JSON guidance, TUI, desktop, comments and user/admin/
@@ -306,7 +306,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | --- | --- | --- | --- | --- |
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
 | CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back; the CCR-R1-08 three-reader matrix over 64 durable states ([journal](#ccr-r1-08-older-readers-against-every-durable-state-2026-12-13)) fails on the CCR-R1-04 code | Software only, with simulated older readers (`af56171`, `b5d7b41`); no installed downgrade | None for CCR-R1. Private-broker integration (CCF-INTEGRATION-02) and installed-package qualification (CCF-VALIDATE-03) remain |
-| CCR-R2 | Pending | Pending | Pending | CCR-R2-01 through -04 and parent acceptance |
+| CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected | Pending | Pending | CCR-R2-02 through -04 and parent acceptance |
 | CCR-R3 | Pending | Pending | Pending | CCR-R3-01 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
 | CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
@@ -825,3 +825,39 @@ Installed-package and downgrade qualification (CCF-VALIDATE-03) and private-brok
 (CCF-INTEGRATION-02) are not claimed here.
 
 **Checks.** `tmp/fullcheck.sh` plus the five private-bus tests it omits: all 33 steps passed.
+
+### CCR-R2-01: leave outcome guarantees (2026-12-13)
+
+**Source.** `8dc44d1` plus this change; documentation only. Requirement CF-NOTIFY-01 and
+CF-NOTIFY-03.
+
+**Result.** [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) separates six facts: committed,
+notification attempted, write completed, write failed or unknown, peer receipt and cleanup
+finished. It takes them from the code: `CloseOutcome` in `control_worker.rs`, the 500 ms per
+session and 5 s budget, and the CCR-R1 transaction. Peer receipt has no evidence on the host,
+because `NetworkClosed` has no acknowledgement.
+
+It then gives what each host-leave outcome guarantees and does not, with its D-Bus result and CLI
+exit status:
+- Done: `Ack`, exit 0.
+- Refused (R1): the standard error, its usual exit category.
+- Refused, preparation unresolved (R2): `Failed`, exit 1, kind `operational`.
+- Unconfirmed (U): `Failed`, exit 1, kind `operational`.
+- Committed, cleanup pending: `org.blueroute.Error.LeaveCleanupPending`, exit 6, kind
+  `leave_cleanup_pending`.
+
+Only the last proves a commit with cleanup unfinished, and none proves receipt. The document also
+states the client side and the wording each interface must use, with CF-NOTIFY-01's default text
+for the pending case. No error name, exit status, JSON kind, API, diagnostics field or wire
+message changes.
+
+**Reconciled now.**
+- SPEC invariant 14 says `LeaveCleanupPending` never proves receipt, and that no interface may
+  say clients were told on the strength of a leave outcome.
+- `P5-PROTOCOL.md` drops "clients were told" from the C-02 paragraph.
+
+The remaining wrong text, the CCF-BASE-03 inventory plus the daemon's "told N client(s)" log
+line, is listed in section 6 of the document for CCR-R2-02.
+
+**Checks.** Documentation only: the local link and anchor check, table widths and the privacy
+grep passed.
