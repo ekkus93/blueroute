@@ -125,6 +125,12 @@ other computer, wired and Wi-Fi links untouched
 Remaining: qualification on the release candidate (CCR-VALIDATE).
 [C-01](CODE_REVIEW_CONSOLIDATED_REMEDIATION_SPEC.md#finding-register)
 
+**Status at 6151bd1 (2026-12-12)** · CCR-VALIDATE passed on the candidate `6151bd1`, which
+includes the C-01 tests above. The physical adapter repair was run at `8512c66` and not repeated
+on `6151bd1`; the repair path's later changes are a health-check refactor and tests (`bfd3800`,
+`fc324c3`). The candidate's two-machine checks are in the
+[rig record](BR-RIG-EVIDENCE-2026-12-12.md#ccr-qualify-01-and--03-the-rig-candidate-6151bd1-2026-12-12-evening).
+
 **Affected** · P6-002, P6-009, P13-001/002/004 and RIG-26.
 
 - [x] Give advertisement recovery its own proof or retry state, or unwind the new NAP when

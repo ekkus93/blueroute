@@ -1107,6 +1107,16 @@ IN PROGRESS and all three physical/end-to-end criteria remain unchecked.**
 
 **Rig evidence (2026-12-12, `d800003`, experimental-join build, one adapter pair):** an ordinary joined-client leave, a host leave with a joined client attached (run by the desktop user through PolicyKit's password prompt) and a joined-client leave after the host device was removed from the client's BlueZ all passed, with no change outside BlueRoute's own state on either machine ([evidence](BR-RIG-EVIDENCE-2026-12-12.md)). The third-device preservation case and the production gate remain open, so the boxes stay as they are.
 
+**Rig evidence (2026-12-12 evening, `6151bd1`, the consolidated-review candidate)**
+([record](BR-RIG-EVIDENCE-2026-12-12.md#ccr-qualify-01-and--03-the-rig-candidate-6151bd1-2026-12-12-evening)): after the C-02 transactional leave, a host leave with a joined client and a
+joined-client leave while the host kept hosting both passed. The host leave's only change outside
+the client was BlueRoute's own bridge profile, and the client's leave restored its NetworkManager
+state to the pre-join list. The client ran the same source with the hardware-test join gate, so
+the joined-client box above stays SOFTWARE COMPLETE / HARDWARE DEFERRED until production join
+opens. The installed package's removal of a committed but unfinished host leave passed on the
+client machine ([CCR-QUALIFY-04](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-qualify-04-installed-package-checks-on-the-client-machine-c-2026-12-12)). The earlier `d800003` results above stand at their
+revision.
+
 **Acceptance**
 
 - Leave is idempotent and leaves no stale data-plane state.
@@ -1133,6 +1143,12 @@ IN PROGRESS and all three physical/end-to-end criteria remain unchecked.**
 - [ ] restore health when peer returns.
 
 **SOFTWARE COMPLETE / HARDWARE DEFERRED (2026-11-12, joined-client side):** `ClientReconnector` (`apps/daemon/src/client_link.rs`) keeps watching the supervised control session once a joined client is established, after a restart reconnect or a fresh join (`joined`, called after a successful `JoinNetwork`). When the session ends by itself (the supervisor's PANU, TLS or idle checks fail) it collects the worker and runs a fresh bounded reconnect with the P6-009 policy (25 attempts since 2026-12-11, was 8: about 30 minutes; 2 s doubling to a 60 s cap): `network link` shows `connecting`/`waiting` and health `Reconnecting`; it returns to `established` and Healthy when the host is back, or ends in `gave_up` (Degraded, membership kept) and waits for `blueroute network reconnect` or the desktop "Try connecting again". A session stopped by a leave is not a loss, and cancel or a newer run ends the watch. Tests use real supervised workers that end by themselves: loss then recovery, loss that exhausts the budget then a user retry, a fresh join watched without redialing, and a leave not treated as a loss. Detection is the client supervisor's: it checks the matching PANU link and the owned lease once a second and ends on a failed heartbeat write (every 5 s), plus a 1 s watch tick. The client reads no inbound idle deadline, so a host that stops answering while its PANU link stays up may go unnoticed until a heartbeat write fails. **Not done:** the host side does not reconnect (a lost client re-dials it), and nothing has run on a radio: every client-runtime mutation shares the closed join gate. The subtask boxes stay unticked until the acceptance below is shown on hardware.
+
+**Rig observation (2026-12-12 evening, `6151bd1`, client on the hardware-test join build)**
+([record](BR-RIG-EVIDENCE-2026-12-12.md#ccr-qualify-01-and--03-the-rig-candidate-6151bd1-2026-12-12-evening)): an induced Bluetooth disconnect on the client (no BlueRoute leave) was
+detected within 2 s ("reconnecting", attempt 1) and recovered by itself in 10 s, health Healthy
+again. This is an induced disconnect, not range loss, so the boxes stay open for the range-loss
+acceptance.
 
 **Acceptance**
 
@@ -2062,6 +2078,11 @@ minutes before it gives up.
 
 **C-02 (2026-12-12, software):** the host leave is now transactional so that what clients are told always agrees with the host's durable state: read-only preparation, then a durable closing intent (`closing-host-v1`, the commit point), then the announcement (500 ms per session, capped at 5 s, scoped to the listener generation, new admissions refused), teardown, the `NotMember` save and clearing the intent. After the commit nothing restores hosting (save-failure rollback removed); unfinished cleanup is retried by the tick with backoff, by a repeated leave and at startup, and a partial leave is `org.blueroute.Error.LeaveCleanupPending` (CLI exit 6). Evidence: `apps/daemon/src/closure_tests.rs` (real dispatch, worker, mutual TLS, client reconnector); see SPEC section 37 item 14. On the rig (H and C on `8512c66`, [evidence](BR-RIG-EVIDENCE-2026-12-12.md#c-01-and-c-02-build-on-the-rig)) the successful leave through the new committed path still told C at once and finished with H Healthy; the rig re-run with a deliberately failing teardown remains hardware evidence.
 
+**Rig re-check after C-02 (2026-12-12 evening, `6151bd1`)** ([record](BR-RIG-EVIDENCE-2026-12-12.md#ccr-qualify-01-and--03-the-rig-candidate-6151bd1-2026-12-12-evening)): the client
+logged "host closed the network; not reconnecting" at once, read "the host closed this network"
+0.5 s later, and made 0 reconnect attempts in 4 minutes. Its leave then took 0.37 s. The acceptance
+first met at `37f435a` still holds with the transactional leave.
+
 **Acceptance**
 
 - On the rig, a host leave makes the joined client stop reconnecting at once and say the host
@@ -2832,6 +2853,13 @@ The test also checks the bridge only ever sends its fixed commands. The UI and b
 
 **Software partial (2026-11-03, live capability/adapter refresh):** The same daemon-owned 15-second monitor now refreshes locally probed `NodeCapabilities` and `SystemDiagnosticMetadata` (powered adapter inventory, adapter replacement, BlueZ/NetworkManager versions and availability) alongside health, instead of retaining stale startup values. An entirely failed probe clears public capability and system observations to unknown rather than presenting cached success. Updates preserve durable membership, trust and existing PAN ownership; status and diagnostics use the same underlying D-Bus service state. A follow-up fixes concurrent health/adapter snapshot generation mixing with a consistently ordered two-lock snapshot and a concurrent updater test. Sources `3d92be35`, `d20405ae`, `9805538a`, `152542d1`, `f518d2ac`; [exact-head CI #41738880491](https://github.com/ekkus93/blueroute/actions/runs/41738880491) **passed** (format, check, Clippy, Rust tests, integration and packaging). **Still open:** the backend's active NAP/PANU role/capability re-selection, actual owner-change subscriptions and resource/route reconciliation, authenticated peer observations, daemon-restart/fault-injection and physical adapter acceptance. This is reporting, **not** proof of networking recovery; keep P13-001/002/003/004 and P13-008 open.
 
+**C-01 and C-02 (2026-12-12):** the running host repair keeps its repair pending until a real
+cleanup succeeds, and health stays Degraded until the hosting state is complete. A committed host
+leave is finished, never restored, by the tick, a repeated leave or startup, and startup reads the
+current network again after it (`6151bd1`). Rig: adapter repair at `8512c66`
+([record](BR-RIG-EVIDENCE-2026-12-12.md#c-01-advertisement-repair-after-the-adapter-goes-away-br-03-test-4-ccr-qualify-02-passed)); installed restart that finishes a closure on `6151bd1`
+([record](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-qualify-04-installed-package-checks-on-the-client-machine-c-2026-12-12)). The long-running loop box stays open.
+
 **Acceptance**
 
 - Recovery does not depend on remembered success of prior calls.
@@ -2869,6 +2897,12 @@ The test also checks the bridge only ever sends its fixed commands. The UI and b
   client reconnects by itself; the host re-registers its NAP and advertisement, RIG-26.)
 - [ ] multiple adapters if present.
 - [ ] capability refresh if active adapter changes.
+
+**C-01 rig check (2026-12-12, `8512c66`)** ([record](BR-RIG-EVIDENCE-2026-12-12.md#c-01-advertisement-repair-after-the-adapter-goes-away-br-03-test-4-ccr-qualify-02-passed)): after the host's adapter was unbound
+and rebound, the running host repaired its NAP and advertisement in about 2 s without a restart,
+and the other computer rediscovered and joined it. Not repeated on the later candidate `6151bd1`.
+The repair path's later changes (`bfd3800`, `fc324c3`) are a refactor of the health check and
+tests, and the candidate's private-bus repair test covers them (CCR-VALIDATE).
 
 **Acceptance**
 

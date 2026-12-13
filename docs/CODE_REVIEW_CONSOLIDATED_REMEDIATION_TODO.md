@@ -84,7 +84,7 @@ These decisions are inputs to this work. They are recorded with rationale in the
 | C-03 | Current documents and task inventories agree with code and decisions | CCR-BASE, then C-01/C-02 for final comparison | [x] |
 | CCR-INTEGRATION | Actual backend and service/client boundaries are exercised | Relevant C-01/C-02 implementation | [x] |
 | CCR-VALIDATE | Exact candidate software and package validation | C-01/C-02, CCR-INTEGRATION and current documentation | [x] |
-| CCR-QUALIFY | Scoped physical and installed-system evidence | Software candidate and designated isolated equipment | [ ] |
+| CCR-QUALIFY | Scoped physical and installed-system evidence | Software candidate and designated isolated equipment | [x] |
 | CCR-CLOSEOUT | Findings, requirements and original gates reconciled | Applicable tasks and recorded qualification outcomes | [ ] |
 
 **Order of work.** Start with CCR-BASE. C-01 and C-02 are independent after it and can proceed in
@@ -458,9 +458,15 @@ environmental condition has a named affected requirement and qualification task.
   a status defect found there is fixed in `6151bd1` and rechecked. The maintainer designated C as
   the package test machine (2026-12-12); H is not repeated. The unrelated third-device PANU check
   stays with BR-02.
-- [ ] **CCR-QUALIFY-05** Link results and unrun variants into original acceptance records.
+- [x] **CCR-QUALIFY-05** Link results and unrun variants into original acceptance records.
   Preserve earlier successful observations at their original revisions. Record software
   completion separately if a required physical variant is deferred.
+  Evidence (2026-12-12): dated `6151bd1` notes added, earlier observations left at their revisions:
+  P6-008 and P7-006 (rig re-check), P6-010 (induced disconnect, kept open for range loss), P13-001
+  and P13-004 (repair at `8512c66`, not repeated), BR-03 status, CR-QUALIFY-06/08 (third device
+  still open) and the hardware tracker (new evidence row; P6-012 queued). Software complete but
+  physically deferred: P6-008 joined-client and P6-010 range loss (production join closed), and
+  BR-02's third device.
 
 **Acceptance.** Physical and installed claims have reproducible evidence for the tested candidate
 and combinations. Remaining original hardware criteria have explicit open ownership and scope.
@@ -549,5 +555,5 @@ results go in the evidence record named at the top; each row links to its sectio
 | C-03 | `c8ec46b` and the C-03-06 commit (2026-12-12) | C-03-01 to -07 done: closure vocabulary table, 0 broken links, 154/154 IDs, two status rows corrected, policy and TUI wording fixed | Preserve scoped earlier records | None |
 | CCR-INTEGRATION | `3e578b9`, `8512c66`, `33a99d3` | -01 to -04 done: restored defects detected for the stated reason; retained regressions mapped; every ignored suite in CI | Applicable scenarios in CCR-QUALIFY | Boundary and regression acceptance |
 | CCR-VALIDATE | `5d89b3b`, CI `49071194211`; rig candidate `6151bd1` (2026-12-12) | All candidate checks pass; package hashes recorded | Applicable scenarios in CCR-QUALIFY | Removal of a pending closure changed afterwards; the rig build is revalidated |
-| CCR-QUALIFY | `6151bd1` on the rig, 2026-12-12 | -01 to -04 done (rig setup, adapter repair, host close, ordinary-loss recovery, client leave, installed package cases on C) | -05 open: link results into the original records | One join needed a retry (P6-012); BR-02 third device |
+| CCR-QUALIFY | `6151bd1` on the rig, 2026-12-12 | -01 to -05 done (rig setup, adapter repair, host close, ordinary-loss recovery, client leave, installed package cases on C; results linked into the original records) | Recorded in the original records | One join needed a retry (P6-012); BR-02 third device |
 | CCR-CLOSEOUT | Pending | Requirement and finding reconciliation | Record remaining original gates | Final review |

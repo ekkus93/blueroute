@@ -387,6 +387,15 @@ shown within 0.5 s, lost contact within 0.4 s, refresh after restart without use
 CR-QUALIFY-07 is met. Still open: a PANU link to a third device being left alone (needs a third
 machine), so CR-QUALIFY-06 and 08 stay open.
 
+**Consolidated review qualification (2026-12-12, `6151bd1`).** Installed package checks on the
+client machine: upgrade, removal with a committed but unfinished host leave, abort on an
+unreadable closing record, reinstall, purge and restore
+([CCR-QUALIFY-04](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-qualify-04-installed-package-checks-on-the-client-machine-c-2026-12-12)). The two-machine rig re-check of host close,
+ordinary-loss recovery and client leave ([record](BR-RIG-EVIDENCE-2026-12-12.md#ccr-qualify-01-and--03-the-rig-candidate-6151bd1-2026-12-12-evening)). Each compared NetworkManager and
+interface state before and after, and found no change outside BlueRoute's own. Still open: a PANU
+link to a third device being left alone (BR-02, needs a third machine), so CR-QUALIFY-06 and 08
+stay open.
+
 - [x] **RIG-04:** A join before the host is seen must not block later joins: the host lookup runs
   in the read-only preflight.
 - [x] **RIG-05:** A joined client's PANU link is made by NetworkManager from an owned Bluetooth
