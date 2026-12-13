@@ -341,3 +341,51 @@ as the scanner.
 **End state.** C back on the `6151bd1` package daemon (`f94a0373…`), both machines idle, in no
 network, Healthy.
 
+## Adapter repair on `b227d5e`, and P6-012 with the other controller scanning (2026-12-13)
+
+For this section H and C keep their machine names, and **C is the host, H joins**, as in the C-01
+check at `8512c66`. C ran the `b227d5e` daemon (plain build, `4b218c1f…`). H ran the hardware-test
+join build of `b227d5e` (`4cfbf788…`), or of `6151bd1` (`d1aa2a84…`) for the old-scan trials.
+Both machines went back to the `6151bd1` package daemon (`f94a0373…`) at the end, idle and
+Healthy.
+
+**Adapter repair (BR-03 test 4 / CCR-QUALIFY-02 repeated): PASSED.** While C hosted, its Bluetooth
+controller's USB interface was unbound from btusb and bound again, three times in three runs.
+Each time health read Error while the controller was gone. The daemon logged
+`host_runtime_repaired` 1.4 s after the rebind each time, and BlueZ listed the NAP server and one
+active advertisement with health Healthy 1.5 to 2.0 s after it, all on the same adapter path.
+`NRestarts=0` throughout, and C's wired and Wi-Fi links stayed up. In the third run H then:
+- scanned, finding exactly the restored network, with live reports of it during the scan;
+- joined it in 5.0 s ("connected to the host", Healthy);
+- pinged C 10/10 with 0 % loss (rtt avg 28.9 ms).
+
+C's leave reached H as "the host closed this network", and C was left with no `brb-` or `bnep`
+interface.
+
+**Rig finding: a pairing made just before the reset did not survive it.** In the first two runs,
+H had re-paired with C (C's pairing window) shortly before the reset. After the reset, C had no
+record of H, in memory or on disk, while H still held a bond. With no bonded device, C's BlueZ
+left page scan off, so H's joins failed with "Host is down" (no answer to H's classic connection
+request). In the third run H re-paired after the reset. Then C reported H as paired, bonded and
+trusted, with a stored key, and page scan on, and the join worked. Why the earlier pairing was
+not kept was not established. It concerns BlueZ pairing on this rig, not BlueRoute, which does
+not pair; the `8512c66` check had also re-paired after the reset.
+
+**P6-012 with H's AX200 scanning.** Six trials, alternating H's old scan (`6151bd1`) and new scan
+(`b227d5e`). Each time C created a new network and H joined it at once with no retry, while H's
+BlueZ still cached C's previous network.
+
+| Trial | H's scan | Controller duplicate filter | Network advertisement first received | Join (s) |
+| --- | --- | --- | --- | --- |
+| 1 | old | Enabled | 3.91 s into the scan | 8.7 |
+| 2 | new | Disabled | 0.04 s | 6.1 |
+| 3 | old | Enabled | 5.13 s | 11.1 |
+| 4 | new | Disabled | 0.03 s | 6.0 |
+| 5 | old | Enabled | 6.47 s | 11.3 |
+| 6 | new | Disabled | 2.57 s | 8.4 |
+
+The AX200 scans with extended scanning commands; the kernel turned its duplicate filter off for
+the new scan, as on C's controller. C sends only the BlueRoute advertisement, so in this direction
+the old scan was not starved the way H's two advertisements starved it on 2026-12-12. Its first
+report was still later in every trial. All six joins succeeded with no retry.
+

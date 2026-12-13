@@ -131,6 +131,10 @@ on `6151bd1`; the repair path's later changes are a health-check refactor and te
 `fc324c3`). The candidate's two-machine checks are in the
 [rig record](BR-RIG-EVIDENCE-2026-12-12.md#ccr-qualify-01-and--03-the-rig-candidate-6151bd1-2026-12-12-evening).
 
+**2026-12-13** · The physical adapter repair was repeated on `b227d5e`, which also carries the
+P13-004 change to the stop calls: it passed three times, with rediscovery, join, traffic and host
+close ([record](BR-RIG-EVIDENCE-2026-12-12.md#adapter-repair-on-b227d5e-and-p6-012-with-the-other-controller-scanning-2026-12-13)).
+
 **Affected** · P6-002, P6-009, P13-001/002/004 and RIG-26.
 
 - [x] Give advertisement recovery its own proof or retry state, or unwind the new NAP when

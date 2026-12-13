@@ -1211,15 +1211,17 @@ network", although H was advertising it. A `btmon` capture on C received H's Blu
 advertisement once in 25 s. C's BlueZ meanwhile cached H's previous network. The retry joined in
 7.6 s. Nothing was set up by the refused attempt.
 
-**Status (2026-12-13):** SOFTWARE COMPLETE / HARDWARE DEFERRED. Fixed in `89c5fb8` and
-accepted on one adapter pair ([evidence](BR-RIG-EVIDENCE-2026-12-12.md#p6-012-the-network-scan-with-the-controllers-duplicate-filter-off-2026-12-13-89c5fb8)). The second scanning adapter is still to check.
+**Status (2026-12-13):** COMPLETE on one adapter pair (two Intel controllers), each tried as the
+scanner. Fixed in `89c5fb8`; C scanning ([evidence](BR-RIG-EVIDENCE-2026-12-12.md#p6-012-the-network-scan-with-the-controllers-duplicate-filter-off-2026-12-13-89c5fb8)), H's AX200 scanning on `b227d5e`
+([evidence](BR-RIG-EVIDENCE-2026-12-12.md#adapter-repair-on-b227d5e-and-p6-012-with-the-other-controller-scanning-2026-12-13)). Other controllers are untested.
 
-- [ ] find why H's network advertisement reaches C so rarely (advertising interval, the other
+- [x] find why H's network advertisement reaches C so rarely (advertising interval, the other
       advertisement H's controller interleaves, C's scan parameters), on more than one adapter.
       Found on C's controller: a plain scan turns on the controller's duplicate filter, so of H's
       two advertisements only the first heard is reported each scan cycle, and LE scanning pauses
-      for the classic inquiry. Still open: another scanning controller (H's AX200 was not used as
-      the scanner).
+      for the classic inquiry. H's AX200 as the scanner (2026-12-13): its duplicate filter is also
+      on for the plain scan and off for the new one; first reports came 0.03 to 2.6 s into the new
+      scan against 3.9 to 6.5 s for the old ([evidence](BR-RIG-EVIDENCE-2026-12-12.md#adapter-repair-on-b227d5e-and-p6-012-with-the-other-controller-scanning-2026-12-13)).
 - [x] decide the fix: a longer or adaptive scan budget, explicit advertising intervals, or a
       refusal message that says the host may need a moment and to try again. Decided: BlueRoute
       network scans (join lookup, `discover start`) set an LE-only filter with an RSSI threshold
@@ -2929,6 +2931,9 @@ and rebound, the running host repaired its NAP and advertisement in about 2 s wi
 and the other computer rediscovered and joined it. Not repeated on the later candidate `6151bd1`.
 The repair path's later changes (`bfd3800`, `fc324c3`) are a refactor of the health check and
 tests, and the candidate's private-bus repair test covers them (CCR-VALIDATE).
+Repeated on `b227d5e` (2026-12-13), after the P13-004 change to the stop calls, three times:
+repaired 1.5 to 2 s after the rebind with no restart, then rediscovery, a 5 s join, ping and
+host close ([evidence](BR-RIG-EVIDENCE-2026-12-12.md#adapter-repair-on-b227d5e-and-p6-012-with-the-other-controller-scanning-2026-12-13)). Same adapter path; a different adapter is still untested.
 
 **Acceptance**
 
