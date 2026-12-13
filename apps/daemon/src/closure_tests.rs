@@ -1048,6 +1048,35 @@ fn a_restart_at_every_phase_boundary_finishes_the_closure_or_restores_the_host()
     assert!(harness.intent_on_disk().is_none());
 }
 
+// CCR-R2-04: after a closure the client received, the user can still ask it to try again.
+// That retry is the ordinary bounded reconnect (this fixture allows three attempts); it does not
+// ask the host anything, and the host's committed closure is untouched by it.
+#[test]
+fn an_explicit_retry_after_a_received_closure_is_the_ordinary_bounded_reconnect() {
+    let harness = Harness::with_client();
+    harness.leave().unwrap();
+    assert!(harness.wait_client_terminal(5));
+    assert_eq!(harness.client_runtime.attempts.load(Ordering::SeqCst), 0);
+    harness.reconnector.retry().unwrap();
+    until("the retry gives up after its bounded attempts", 20, || {
+        matches!(harness.client_state(), Some(ClientLinkState::GaveUp { .. }))
+    });
+    assert_eq!(
+        harness.client_state(),
+        Some(ClientLinkState::GaveUp { attempts: 3 })
+    );
+    assert_eq!(harness.client_runtime.attempts.load(Ordering::SeqCst), 3);
+    // The host hosts nothing again, and the client still keeps its membership until it leaves.
+    assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(harness.operations.closing_status().is_none());
+    let client = harness.client_store.load().unwrap();
+    assert_eq!(
+        client.network(&network()).unwrap().role,
+        Some(MembershipRole::Client)
+    );
+}
+
 #[test]
 fn ordinary_session_loss_still_reconnects() {
     let harness = Harness::with_client();

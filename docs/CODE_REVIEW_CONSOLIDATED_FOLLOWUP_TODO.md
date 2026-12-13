@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2-01 to CCR-R2-03 done 2026-12-13; CCR-R2 (rest), CCR-R3, integration, validation and closeout open  
+**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3, integration, validation and closeout open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -39,7 +39,7 @@ or acceptance item.
 | --- | --- | --- | --- |
 | CCF-BASE | Reproducible baseline, inventories and sensitive reproductions | Current source and accepted guidance | [x] |
 | CCR-R1 | Durable closure prevents older-reader Host restoration | CCF-BASE; documented transaction protocol | [x] |
-| CCR-R2 | Public outcomes accurately distinguish closure and notification | CCF-BASE; final transaction outcome vocabulary | [-] |
+| CCR-R2 | Public outcomes accurately distinguish closure and notification | CCF-BASE; final transaction outcome vocabulary | [x] |
 | CCR-R3 | Current registers and complete comparison evidence agree | CCF-BASE; final CCR-R1/R2 behavior for closeout | [ ] |
 | CCF-INTEGRATION | Actual service/store/client/older-reader boundaries verified | Relevant CCR-R1/R2 implementation | [ ] |
 | CCF-VALIDATE | Exact candidate software and isolated package qualification | CCR-R1/R2, CCF-INTEGRATION and current docs | [ ] |
@@ -121,7 +121,7 @@ after correction. Simulated compatibility is labelled separately from installed 
 - [x] **CCR-R2-03** Test timeout and failed write followed by failed cleanup through the service
   and shared client error mapping. Verify public help/rendered text in the relevant formatter,
   action and component fixtures; restoring the unconditional claim must fail the regression.
-- [ ] **CCR-R2-04** Retain successful pinned-host closure, no-peer/no-worker behavior, vanished
+- [x] **CCR-R2-04** Retain successful pinned-host closure, no-peer/no-worker behavior, vanished
   peer, ordinary-loss reconnect, explicit retry and local leave. Check bounded scheduling and
   that no new acknowledgment, wire change or client probing is introduced by the wording fix.
 
@@ -306,7 +306,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | --- | --- | --- | --- | --- |
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
 | CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back; the CCR-R1-08 three-reader matrix over 64 durable states ([journal](#ccr-r1-08-older-readers-against-every-durable-state-2026-12-13)) fails on the CCR-R1-04 code | Software only, with simulated older readers (`af56171`, `b5d7b41`); no installed downgrade | None for CCR-R1. Private-broker integration (CCF-INTEGRATION-02) and installed-package qualification (CCF-VALIDATE-03) remain |
-| CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)) | Software only | CCR-R2-04 and parent acceptance |
+| CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
 | CCR-R3 | Pending | Pending | Pending | CCR-R3-01 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
 | CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
@@ -942,3 +942,42 @@ the bus is CCF-INTEGRATION-01.
 - With "clients were told" added to the daemon's pending message, all four service tests fail.
 
 **Checks.** `tmp/fullcheck.sh` (28 steps, including `cli_exit_contract` on a private bus) passed. In the first desktop run the existing test "the appearance choice applies at once and is remembered" failed once; it failed once more in 3 full reruns, then passed 16 of 16 full runs with and without the new test. It asserts synchronously on a theme the app applies in an effect, and both failures were straight after a workspace build. It is unrelated to this change and recorded as intermittent. The complete desktop check (format, lint, typecheck, 53 tests, build) then passed. The link check and privacy grep passed.
+
+### CCR-R2-04: retained behaviour and parent acceptance (2026-12-13)
+
+**Source.** `7794a30` plus this change; one new test. Requirement CF-NOTIFY-02, CF-NOTIFY-03 and
+CF-SAFE-04.
+
+**Retained behaviour.** Each is checked by a test that passes unchanged, apart from the one new
+test.
+
+| Behaviour | Test |
+| --- | --- |
+| Successful pinned-host closure: the client receives it, stops redialing and keeps its membership | `closure_tests::a_successful_host_leave_still_tells_clients_who_then_stop_redialing`; `outbound_control::network_closed_from_the_host_ends_the_session_as_closed_not_lost`; `client_link::a_host_that_closed_the_network_is_not_reconnected`; `control_worker::a_host_leave_sends_network_closed_to_every_client_before_teardown` |
+| No peer | `closure_tests::leaving_with_no_clients_is_immediate_and_repeating_it_is_harmless`; `control_worker::announcing_with_no_clients_returns_at_once_and_a_stalled_request_is_withdrawn` |
+| No worker (timeout) | `closure_tests::a_timed_out_announcement_does_not_change_the_committed_closure` (bounded: at least 500 ms, under 3 s) |
+| Failed write | `closure_tests::a_failed_network_closed_write_neither_holds_up_nor_changes_the_committed_closure`: the client sees an ordinary loss and redials |
+| Vanished peer | `closure_tests::a_peer_lost_before_the_announcement_does_not_hold_up_the_leave` |
+| Ordinary-loss reconnect | `closure_tests::ordinary_session_loss_still_reconnects`; `client_link::it_gives_up_after_the_budget_and_the_user_can_retry` |
+| Explicit retry | New: `closure_tests::an_explicit_retry_after_a_received_closure_is_the_ordinary_bounded_reconnect`. After a received closure the user's retry runs the ordinary bounded reconnect (three attempts in this fixture, then `GaveUp`). The host neither hosts again nor gains a closing record, and the client keeps its membership. Also `client_link::a_second_retry_while_one_is_running_succeeds_and_starts_nothing` |
+| Local leave | The client leave is unchanged; `client_leave` unit tests, for example `an_unpaired_host_or_a_missing_adapter_counts_as_the_link_being_gone` and `a_failure_midway_is_retryable_and_the_second_attempt_finishes_the_job` |
+| Bounded scheduling | `control_worker::the_announcement_budget_is_500ms_per_session_capped_at_five_seconds`; `a_request_is_scoped_to_its_network_and_dropping_the_waiter_withdraws_it`; the leave-cancellation test `a_cancelled_leave_after_the_commit_is_finished_by_the_tick_and_never_restored` |
+
+**No widening.** `git diff 8dc44d1 7794a30` over the whole CCR-R2 range touches no file in
+`crates/blueroute-protocol`, `crates/blueroute-client` or `apps/desktop/src` (the bridge). It
+also leaves unchanged `control_worker.rs`, `registered_transport.rs`, `outbound_control.rs`,
+`control_supervisor.rs`, `client_link.rs` and `client_reconnect.rs`. Outside tests, the CCR-R2
+changes are help strings, two comments, one doc comment and the leave log line. There is no new
+acknowledgement, wire message, D-Bus method, error name, exit status, JSON kind, diagnostics
+field, client probe or front-end mutation.
+
+**Parent.** CCR-R2 is accepted on software evidence:
+- The CLI, TUI, desktop app, guides, comments and log tell the truth when no client receives the
+  closing message (CCR-R2-02), and restoring the old claim fails their regressions (CCR-R2-03).
+- The pending outcome keeps its error name, exit status 6 and kind, and still says to repeat the
+  leave.
+- Delivery and ordinary loss keep their distinct effects (this entry).
+
+Driving the adverse cases over a private broker into a real client is CCF-INTEGRATION-01.
+
+**Checks.** `tmp/fullcheck.sh` (28 steps) passed. The desktop sources are unchanged since the CCR-R2-03 run. The link check and privacy grep passed.
