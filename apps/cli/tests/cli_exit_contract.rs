@@ -259,8 +259,19 @@ fn cli_exit_statuses_propagate_typed_broker_failures() -> Result<(), Box<dyn std
         let envelope: serde_json::Value = serde_json::from_slice(&pending.stderr)?;
         assert_eq!(envelope["error"]["kind"], "leave_cleanup_pending");
         assert_eq!(envelope["error"]["code"], 6);
+        assert!(
+            envelope["error"]["help"]
+                .as_str()
+                .is_some_and(|help| help.ends_with("#leave-cleanup-pending"))
+        );
         let human = run(&["network", "leave"])?;
-        assert!(String::from_utf8_lossy(&human.stderr).contains("network leave"));
+        let advice = String::from_utf8_lossy(&human.stderr);
+        assert!(advice.contains("network leave"), "{advice}");
+        // CCR-R2-03: through the real client, the advice claims the commit, never delivery.
+        assert!(advice.contains("The leave is committed"), "{advice}");
+        for claim in ["told", "received", "delivered"] {
+            assert!(!advice.contains(claim), "{claim}: {advice}");
+        }
 
         // The JSON failure envelope carries the same typed category.
         let denied = run(&["--json", "network", "reconnect"])?;

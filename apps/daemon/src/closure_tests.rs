@@ -1527,8 +1527,24 @@ fn the_older_daemon_restores_an_ordinary_host() {
 
 // CCF-BASE-03 / CCR-R2: `LeaveCleanupPending` proves the leave was committed and its cleanup
 // is unfinished, nothing more. These are the outcomes in which it reaches the user although no
-// client received the closure; the CLI, TUI and desktop text for this error (at `b5d7b41`)
-// nevertheless says the other computers were told.
+// client received the closure (at `b5d7b41` the CLI, TUI and desktop text for this error said
+// the other computers were told). CCR-R2-03: each goes through the service to the D-Bus error
+// name the shared client maps to `LeaveCleanupPending`, and the daemon's own message claims
+// only the commit and the unfinished cleanup. The front ends' text is checked in their crates.
+
+/// The daemon's text for a pending leave: committed, cleanup unfinished, no delivery claim.
+fn assert_pending_claims_no_delivery(error: &RequestError) {
+    assert!(is_pending(error), "{error}");
+    let text = error.to_string();
+    assert!(text.contains("committed"), "{text}");
+    assert!(text.contains("cleanup is not finished"), "{text}");
+    for claim in ["told", "received", "delivered", "notified"] {
+        assert!(
+            !text.contains(claim),
+            "the pending error claims delivery: {text}"
+        );
+    }
+}
 
 #[test]
 fn ccr_r2_a_timed_out_announcement_then_failed_cleanup_is_pending_with_nobody_told() {
@@ -1538,14 +1554,18 @@ fn ccr_r2_a_timed_out_announcement_then_failed_cleanup_is_pending_with_nobody_to
         .set_for_tests(vec![NodeId::from_bytes([4; 16])]);
     harness.peers.publish_listener(Some((network(), 1)));
     *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    let started = Instant::now();
     let error = harness.leave().unwrap_err();
-    assert!(is_pending(&error), "{error}");
+    // The leave waited out the announcement budget: nothing answered for the listed client.
+    assert!(started.elapsed() >= Duration::from_millis(500));
+    assert_pending_claims_no_delivery(&error);
     let outcome = harness.peers.last_close_outcome_for_tests();
     assert!(
         outcome.is_none_or(|outcome| outcome.notified == 0),
         "{outcome:?}"
     );
     assert!(harness.intent_on_disk().is_some());
+    assert!(!harness.restorable_host());
 }
 
 #[test]
@@ -1554,13 +1574,42 @@ fn ccr_r2_a_failed_announcement_write_then_failed_cleanup_is_pending_with_nobody
     harness.peers.fail_network_closed_writes_for_tests();
     *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
     let error = harness.leave().unwrap_err();
-    assert!(is_pending(&error), "{error}");
+    assert_pending_claims_no_delivery(&error);
     let outcome = harness.peers.last_close_outcome_for_tests().unwrap();
     assert_eq!((outcome.notified, outcome.failed), (0, 1));
     // The client never got the closure, so it does not report one.
     std::thread::sleep(Duration::from_millis(500));
     assert!(!harness.client_is_terminal());
     assert!(harness.intent_on_disk().is_some());
+}
+
+#[test]
+fn ccr_r2_a_leave_with_no_client_then_failed_cleanup_is_pending_with_nobody_told() {
+    let harness = Harness::host_only();
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    let error = harness.leave().unwrap_err();
+    assert_pending_claims_no_delivery(&error);
+    assert!(
+        harness
+            .peers
+            .last_close_outcome_for_tests()
+            .is_none_or(|outcome| outcome.notified == 0)
+    );
+    // The repeated leave while the retry is backed off keeps the same claim.
+    assert_pending_claims_no_delivery(&harness.leave().unwrap_err());
+}
+
+#[test]
+fn ccr_r2_a_delivered_announcement_then_failed_cleanup_is_the_same_pending_outcome() {
+    // The client is told this time, yet the outcome and its text are the same: the error
+    // cannot distinguish delivery from none, so it claims neither.
+    let harness = Harness::with_client();
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    let error = harness.leave().unwrap_err();
+    assert_pending_claims_no_delivery(&error);
+    let outcome = harness.peers.last_close_outcome_for_tests().unwrap();
+    assert_eq!((outcome.notified, outcome.failed), (1, 0));
+    assert!(harness.wait_client_terminal(5));
 }
 
 // CCR-R1-02: the leave's preparation record. It is written before anything changes the role

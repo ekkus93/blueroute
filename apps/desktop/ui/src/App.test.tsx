@@ -528,6 +528,23 @@ test("a refused leave shows the reason and keeps the network", async () => {
   expect(screen.getByRole("heading", { name: "Lab" })).toBeTruthy();
 });
 
+// CCR-R2-03: a pending leave proves the commit and unfinished cleanup, never that the other
+// computers got the closing message.
+test("a leave with cleanup pending says it is committed and never that computers were told", async () => {
+  const leaveNetwork = vi.fn<DaemonApi["leaveNetwork"]>(() =>
+    Promise.reject("leave_cleanup_pending"),
+  );
+  render(<App api={fakeApi({ leaveNetwork })} subscribe={fakeSubscribe().subscribe} />);
+  fireEvent.click(await findButton("Leave this network"));
+  fireEvent.click(button("Yes, leave"));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("cleanup is not finished");
+  expect(alert.textContent).toContain("The leave is committed");
+  expect(alert.textContent).toContain("Choose Leave again");
+  expect(alert.textContent).toContain("did not get the closing message");
+  expect(alert.textContent).not.toMatch(/told|received|delivered|notified/);
+});
+
 test("a refusal for this account says why and what to do instead", async () => {
   const leaveNetwork = vi.fn<DaemonApi["leaveNetwork"]>(() =>
     Promise.reject("session_not_allowed"),

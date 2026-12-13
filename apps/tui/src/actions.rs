@@ -133,6 +133,12 @@ impl Action {
         self.failure_from(error.kind(), error.authorization_refusal(), reason(error))
     }
 
+    /// The failure shown for a client error of this kind, with no refusal reason.
+    #[cfg(test)]
+    pub(crate) fn failure_for_tests(&self, kind: ClientErrorKind) -> Finished {
+        self.failure_from(kind, None, None)
+    }
+
     fn failure_from(
         &self,
         kind: ClientErrorKind,
@@ -419,5 +425,29 @@ mod tests {
                 .progress()
                 .contains("password")
         );
+    }
+
+    // CCR-R2-03: a pending leave proves the commit and unfinished cleanup, never that the other
+    // computers got the closing message.
+    #[test]
+    fn a_pending_leave_claims_the_commit_and_never_delivery() {
+        let leave = Action::Leave("Rig".to_owned());
+        let pending = problem(leave.failure_from(ClientErrorKind::LeaveCleanupPending, None, None));
+        assert_eq!(pending.heading, "Could not leave the network");
+        assert_eq!(
+            pending.title,
+            "The network is closing, but cleanup is not finished"
+        );
+        assert!(
+            pending.help.starts_with("The leave is committed"),
+            "{pending:?}"
+        );
+        assert!(pending.help.contains("Choose Leave again"));
+        assert!(pending.help.contains("retries automatically"));
+        assert!(pending.help.contains("did not get the closing message"));
+        for claim in ["told", "received", "delivered", "notified"] {
+            assert!(!pending.help.contains(claim), "{claim}: {pending:?}");
+            assert!(!pending.title.contains(claim), "{claim}: {pending:?}");
+        }
     }
 }

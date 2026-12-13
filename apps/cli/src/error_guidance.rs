@@ -225,4 +225,35 @@ mod tests {
         let human = format_failure_with(4, Some(Detail::PeerAuthentication), "refused", false);
         assert!(human.contains("peer local-key") && !human.contains("PolicyKit"));
     }
+
+    /// Words that would claim the closing message reached the other computers (CCR-R2).
+    const DELIVERY_CLAIMS: [&str; 4] = ["told", "received", "delivered", "notified"];
+
+    // CCR-R2-03: a pending leave proves the commit and unfinished cleanup, never delivery. The
+    // human advice and the guide section the JSON `help` link opens must both say so.
+    #[test]
+    fn pending_cleanup_advice_claims_the_commit_and_never_delivery() {
+        let human = format_failure_with(6, Some(Detail::LeaveCleanupPending), "closing", false);
+        assert!(human.contains("The leave is committed, but cleanup is not finished"));
+        assert!(human.contains("blueroute network leave") && human.contains("automatically"));
+        assert!(human.contains("does not show whether"), "{human}");
+        for claim in DELIVERY_CLAIMS {
+            assert!(!human.contains(claim), "{claim}: {human}");
+        }
+        let json = format_failure_with(6, Some(Detail::LeaveCleanupPending), "closing", true);
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let help = value["error"]["help"].as_str().unwrap();
+        let anchor = help.rsplit_once('#').unwrap().1;
+        assert_eq!(anchor, "leave-cleanup-pending");
+        let guide = include_str!("../../../docs/TROUBLESHOOTING.md");
+        let section = guide
+            .split("\n### ")
+            .find(|section| section.starts_with("Leave cleanup pending\n"))
+            .expect("the JSON help link names an existing section");
+        assert!(section.contains("was committed"), "{section}");
+        assert!(section.contains("nothing confirms receipt"), "{section}");
+        for claim in ["were told", "was told", "computers were notified"] {
+            assert!(!section.contains(claim), "{claim}: {section}");
+        }
+    }
 }

@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2-01 and CCR-R2-02 done 2026-12-13; CCR-R2 (rest), CCR-R3, integration, validation and closeout open  
+**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2-01 to CCR-R2-03 done 2026-12-13; CCR-R2 (rest), CCR-R3, integration, validation and closeout open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -118,7 +118,7 @@ after correction. Simulated compatibility is labelled separately from installed 
 - [x] **CCR-R2-02** Correct CLI human/JSON guidance, TUI, desktop, comments and user/admin/
   troubleshooting text. Use committed/pending-cleanup wording and best-effort notification.
   Do not claim clients were told from the pending-cleanup error or infer receipt from a write count.
-- [ ] **CCR-R2-03** Test timeout and failed write followed by failed cleanup through the service
+- [x] **CCR-R2-03** Test timeout and failed write followed by failed cleanup through the service
   and shared client error mapping. Verify public help/rendered text in the relevant formatter,
   action and component fixtures; restoring the unconditional claim must fail the regression.
 - [ ] **CCR-R2-04** Retain successful pinned-host closure, no-peer/no-worker behavior, vanished
@@ -306,7 +306,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | --- | --- | --- | --- | --- |
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
 | CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back; the CCR-R1-08 three-reader matrix over 64 durable states ([journal](#ccr-r1-08-older-readers-against-every-durable-state-2026-12-13)) fails on the CCR-R1-04 code | Software only, with simulated older readers (`af56171`, `b5d7b41`); no installed downgrade | None for CCR-R1. Private-broker integration (CCF-INTEGRATION-02) and installed-package qualification (CCF-VALIDATE-03) remain |
-| CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Pending | Pending | CCR-R2-03, CCR-R2-04 and parent acceptance |
+| CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)) | Software only | CCR-R2-04 and parent acceptance |
 | CCR-R3 | Pending | Pending | Pending | CCR-R3-01 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
 | CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
@@ -890,3 +890,55 @@ troubleshooting guides finds no remaining claim that clients were told, outside 
 names and "nobody was told" for outcome U.
 
 **Checks.** `tmp/fullcheck.sh` (28 steps) and the desktop format, lint, typecheck, test and build: all passed. The five omitted private-bus tests were not rerun because nothing they exercise changed beyond log text. The link check and privacy grep passed.
+
+### CCR-R2-03: regression tests (2026-12-13)
+
+**Source.** `07fafdd` plus this change; tests only, plus one test-only TUI helper
+(`Action::failure_for_tests`). Requirement CF-NOTIFY-04 and CF-VERIFY-01.
+
+**Service** (`apps/daemon/src/closure_tests.rs`, driving `Service::execute`):
+- `ccr_r2_a_timed_out_announcement_then_failed_cleanup_is_pending_with_nobody_told`: a listed
+  client, no worker answering (the leave waits out the 500 ms budget), then the teardown fails.
+- `ccr_r2_a_failed_announcement_write_then_failed_cleanup_is_pending_with_nobody_told`: a real
+  client session, the write fails (`notified 0, failed 1`), then the teardown fails. The client
+  does not report a closure.
+- `ccr_r2_a_leave_with_no_client_then_failed_cleanup_is_pending_with_nobody_told`: nobody
+  connected, then the teardown fails. It also checks the repeated leave.
+- `ccr_r2_a_delivered_announcement_then_failed_cleanup_is_the_same_pending_outcome`: the client
+  is told (`notified 1`) and reports a closure, but the outcome and text are the same. That is
+  why the error can claim neither delivery nor its absence.
+
+Each asserts the D-Bus error name `org.blueroute.Error.LeaveCleanupPending`. Each also checks the
+daemon's message says "committed" and "cleanup is not finished" and contains none of "told",
+"received", "delivered" or "notified".
+
+**Error mapping and front ends.**
+- **D-Bus.** The name reaches the bus unchanged (the C-02 private-bus test
+  `failed_and_committed_host_leaves_reach_front_ends_over_dbus_as_the_client_sees_them`).
+- **Shared client.** It maps the name to `ClientErrorKind::LeaveCleanupPending`
+  (`remote_error_kind` unit test).
+- **CLI.**
+  - `cli_exit_contract` (private bus, CLI binary, real client) now also checks the human advice
+    says "The leave is committed" and makes no delivery claim, and that the JSON `help` link
+    names `#leave-cleanup-pending`.
+  - `error_guidance::tests::pending_cleanup_advice_claims_the_commit_and_never_delivery` checks
+    the human text and that the troubleshooting section the JSON link opens says "was committed"
+    and "nothing confirms receipt", without "were told".
+- **TUI.**
+  - `actions::tests::a_pending_leave_claims_the_commit_and_never_delivery` checks the action text.
+  - `app::tests::a_pending_leave_window_says_committed_and_never_that_computers_were_told`
+    checks the rendered window after a leave.
+- **Desktop.** `App.test.tsx`, "a leave with cleanup pending says it is committed and never that
+  computers were told", checks the rendered alert after a leave the bridge reports as
+  `leave_cleanup_pending`.
+
+The cause of the failure does not reach the mapping, which keys on the error name alone, so no
+new private-bus fixture was added for the timeout and write-failure variants. Driving them over
+the bus is CCF-INTEGRATION-01.
+
+**Negative controls.**
+- With the `b5d7b41` help text restored in the CLI, TUI, desktop and troubleshooting guide, all
+  five front-end tests fail: CLI unit, `cli_exit_contract`, TUI action, TUI window and desktop.
+- With "clients were told" added to the daemon's pending message, all four service tests fail.
+
+**Checks.** `tmp/fullcheck.sh` (28 steps, including `cli_exit_contract` on a private bus) passed. In the first desktop run the existing test "the appearance choice applies at once and is remembered" failed once; it failed once more in 3 full reruns, then passed 16 of 16 full runs with and without the new test. It asserts synchronously on a theme the app applies in an effect, and both failures were straight after a workspace build. It is unrelated to this change and recorded as intermittent. The complete desktop check (format, lint, typecheck, 53 tests, build) then passed. The link check and privacy grep passed.

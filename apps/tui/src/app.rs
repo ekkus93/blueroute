@@ -979,6 +979,22 @@ mod tests {
         assert_eq!(app.screen, Screen::Devices);
     }
 
+    // CCR-R2-03: the window shown for a pending leave, as rendered, claims the commit only.
+    #[test]
+    fn a_pending_leave_window_says_committed_and_never_that_computers_were_told() {
+        let mut app = loaded(hosting());
+        app.on_key(key(KeyCode::Char('l')));
+        app.on_key(key(KeyCode::Char('y')));
+        let leave = app.take_action().unwrap();
+        app.on_finished(
+            leave.failure_for_tests(blueroute_client::ClientErrorKind::LeaveCleanupPending),
+        );
+        let text = render(&app, 100, 30);
+        assert!(text.contains("cleanup is not finished"), "{text}");
+        assert!(text.contains("committed"), "{text}");
+        assert!(!text.contains("told"), "{text}");
+    }
+
     #[test]
     fn leave_asks_first_runs_once_and_reports_how_it_ended() {
         let mut app = loaded(hosting());

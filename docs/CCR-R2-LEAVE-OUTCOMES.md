@@ -1,7 +1,7 @@
 # CCR-R2 host-leave outcomes: what each one guarantees
 
 **Status** · DEFINED 2026-12-13 (CCR-R2-01). Front-end, guide, comment and log text corrected
-2026-12-13 (CCR-R2-02). Tests in CCR-R2-03 and CCR-R2-04  
+2026-12-13 (CCR-R2-02). Regression tests 2026-12-13 (CCR-R2-03); retained behaviour in CCR-R2-04  
 **Owner** · [Follow-up TODO](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccr-r2--report-committed-closure-without-promising-delivery) ·
 requirements [CF-NOTIFY-01 to -04](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md#ccr-r2-accurate-notification-and-cleanup-language)  
 **Builds on** · [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) section 4 (the transaction and
