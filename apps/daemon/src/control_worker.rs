@@ -81,6 +81,12 @@ struct PeerBoard {
     close_outcome: Option<CloseOutcome>,
     /// A committed closure refuses new admissions for this network (C-02).
     closing: Option<NetworkId>,
+    /// Tests only: the per-session `NetworkClosed` write budget, to force the real write to fail.
+    #[cfg(test)]
+    write_budget_for_tests: Option<Duration>,
+    /// Tests only: the last outcome the worker reported, kept after the leave takes it.
+    #[cfg(test)]
+    last_close_outcome_for_tests: Option<CloseOutcome>,
 }
 
 /// One request to tell a listener's sessions that the network is closing (P7-006, C-02).
@@ -155,7 +161,7 @@ impl AuthenticatedControlPeers {
         }
     }
 
-    fn admission_closed(&self, network: NetworkId) -> bool {
+    pub(crate) fn admission_closed(&self, network: NetworkId) -> bool {
         self.0
             .lock()
             .map(|board| board.closing == Some(network))
@@ -204,11 +210,29 @@ impl AuthenticatedControlPeers {
     }
 
     fn finish_close(&self, ticket: u64, outcome: CloseOutcome) {
-        if let Ok(mut board) = self.0.lock()
-            && board.close_waiting == Some(ticket)
-        {
-            board.close_outcome = Some(outcome);
+        if let Ok(mut board) = self.0.lock() {
+            #[cfg(test)]
+            {
+                board.last_close_outcome_for_tests = Some(outcome);
+            }
+            if board.close_waiting == Some(ticket) {
+                board.close_outcome = Some(outcome);
+            }
         }
+    }
+
+    /// The per-session budget for writing `NetworkClosed`.
+    fn network_closed_write_budget(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(budget) = self
+            .0
+            .lock()
+            .ok()
+            .and_then(|board| board.write_budget_for_tests)
+        {
+            return budget;
+        }
+        NETWORK_CLOSED_WRITE_BUDGET
     }
 
     fn withdraw_close(&self, ticket: u64) {
@@ -279,6 +303,22 @@ impl AuthenticatedControlPeers {
             peers: self.clone(),
             generation,
         }
+    }
+
+    /// Make every `NetworkClosed` write run out of time before its first byte.
+    #[cfg(test)]
+    pub(crate) fn fail_network_closed_writes_for_tests(&self) {
+        if let Ok(mut board) = self.0.lock() {
+            board.write_budget_for_tests = Some(Duration::ZERO);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn last_close_outcome_for_tests(&self) -> Option<CloseOutcome> {
+        self.0
+            .lock()
+            .ok()
+            .and_then(|board| board.last_close_outcome_for_tests)
     }
 
     #[cfg(test)]
@@ -549,11 +589,14 @@ fn cut_off(pending: &mut Vec<PendingHandshake>) {
 }
 
 /// Send each session the terminal `NetworkClosed`, each within its own budget, and end them all.
-fn send_network_closed(sessions: &mut Vec<RegisteredControlSession<'_>>) -> (usize, usize) {
+fn send_network_closed(
+    sessions: &mut Vec<RegisteredControlSession<'_>>,
+    budget: Duration,
+) -> (usize, usize) {
     let (mut notified, mut failed) = (0, 0);
     for session in sessions.iter_mut() {
         let sent = Instant::now()
-            .checked_add(NETWORK_CLOSED_WRITE_BUDGET)
+            .checked_add(budget)
             .is_some_and(|deadline| session.send_network_closed_until(deadline).is_ok());
         if sent {
             notified += 1;
@@ -598,7 +641,8 @@ fn run_worker(
                         .is_some_and(|owner| owner.network() == request.network);
                 let mut outcome = CloseOutcome::default();
                 if applies {
-                    let (notified, failed) = send_network_closed(&mut sessions);
+                    let (notified, failed) =
+                        send_network_closed(&mut sessions, peers.network_closed_write_budget());
                     outcome = CloseOutcome {
                         notified,
                         failed,

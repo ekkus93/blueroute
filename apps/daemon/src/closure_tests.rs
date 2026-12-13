@@ -127,11 +127,25 @@ impl StarHostRuntime for FakeRuntime {
     }
 }
 
-pub(crate) struct FixedId(NetworkId);
+/// The test network's ID for the first create, then [`LATER`] for any create after it.
+pub(crate) struct FixedId(NetworkId, AtomicUsize);
+
+/// A network created later by the same daemon.
+pub(crate) const LATER: [u8; 16] = [6; 16];
+
+impl FixedId {
+    fn new(first: NetworkId) -> Self {
+        Self(first, AtomicUsize::new(0))
+    }
+}
 
 impl NetworkIdGenerator for FixedId {
     fn generate(&self) -> Result<NetworkId, CoreError> {
-        Ok(self.0)
+        Ok(if self.1.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.0
+        } else {
+            NetworkId::from_bytes(LATER)
+        })
     }
 }
 
@@ -329,7 +343,7 @@ impl Harness {
             DaemonConfig::default(),
             capabilities.clone(),
             runtime.clone(),
-            FixedId(network()),
+            FixedId::new(network()),
         ));
         futures_lite::future::block_on(operations.create_network(DisplayName::new("Lab").unwrap()))
             .unwrap();
@@ -448,6 +462,23 @@ impl Harness {
     /// session the way a joined client does: `NetworkClosed` ends it as `HostClosed`, anything
     /// else as an ordinary loss.
     pub(crate) fn connect_client(&mut self) {
+        self.endpoint_and_connect();
+        until("the host lists the client", 6, || {
+            !self.peers.hosted().is_empty()
+        });
+    }
+
+    /// The NAP control listener's endpoint, once it is bound.
+    pub(crate) fn endpoint(&self) -> SocketAddrV4 {
+        let mut found = None;
+        until("the NAP control listener binds", 6, || {
+            found = *self.runtime.0.endpoint.lock().unwrap();
+            found.is_some()
+        });
+        found.unwrap()
+    }
+
+    fn endpoint_and_connect(&mut self) {
         let endpoint = {
             let mut found = None;
             until("the NAP control listener binds", 6, || {
@@ -476,9 +507,6 @@ impl Harness {
         ))
         .unwrap();
         self.reconnector.joined(network()).unwrap();
-        until("the host lists the client", 6, || {
-            !self.peers.hosted().is_empty()
-        });
     }
 
     pub(crate) fn leave(&self) -> Result<String, RequestError> {
@@ -528,7 +556,7 @@ impl Harness {
             DaemonConfig::default(),
             self.capabilities.clone(),
             runtime.clone(),
-            FixedId(network()),
+            FixedId::new(network()),
         ));
         (operations, runtime)
     }
@@ -1129,4 +1157,122 @@ fn failed_and_committed_host_leaves_reach_front_ends_over_dbus_as_the_client_see
         assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
         assert!(harness.client_is_terminal());
     });
+}
+
+// C-02-07: a write failure while telling a client. The closure is committed whatever the send
+// achieves (CLOSE-05): the leave finishes at once, and the client, never told, sees an ordinary
+// loss and keeps redialing instead of reporting a closure it did not receive.
+#[test]
+fn a_failed_network_closed_write_neither_holds_up_nor_changes_the_committed_closure() {
+    let harness = Harness::with_client();
+    harness.peers.fail_network_closed_writes_for_tests();
+    let started = Instant::now();
+    harness.leave().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(3));
+    let outcome = harness.peers.last_close_outcome_for_tests().unwrap();
+    assert!(outcome.applied && !outcome.timed_out, "{outcome:?}");
+    assert_eq!((outcome.notified, outcome.failed), (0, 1));
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(harness.intent_on_disk().is_none());
+    assert!(!harness.hosting());
+    until("the client redials after an ordinary loss", 12, || {
+        harness.client_runtime.attempts.load(Ordering::SeqCst) > 0
+    });
+    assert!(!harness.client_is_terminal());
+}
+
+// C-02-04: a handshake still in progress when the closure commits is cut off at once (it is not
+// left to run out its 15 s budget), and nobody is admitted until the closure finishes.
+#[test]
+fn a_handshake_in_progress_at_the_commit_is_cut_off_and_admission_resumes_after() {
+    use std::io::Read;
+    let mut harness = Harness::host_only();
+    // A peer that connects and never sends its TLS hello: its handshake stays pending.
+    let mut stalled = std::net::TcpStream::connect(harness.endpoint()).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    harness.peers.begin_closing(network());
+    stalled
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let started = Instant::now();
+    // The host may already have sent its preface; read until the socket ends.
+    let mut buffer = [0_u8; 512];
+    let ended = loop {
+        match stalled.read(&mut buffer) {
+            Ok(0) => break Ok(()),
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                break Err(error);
+            }
+            // Reset by the host: also cut off.
+            Err(_) => break Ok(()),
+        }
+    };
+    assert!(
+        ended.is_ok(),
+        "the pending handshake was not cut off: {ended:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(4));
+    assert!(harness.peers.hosted().is_empty());
+    // Once the closure is over (here: abandoned by the test), admission is decided by membership.
+    harness.peers.finish_closing(network());
+    harness.connect_client();
+    assert!(!harness.peers.hosted().is_empty());
+}
+
+// C-02-04: after a finished closure the same daemon creates another network. Nothing from the
+// earlier leave remains: no closing state or record, no close request, admission open. A stale
+// request could only name the old listener generation and would end nothing (`control_worker`
+// `a_request_is_scoped_to_its_network_and_dropping_the_waiter_withdraws_it`).
+#[test]
+fn a_network_created_after_a_finished_closure_starts_clean() {
+    let harness = Harness::with_client();
+    harness.leave().unwrap();
+    assert!(harness.wait_client_terminal(5));
+    let later = futures_lite::future::block_on(
+        harness
+            .operations
+            .create_network(DisplayName::new("Later").unwrap()),
+    )
+    .unwrap();
+    assert_eq!(later, NetworkId::from_bytes(LATER));
+    assert!(harness.hosting());
+    assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 2);
+    assert!(harness.operations.closing_status().is_none());
+    assert!(harness.intent_on_disk().is_none());
+    assert!(!harness.peers.close_pending_for_tests());
+    assert!(!harness.peers.admission_closed(later));
+    assert!(!harness.peers.admission_closed(network()));
+    assert_eq!(
+        current_network(&harness.store.load().unwrap()).unwrap(),
+        Some(later)
+    );
+}
+
+// C-02-04: a running check (the maintenance tick) that arrives while a leave holds the host does
+// nothing: it neither reasserts nor restores hosting under the committed closure.
+#[test]
+fn a_running_check_during_a_leave_leaves_the_host_alone() {
+    let harness = Harness::without_worker();
+    harness
+        .peers
+        .set_for_tests(vec![NodeId::from_bytes([4; 16])]);
+    harness.peers.publish_listener(Some((network(), 1)));
+    let mut leave = Box::pin(harness.service.execute(Command::LeaveNetwork));
+    assert!(futures_lite::future::block_on(futures_lite::future::poll_once(&mut leave)).is_none());
+    // Committed and announcing; not yet torn down.
+    assert!(harness.intent_on_disk().is_some());
+    assert!(harness.hosting());
+    assert!(!futures_lite::future::block_on(harness.operations.reconcile_running()).unwrap());
+    assert_eq!(harness.runtime.0.reasserts.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
+    futures_lite::future::block_on(leave).unwrap();
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(!harness.hosting());
+    assert_eq!(harness.runtime.0.starts.load(Ordering::SeqCst), 1);
 }
