@@ -137,6 +137,9 @@ jobs:
       - name: Advertisement lifecycle against a stand-in BlueZ (C-01)
         run: dbus-run-session -- cargo test -p blueroute-linux --test advertisement_lifecycle --locked -- --ignored
 
+      - name: Running-host repair through the real BlueZ backend on a private bus (C-01)
+        run: dbus-run-session -- cargo test -p blueroute-daemon --lib --locked -- --ignored --exact single_star::repair_bus_tests::repair_entry_point_recovers_the_advertisement_over_a_private_bus
+
       - name: Host leave failures over a private bus into a real client session (C-02)
         run: dbus-run-session -- cargo test -p blueroute-daemon --lib --locked -- --ignored --exact closure_tests::failed_and_committed_host_leaves_reach_front_ends_over_dbus_as_the_client_sees_them
 

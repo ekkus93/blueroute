@@ -33,6 +33,7 @@ dbus-run-session -- cargo test -p <pkg> --test <file> --locked -- --ignored --ex
 - `-p blueroute-linux --test bluez_link_changes` (all its tests: `-- --ignored`; a stand-in BlueZ on the private session bus)
 - `-p blueroute-linux --test host_changes` (all its tests: `-- --ignored`; stand-in BlueZ and NetworkManager on the private session bus)
 - `-p blueroute-linux --test advertisement_lifecycle` (all its tests: `-- --ignored`; re-runs its own binary with `DBUS_SYSTEM_BUS_ADDRESS` set to the private bus and drives the real `BluezBackend` advertisement lifecycle against a stand-in BlueZ, C-01)
+- `-p blueroute-daemon --lib` with `-- --ignored --exact single_star::repair_bus_tests::repair_entry_point_recovers_the_advertisement_over_a_private_bus` (re-runs its own binary with `DBUS_SYSTEM_BUS_ADDRESS` set to the private bus; the daemon's running-host repair drives the real `BluezBackend` against a stand-in BlueZ, C-01)
 - `-p blueroute-daemon --lib` with `-- --ignored --exact closure_tests::failed_and_committed_host_leaves_reach_front_ends_over_dbus_as_the_client_sees_them` (a stand-in PolicyKit and the real service on the private session bus, with a real client session on loopback; C-02)
 
 Desktop frontend checks (run in `apps/desktop`, also in CI): `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
