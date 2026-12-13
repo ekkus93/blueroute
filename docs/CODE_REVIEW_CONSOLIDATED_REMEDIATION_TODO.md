@@ -233,6 +233,7 @@ cleanup errors remain visible and retryable.
   (`LeaveCleanupPending`, no restoration: `announced_then_teardown_failure_*`,
   `announced_then_save_*`). Over D-Bus:
   `failed_and_committed_host_leaves_reach_front_ends_over_dbus_as_the_client_sees_them`.
+  *Current verdict (2026-12-13): [CCR-R3-07](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13). The evidence above is kept as recorded.*
 - [x] **C-02-03** Make restart follow the durable intent. If closure can commit before cleanup,
   persist enough information to finish cleanup and prevent host restoration. If state formats
   change, test existing v3 host/client records and interrupted migration using the repository's
@@ -242,6 +243,7 @@ cleanup errors remain visible and retryable.
   finishes cleanup, 0 starts). No state-format change: the intent is a separate
   `closing-host/closing-host-v1` file, and v3 membership is unchanged (SPEC invariant 14), so no
   migration test is needed.
+  *Current verdict (2026-12-13): [CCR-R3-07](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13). The evidence above is kept as recorded.*
 - [x] **C-02-04** Scope pending worker/notification work to the network transition and generation.
   Cover a delayed handshake, timeout, failed send, cancelled wait, repeated leave, subsequent
   create and a concurrent reconciliation request. Preserve bounded scheduling and no replay.
@@ -276,6 +278,7 @@ cleanup errors remain visible and retryable.
   checking the D-Bus error name, `Status`, `closing_network` and the client's state. The
   save-failure cases, with the host restored and with restoration failing, run through the same
   service dispatch in `closure_tests` (`announced_then_save_*`), without the bus hop.
+  *Current verdict (2026-12-13): [CCR-R3-07](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13). The evidence above is kept as recorded.*
 - [x] **C-02-07** Retain the successful P7-006 path. Test no-client and repeated leave, a peer
   lost during notification, a timed-out request, a write failure and an ordinary disconnect.
   Assert that work from a previous leave cannot terminate sessions of a later network.
@@ -306,6 +309,7 @@ successful notification and authentication cases remain green.
   successful scoped rig run, and C-02's additional P7-006 failure criteria.
   Evidence: [CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#c-03-02-original-task-inventory](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#c-03-02-original-task-inventory); 154/154 rechecked
   in the C-03-07 pass.
+  *Current verdict (2026-12-13): [CCR-R3-07](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13). The evidence above is kept as recorded.*
 - [x] **C-03-03** Record accepted BR-01, BR-04, bridge ownership and strict client-leave software
   outcomes at their qualified revisions. Carry C-01's remaining repair defect, BR-02's
   third-device check and unrun physical conditions as distinct open requirements.
@@ -322,6 +326,7 @@ successful notification and authentication cases remain green.
   (term table across SPEC, protocol, threat model, guides and CLI/TUI/desktop). Tracked fixes in
   the C-03 docs commit after `fc324c3` (USER_GUIDE leave, TROUBLESHOOTING host-closed, P5-PROTOCOL
   older peer and missed message). Consolidated pair updated to the C-01/C-02 fix revisions.
+  *Current verdict (2026-12-13): [CCR-R3-07](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13). The evidence above is kept as recorded.*
 - [x] **C-03-06** Check package TUI wording, local/remote/no-agent permissions guidance, Part A/B
   status, ADR summaries and evidence links. Record the unresolved unsafe-Rust/BNEP policy
   discrepancy accurately, or link its actual resolution at the governing source.
@@ -329,6 +334,7 @@ successful notification and authentication cases remain green.
   unsafe/BNEP exception stated in `CONTRIBUTING.md` and the remediation spec; TUI read-only lines
   point to the 2026-12-11 decision (maintainer approval 2026-12-12). Installed permissions and
   full Part A/B row checks stay with CCR-QUALIFY (BR-05).
+  *Current verdict (2026-12-13): [CCR-R3-07](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13). The evidence above is kept as recorded.*
 - [x] **C-03-07** Store repository-maintained reproduction and validation evidence for these
   fixes. Verify local files/anchors and compare consolidated IDs, original subtasks and
   acceptance gates for omissions or contradictory completion claims.
@@ -337,6 +343,7 @@ successful notification and authentication cases remain green.
   remediation docs, including the mutation outputs
   ([summary](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#regression-sensitivity-outputs)), are
   committed to the repository (maintainer decision 2026-12-12).
+  *Current verdict (2026-12-13): [CCR-R3-07](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13). The evidence above is kept as recorded.*
 
 **Acceptance.** Current documents agree with the candidate, accepted decisions and qualified
 evidence. Every original task is accounted for, and physical/support/release criteria retain their
@@ -518,6 +525,11 @@ Remaining gates, not part of this backlog:
 - P6-012 (joins that miss a rarely received advertisement; fixed and accepted on one pair
   2026-12-13).
 - P13-004's adapter that changes path (fixed in software 2026-12-13; physical check open).
+
+*Later (2026-12-13): the follow-up review found three defects that this closeout did not catch:
+downgrade safety (CCR-R1), the pending-cleanup wording (CCR-R2) and the register rows (CCR-R3).
+The current verdicts for CCR-CLOSEOUT-01 to -03 are in [CCR-R3-07](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13); the observations above are kept as
+recorded.*
 
 **Acceptance.** Every applicable criterion has evidence or an explicitly open qualification gate.
 Each closed finding has a durable reproduction, a verified correction and current status links.

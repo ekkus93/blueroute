@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3-01 to CCR-R3-06 done 2026-12-13; CCR-R3 (rest), integration, validation and closeout open  
+**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3 accepted 2026-12-13 (documentation); integration, validation and closeout open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -40,7 +40,7 @@ or acceptance item.
 | CCF-BASE | Reproducible baseline, inventories and sensitive reproductions | Current source and accepted guidance | [x] |
 | CCR-R1 | Durable closure prevents older-reader Host restoration | CCF-BASE; documented transaction protocol | [x] |
 | CCR-R2 | Public outcomes accurately distinguish closure and notification | CCF-BASE; final transaction outcome vocabulary | [x] |
-| CCR-R3 | Current registers and complete comparison evidence agree | CCF-BASE; final CCR-R1/R2 behavior for closeout | [-] |
+| CCR-R3 | Current registers and complete comparison evidence agree | CCF-BASE; final CCR-R1/R2 behavior for closeout | [x] |
 | CCF-INTEGRATION | Actual service/store/client/older-reader boundaries verified | Relevant CCR-R1/R2 implementation | [ ] |
 | CCF-VALIDATE | Exact candidate software and isolated package qualification | CCR-R1/R2, CCF-INTEGRATION and current docs | [ ] |
 | CCF-CLOSEOUT | Findings, requirements and original gates reconciled | All applicable work and scoped evidence | [ ] |
@@ -151,7 +151,7 @@ behavior retain their existing distinct effects without widening protocol or fro
 - [x] **CCR-R3-06** Store the complete comparison evidence and reviewed baseline/candidate
   mappings in versioned documentation. Check file/fragment links, Markdown table column counts,
   unique task IDs, requirement/scenario coverage and completion consistency with repeatable checks.
-- [ ] **CCR-R3-07** Re-evaluate earlier C-02-02/03/06, C-03-02/05/06/07 and CCR-CLOSEOUT
+- [x] **CCR-R3-07** Re-evaluate earlier C-02-02/03/06, C-03-02/05/06/07 and CCR-CLOSEOUT
   acceptance against the corrections. Update their current verdicts or keep the specific criteria
   open with links here; do not overwrite earlier successful observations or close original release gates.
 
@@ -307,7 +307,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
 | CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back; the CCR-R1-08 three-reader matrix over 64 durable states ([journal](#ccr-r1-08-older-readers-against-every-durable-state-2026-12-13)) fails on the CCR-R1-04 code | Software only, with simulated older readers (`af56171`, `b5d7b41`); no installed downgrade | None for CCR-R1. Private-broker integration (CCF-INTEGRATION-02) and installed-package qualification (CCF-VALIDATE-03) remain |
 | CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
-| CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)); closure contract aligned across the C-02 design, SPEC summary, threat model, TODO and remediation notes and the user guide, with dated amendments; the 11 consolidated status differences, the BR-04 boxes and the handed-on stale wording applied (CCR-R3-05, [journal](#ccr-r3-05-closure-contract-and-summaries-aligned-2026-12-13)); comparison evidence and the baseline/candidate map stored, and a kept documentation check (`tools/doc-check`) run by `cargo test --workspace` (CCR-R3-06, [journal](#ccr-r3-06-stored-evidence-and-a-repeatable-documentation-check-2026-12-13)) | Document checks; `blueroute-doc-check` (9 unit tests with failing cases, repository test: 164 files, 0 findings) | No new observation; existing installed and rig records compared | CCR-R3-07 and parent acceptance |
+| CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)); closure contract aligned across the C-02 design, SPEC summary, threat model, TODO and remediation notes and the user guide, with dated amendments; the 11 consolidated status differences, the BR-04 boxes and the handed-on stale wording applied (CCR-R3-05, [journal](#ccr-r3-05-closure-contract-and-summaries-aligned-2026-12-13)); comparison evidence and the baseline/candidate map stored, and a kept documentation check (`tools/doc-check`) run by `cargo test --workspace` (CCR-R3-06, [journal](#ccr-r3-06-stored-evidence-and-a-repeatable-documentation-check-2026-12-13)); earlier C-02, C-03 and CCR-CLOSEOUT acceptance re-evaluated, with current verdicts and owners and the earlier records kept (CCR-R3-07, [journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) | Document checks; `blueroute-doc-check` (9 unit tests with failing cases, repository test: 164 files, 0 findings) | No new observation; existing installed and rig records compared | None for CCR-R3. Criteria it found open are owned elsewhere: CCF-INTEGRATION-01/02, CCF-CLOSEOUT, BR-05 with P5-007, P17-003 and P11-002 ([journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
 | CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
 | CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
@@ -1326,3 +1326,49 @@ Before the fixes above, the repository test failed with exactly those 3 findings
 and every private-bus suite in `CLAUDE.md`) passed 27. Clippy failed on two collapsible `if`s in
 the new crate, which were fixed, and clippy then passed. The new crate's 9 unit tests and its
 repository test passed, with 164 files and 0 findings.
+
+### CCR-R3-07: earlier acceptance re-evaluated (2026-12-13)
+
+**Source.** `2e013d4` plus this change; documentation only. Requirement CF-DOC-02. The earlier
+items are in
+[the consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md#c-02--coordinate-terminal-closure-with-the-host-transaction).
+That register is the historical record as of 2026-12-12 (CCR-R3-01 authority note). So its boxes
+and evidence stay as recorded, each item now carries a dated pointer here, and this table holds
+the current verdict. The tests that the earlier evidence cites still exist in
+`apps/daemon/src/closure_tests.rs` and pass.
+
+| Item | Earlier claim (kept) | What the corrections found | Current verdict | Open criteria and owner |
+| --- | --- | --- | --- | --- |
+| C-02-02 typed outcomes | Success, aborted before commit, committed with cleanup pending (`8512c66`) | The three outcomes hold. The refusal with an unresolved preparation (R2) and the unconfirmed commit (U) were added by CCR-R1-02/03. The pending outcome's help text promised receipt, corrected by CCR-R2-02. The guarantee of each outcome is defined in [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) | Met, as amended by CCR-R1-02/03 and CCR-R2-01 to -03 | None in software. Over the bus with the new states: CCF-INTEGRATION-01 |
+| C-02-03 restart follows the durable intent | Five phase boundaries; "no state-format change … no migration test is needed" | Restart by the current daemon holds. The format claim missed downgrade: an older daemon could restore a closed host, because the role guard was best effort and came after the commit (CCR-R1). CCR-R1 added a preparation record (a new file; v3 and `closing-host-v1` are unchanged) and ran both earlier readers against every durable state (CCR-R1-08) | Met after CCR-R1-02 to -08. The "no migration test is needed" sentence is superseded for downgrade | The earlier-reader matrix through production file formats and the old restore path: CCF-INTEGRATION-02 |
+| C-02-06 service leave through a private broker into a real client | Ownership refusal and committed teardown failure over D-Bus; save failures through dispatch | Still accurate for those cases. CCR-R2-03 added timeout and failed-write cases followed by failed cleanup, through the service, checking the outcome text | Met for its listed scenarios | Early guard/preparation failure over the broker into a real pinned client: CCF-INTEGRATION-01 |
+| C-03-02 original tasks against the consolidated register | 154/154 rechecked | P6-012 was added after that snapshot (155 tasks). The leaf-level comparison found 11 status differences and one contradicted ticked item (CCR-R3-03); the differences were applied in CCR-R3-05 | Superseded by CCR-R3-03 and CCR-R3-05; the 2026-12-12 snapshot stays correct for its date | P11-002 contradiction (TUI device count): P11-002, a front-end change outside this backlog |
+| C-03-05 closure vocabulary after C-02 | Term table across SPEC, protocol, threat model, guides and front ends | The table was right, but the CLI, TUI and desktop help, and two code comments, still said clients were told whenever cleanup was pending (CCF-BASE-03). Corrected by CCR-R2-02; CCR-R3-05 aligned the rest with CCR-R1 | Met after CCR-R2-02 and CCR-R3-05 | None |
+| C-03-06 package wording, permissions, Part A/B, ADR summaries, unsafe policy | Unsafe/BNEP and TUI wording resolved; installed permissions and Part A/B rows left to CCR-QUALIFY | CCR-QUALIFY never recorded the Part A/B rows; CCR-R3-04 completed them. The installed authorization recheck is done in part: root over SSH and one prompted xrdp change were observed. `USER_GUIDE.md` contradicted the `sudo` advice, fixed in CCR-R3-04 | Partial | No-agent refusal, dismissed prompt and remote "asked every time" on an installed system: BR-05 and P5-007. The ADR/SPEC row comparison: P17-003 (BR-05) |
+| C-03-07 stored evidence; links, IDs and completion claims | 0 broken links, 154/154 IDs, two Verified rows corrected | Its link pass covered a list of files. Across all tracked Markdown, CCR-R3-06's check found a broken anchor and two tables split by a pipe in code. The ID count is now 155 | Superseded by CCR-R3-06: a kept check in `cargo test --workspace` | None |
+| CCR-CLOSEOUT-01 independent review of C-01, C-02 and C-03 | One defect found and fixed; one limit filed under P13-004 | The review missed the downgrade defect (CCR-R1) and the receipt wording (CCR-R2) | Not met as a final review; the gaps it missed are fixed by CCR-R1 and CCR-R2 | Final review of every CF requirement and scenario: CCF-CLOSEOUT-01 |
+| CCR-CLOSEOUT-02 evidence register filled and reconciled | Each row carried its fix revision and checks | The fill overwrote the C-01/C-02 task rows (restored by CCR-R3-01), and remaining-acceptance cells kept obsolete directions (reconciled by CCR-R3-02) | Corrected by CCR-R3-01 and -02 | Final reconciliation: CCF-CLOSEOUT-02 |
+| CCR-CLOSEOUT-03 original references updated without closing gates | Software milestone recorded; gates listed | No gate was closed. But consolidated summaries overstated two tasks (P8-004 and P12-005 Verified, derived Partial) and understated four (CCR-R3-03); corrected in CCR-R3-05 | Met for "no gate closed"; summaries corrected | Production join, third device, range loss, adapter path change and release gates stay with their owners: CCF-CLOSEOUT-03 |
+
+**Earlier successful observations kept unchanged:**
+- the rig's committed-leave pass at `8512c66`, and the re-check at `6151bd1`;
+- the installed checks on the rig's client machine;
+- the adapter repair on `b227d5e`;
+- every mutation output.
+
+No original release gate is closed by this table.
+
+**CCR-R3 parent acceptance.**
+- Register rows have unambiguous states and agree with the evidence: CCR-R3-01 and -02, checked
+  by `blueroute-doc-check`.
+- The original-leaf and Part A/B inventories reconcile: CCR-R3-03 and -04.
+- Every remaining criterion has an owner and a scope: the table above and the CCR-R3-04
+  comparison.
+- Historical summaries are marked as such: the authority note, the dated pointers and the
+  CCR-R3-05 amendments.
+- Links and tables pass: the CCR-R3-06 check.
+
+CCR-R3 is therefore `[x]` as documentation work. Its open behavioral criteria belong to
+CCF-INTEGRATION and CCF-CLOSEOUT.
+
+**Checks.** `blueroute-doc-check` reported 0 findings. The privacy grep over the diff passed.
