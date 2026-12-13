@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3, integration, validation and closeout open  
+**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3-01 done 2026-12-13; CCR-R3 (rest), integration, validation and closeout open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -40,7 +40,7 @@ or acceptance item.
 | CCF-BASE | Reproducible baseline, inventories and sensitive reproductions | Current source and accepted guidance | [x] |
 | CCR-R1 | Durable closure prevents older-reader Host restoration | CCF-BASE; documented transaction protocol | [x] |
 | CCR-R2 | Public outcomes accurately distinguish closure and notification | CCF-BASE; final transaction outcome vocabulary | [x] |
-| CCR-R3 | Current registers and complete comparison evidence agree | CCF-BASE; final CCR-R1/R2 behavior for closeout | [ ] |
+| CCR-R3 | Current registers and complete comparison evidence agree | CCF-BASE; final CCR-R1/R2 behavior for closeout | [-] |
 | CCF-INTEGRATION | Actual service/store/client/older-reader boundaries verified | Relevant CCR-R1/R2 implementation | [ ] |
 | CCF-VALIDATE | Exact candidate software and isolated package qualification | CCR-R1/R2, CCF-INTEGRATION and current docs | [ ] |
 | CCF-CLOSEOUT | Findings, requirements and original gates reconciled | All applicable work and scoped evidence | [ ] |
@@ -131,7 +131,7 @@ behavior retain their existing distinct effects without widening protocol or fro
 
 ## CCR-R3 — Finish reconciliation and make the register reliable
 
-- [ ] **CCR-R3-01** Restore the declared four columns and explicit state cells for C-01/C-02
+- [x] **CCR-R3-01** Restore the declared four columns and explicit state cells for C-01/C-02
   in the earlier task register. Keep its evidence register structurally consistent with its own
   header. Name current versus historical authority and resolve contradictory parent/child status.
 - [ ] **CCR-R3-02** Reconcile each current evidence/remaining-acceptance row with later fixes,
@@ -307,7 +307,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
 | CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back; the CCR-R1-08 three-reader matrix over 64 durable states ([journal](#ccr-r1-08-older-readers-against-every-durable-state-2026-12-13)) fails on the CCR-R1-04 code | Software only, with simulated older readers (`af56171`, `b5d7b41`); no installed downgrade | None for CCR-R1. Private-broker integration (CCF-INTEGRATION-02) and installed-package qualification (CCF-VALIDATE-03) remain |
 | CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
-| CCR-R3 | Pending | Pending | Pending | CCR-R3-01 through -07 and parent acceptance |
+| CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)) | Document checks | Not applicable | CCR-R3-02 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
 | CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
 | CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
@@ -981,3 +981,46 @@ field, client probe or front-end mutation.
 Driving the adverse cases over a private broker into a real client is CCF-INTEGRATION-01.
 
 **Checks.** `tmp/fullcheck.sh` (28 steps) passed. The desktop sources are unchanged since the CCR-R2-03 run. The link check and privacy grep passed.
+
+### CCR-R3-01: register structure and authority (2026-12-13)
+
+**Source.** `520d129` plus this change; documentation only. Requirement CF-DOC-01. Target:
+[remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md).
+
+**Cause.** At `da28682` (2026-12-12, the C-02/CCR-CLOSEOUT status fix), the top register's C-01
+and C-02 rows were overwritten with five evidence-register cells. Their task outcome,
+dependencies and State cells were lost. Before that the rows read "Advertisement recovery
+progresses after failed registration | CCR-BASE | [-]" and "Host closure and client recovery
+agree through failures | CCR-BASE and documented transaction design | [-]".
+
+**Changes.**
+- **Task register.** Both rows are restored with their original outcome and dependencies and an
+  explicit `[x]`. That agrees with all their leaf checkboxes (C-01-01 to -05 and C-02-01 to -07,
+  all `[x]`) and with the document's 2026-12-12 status.
+- **Evidence register.** The displaced cells, the later and fuller evidence (`bfd3800`,
+  `fc324c3`, `857235f`, `9750036`, `6151bd1`, and the `b227d5e` rig repair of 2026-12-13), are
+  now its current C-01 and C-02 rows. The earlier entries stay beneath them, labelled "archived
+  entry, superseded by the row above", with their content unchanged: exact SHAs, CI runs
+  48984583103 and 48986977966, and the observations. They no longer compete with current status.
+  Every row of both registers now has its header's cell count: 4 and 5.
+- **Authority.** A note in the register says it owns this backlog's task state and the evidence
+  register holds only evidence. Its states are those accepted at the 2026-12-12 closeout, and
+  defects found afterwards are owned by this follow-up (CCR-R1 to CCR-R3). Until CCR-R3-07 records
+  a verdict, `[x]` there is not current acceptance of C-02-02, -03, -06, C-03-02, -05, -06, -07 or
+  CCR-CLOSEOUT. The status line points here as well.
+
+**Parent and child status.** Every parent in the remediation register (CCR-BASE, C-01, C-02,
+C-03, CCR-INTEGRATION, CCR-VALIDATE, CCR-QUALIFY, CCR-CLOSEOUT) is `[x]` with all its leaves `[x]`,
+so no parent and child disagree inside the document. The remaining contradiction is between
+those 2026-12-12 acceptances and the later CCR-R1 to CCR-R3 findings. It is resolved by authority
+(this follow-up owns current status), not by changing the earlier states. The verdicts are
+CCR-R3-07's.
+
+Out of scope here:
+- The obsolete current-looking remaining-acceptance cells (C-01 "Qualification on the
+  candidate", the archived C-02 "write-failure fixture", CCR-INTEGRATION and CCR-VALIDATE) are
+  reconciled in CCR-R3-02.
+
+**Checks.** Cell counts of every row in both registers (a local script), the local link and
+anchor check, and the privacy grep passed. No inbound links to the remediation TODO pointed at the
+changed rows.
