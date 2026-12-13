@@ -95,7 +95,8 @@ Two observations, both checked against C's NetworkManager journal:
 
 - **BR-03** (advertisement retry after NAP repair): its physical check (adapter replug on the host,
   then discovery from the other machine) was not run. The exact failure it fixes cannot be forced on
-  real hardware; it is covered by the software tests.
+  real hardware; it is covered by the software tests. (Run later the same day; see "C-01:
+  advertisement repair after the adapter goes away" below.)
 - **BR-02's third-device case** (a host leave leaves an unrelated PANU link to a third device alone)
   needs a third machine (CR-QUALIFY-06/08).
 - **BR-01** (TUI trailing refresh) and **BR-04** (support-bundle redaction) need no hardware; their
@@ -190,3 +191,39 @@ transactional host leave) while H hosted network `46ec1c818c68c40533d53568b7c2a8
 Result: the successful closure path still meets P7-006 on the new code. Not covered here: the
 failure cases C-02 fixes (teardown refusal, failed save, restart mid-leave) and C-01's physical
 rediscovery after an adapter repair.
+
+## C-01: advertisement repair after the adapter goes away (BR-03 test 4, CCR-QUALIFY-02): PASSED
+
+Both computers ran `8512c66`. C hosted a new network `e76c57ede962946dd68b2623f1bcde46` with H's
+key enrolled. C's daemon started at 07:01:02 and was never restarted during this check
+(`NRestarts=0` at the end). Here H and C keep their machine names; for this section only, C is
+the host and H joins.
+
+1. **Adapter removed and returned.** C's Bluetooth controller (a USB device) was unbound from its
+   driver at 07:16:02 and bound again at 07:16:07. While it was gone, C's health read Error. The
+   daemon logged `host_runtime_repaired` at 07:16:09.1. By 07:16:10 BlueZ listed the NAP server
+   again, `LEAdvertisingManager1.ActiveInstances` was 1, and health read Healthy. C's wired and
+   Wi-Fi links stayed up throughout.
+2. **Discovery from the other computer.** H had not scanned since the network was created. Its
+   first scan (`crates/blueroute-linux/examples/bluez_network_scan.rs`, 15 s) found exactly one
+   advertised network, `e76c57ede962946dd68b2623f1bcde46`. The advertisement it saw was the
+   one the daemon restored itself.
+3. **Join and traffic.** H re-paired with C while C hosted, so H's BlueZ record lists NAP (RIG-21).
+   The first join failed (`device-state=30`). C's bluetoothd logged `Authentication attempt
+   without agent` and `server.c:auth_cb() Access denied`: C's pairing window paired H but left
+   it `Trusted=false`, and no agent was present to approve the NAP connection. After `Trusted`
+   was set on C for H's device, H joined in 5 s and read "Link: connected to the host" and Healthy.
+   Ping H→C: 10/10, 0 % loss, rtt 18.9/34.4/41.7 ms. iperf3 H→C for 10 s: 2.62 Mbit/s sent,
+   1.31 Mbit/s received, 0 retransmissions.
+4. **Close.** C ran `blueroute network leave`: "Left BlueRoute network", then no network and
+   Healthy. Within 3 s H's link read "the host closed this network" (P7-006 and C-02 on this path
+   too). Afterwards C had no `brb-`/`bnep` interface, no BlueRoute NetworkManager connection, and
+   `ActiveInstances` 0.
+
+The injected registration-failure regression is covered by its software test
+(`crates/blueroute-linux/tests/advertisement_lifecycle.rs`), not by this hardware run.
+
+**Follow-up found.** When a host's own pairing window accepts the joiner, the joiner is left
+untrusted, so BlueZ refuses NAP without an agent. Earlier runs never hit this: H hosted and the
+joiner's pairing tool trusted the host. Either the host-side window should trust the paired peer,
+or the procedure should say so. Not fixed here.
