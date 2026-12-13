@@ -317,7 +317,8 @@ Findings and their outcomes:
    replaced by hci1. The repair stops at `stop_advertisement` (`UnknownObject`) or
    `nap_service_listed` before choosing an adapter, and repeats that every pass, so the host never
    moves to the new adapter. Adapter return on the same path (RIG-26, the C-01 rig check) works.
-   Filed under P13-004 ("capability refresh if active adapter changes").
+   Filed under P13-004 ("capability refresh if active adapter changes"), and fixed in software on
+   2026-12-13 (see P13-004 in TODO.md); the physical check with a second adapter is still open.
 4. **Membership write at the commit (nit, existing pattern).** The registry loaded before
    `prepare_stop_host` is saved after the commit, so a peer-trust write in between can be lost. The
    store has no compare-and-swap. The impact is limited, because that network becomes `NotMember`

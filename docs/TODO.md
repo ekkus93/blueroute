@@ -2913,6 +2913,16 @@ current network again after it (`6151bd1`). Rig: adapter repair at `8512c66`
   hci1, the running host repair stops at the old advertisement or NAP check before choosing an
   adapter and repeats that every pass, so it never moves to the new adapter. Return on the same path
   works (RIG-26). See [the review](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-closeout-01-independent-review-2026-12-12-at-0af93b9).)
+  Fixed in software (2026-12-13): the backend checks BlueZ's adapter list before stopping the
+  advertisement or the NAP. If the adapter is gone, BlueZ dropped both with it, so only
+  BlueRoute's local advertisement object and NAP record are cleared. The repair treats a missing
+  adapter as replaced and registers on the adapter it selects now. A host leave on a vanished
+  adapter also completes instead of staying pending. Tests: `a_replaced_adapter_moves_the_host_to_the_new_one`,
+  `an_unreadable_adapter_fails_the_pass_without_moving_the_host`, the private-bus scenario
+  `scenario_an_advertisement_on_a_removed_adapter_stops_locally_and_moves` and
+  `a_nap_on_a_removed_adapter_is_forgotten_without_asking_bluez`; each fails without its change.
+  Still open: a real adapter change to a second adapter on the rig, and the capability refresh
+  itself.
 
 **C-01 rig check (2026-12-12, `8512c66`)** ([record](BR-RIG-EVIDENCE-2026-12-12.md#c-01-advertisement-repair-after-the-adapter-goes-away-br-03-test-4-ccr-qualify-02-passed)): after the host's adapter was unbound
 and rebound, the running host repaired its NAP and advertisement in about 2 s without a restart,

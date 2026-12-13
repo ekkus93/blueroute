@@ -8,6 +8,10 @@
 //! BlueZ rejects has already removed the exported local object, so the next repair stops an
 //! advertisement whose local object is already gone. That must complete, not fail forever.
 //!
+//! P13-004: the stand-in also lists a second adapter, and can drop the first from its list and
+//! answer for it as BlueZ does for a removed object, so a stop on a vanished adapter can be
+//! checked to touch only our local object.
+//!
 //! P6-012: the same stand-in answers the adapter's discovery methods, so the BlueRoute network
 //! scan (`start_network_discovery`) can be checked to set its LE filter with an RSSI threshold
 //! before it starts scanning, while a plain scan sets none.
@@ -36,8 +40,9 @@ use zbus::{Connection, interface};
 
 const CHILD: &str = "BLUEROUTE_ADVERTISEMENT_LIFECYCLE_CHILD";
 const CHILD_BOUND: Duration = Duration::from_secs(120);
-const SCENARIOS: usize = 7;
+const SCENARIOS: usize = 8;
 const ADAPTER: &str = "/org/bluez/hci0";
+const SECOND_ADAPTER: &str = "/org/bluez/hci1";
 const NETWORK: [u8; 16] = [0x5a; 16];
 
 type Managed = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
@@ -57,6 +62,8 @@ struct Script {
     filter: Option<HashMap<String, OwnedValue>>,
     /// Adapter discovery calls, in order.
     discovery_calls: Vec<&'static str>,
+    /// Adapters removed from BlueZ: not listed, and their objects answer `UnknownObject`.
+    removed: Vec<&'static str>,
 }
 
 #[derive(Clone, Default)]
@@ -80,24 +87,38 @@ enum BluezError {
     InvalidArguments(String),
 }
 
-struct ObjectManager;
+struct ObjectManager(Shared);
 
 #[interface(name = "org.freedesktop.DBus.ObjectManager")]
 impl ObjectManager {
     fn get_managed_objects(&self) -> Managed {
-        let powered = OwnedValue::try_from(zbus::zvariant::Value::from(true)).unwrap();
-        let adapter = HashMap::from([("Powered".to_owned(), powered)]);
-        HashMap::from([(
-            OwnedObjectPath::try_from(ADAPTER).unwrap(),
-            HashMap::from([
-                ("org.bluez.Adapter1".to_owned(), adapter),
-                ("org.bluez.LEAdvertisingManager1".to_owned(), HashMap::new()),
-            ]),
-        )])
+        let removed = self.0.lock().removed.clone();
+        [ADAPTER, SECOND_ADAPTER]
+            .into_iter()
+            .filter(|path| !removed.contains(path))
+            .map(|path| {
+                let powered = OwnedValue::try_from(zbus::zvariant::Value::from(true)).unwrap();
+                let adapter = HashMap::from([("Powered".to_owned(), powered)]);
+                (
+                    OwnedObjectPath::try_from(path).unwrap(),
+                    HashMap::from([
+                        ("org.bluez.Adapter1".to_owned(), adapter),
+                        ("org.bluez.LEAdvertisingManager1".to_owned(), HashMap::new()),
+                    ]),
+                )
+            })
+            .collect()
     }
 }
 
-struct AdvertisingManager(Shared);
+/// What BlueZ answers on the object path of an adapter it has removed.
+fn removed_adapter() -> BluezError {
+    BluezError::ZBus(zbus::Error::FDO(Box::new(zbus::fdo::Error::UnknownObject(
+        "the adapter was removed".to_owned(),
+    ))))
+}
+
+struct AdvertisingManager(Shared, &'static str);
 
 #[interface(name = "org.bluez.LEAdvertisingManager1")]
 impl AdvertisingManager {
@@ -107,6 +128,9 @@ impl AdvertisingManager {
         _options: HashMap<String, OwnedValue>,
     ) -> Result<(), BluezError> {
         let mut script = self.0.lock();
+        if script.removed.contains(&self.1) {
+            return Err(removed_adapter());
+        }
         script.register_calls += 1;
         if script.reject > 0 {
             script.reject -= 1;
@@ -122,6 +146,9 @@ impl AdvertisingManager {
     fn unregister_advertisement(&self, _path: OwnedObjectPath) -> Result<(), BluezError> {
         let mut script = self.0.lock();
         script.unregister_calls += 1;
+        if script.removed.contains(&self.1) {
+            return Err(removed_adapter());
+        }
         if script.registered.take().is_none() {
             return Err(BluezError::DoesNotExist("not registered".to_owned()));
         }
@@ -159,9 +186,14 @@ async fn stand_in_bluez(script: &Shared) -> Connection {
         .unwrap()
         .name("org.bluez")
         .unwrap()
-        .serve_at("/", ObjectManager)
+        .serve_at("/", ObjectManager(script.clone()))
         .unwrap()
-        .serve_at(ADAPTER, AdvertisingManager(script.clone()))
+        .serve_at(ADAPTER, AdvertisingManager(script.clone(), ADAPTER))
+        .unwrap()
+        .serve_at(
+            SECOND_ADAPTER,
+            AdvertisingManager(script.clone(), SECOND_ADAPTER),
+        )
         .unwrap()
         .serve_at(ADAPTER, Adapter(script.clone()))
         .unwrap()
@@ -474,5 +506,43 @@ fn scenario_a_rejected_scan_filter_is_reported_and_starts_no_scan() {
             "{error:?}"
         );
         assert_eq!(script.lock().discovery_calls, ["SetDiscoveryFilter"]);
+    });
+}
+
+/// P13-004: the advertisement's adapter is removed (hci0 replaced by hci1), and BlueZ drops the
+/// registration with it. Stopping must not fail on the vanished adapter: it removes only our
+/// local object, without asking BlueZ, and the advertisement then registers on hci1.
+#[test]
+#[ignore = "run by advertisement_lifecycle_scenarios_over_a_private_bus"]
+fn scenario_an_advertisement_on_a_removed_adapter_stops_locally_and_moves() {
+    if !in_child() {
+        return;
+    }
+    async_io::block_on(async {
+        let script = Shared::default();
+        let _bluez = stand_in_bluez(&script).await;
+        let backend = BluezBackend::connect_system().await.unwrap();
+        let held = backend
+            .start_network_advertisement(adapter(), network())
+            .await
+            .unwrap();
+        {
+            let mut script = script.lock();
+            script.removed.push(ADAPTER);
+            script.registered = None;
+        }
+        backend
+            .stop_network_advertisement(held)
+            .await
+            .expect("a stop on a removed adapter must complete");
+        assert_eq!(script.lock().unregister_calls, 0, "BlueZ was not asked");
+
+        let second = AdapterHandle::new(SECOND_ADAPTER).unwrap();
+        let moved = backend
+            .start_network_advertisement(second.clone(), network())
+            .await
+            .expect("the local object is gone, so hci1 can register it");
+        assert_eq!(moved.adapter(), &second);
+        assert!(script.lock().registered.is_some());
     });
 }

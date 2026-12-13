@@ -143,6 +143,11 @@ impl BluezBackend {
         &self,
         advertisement: NetworkAdvertisement,
     ) -> Result<(), CoreError> {
+        if !crate::bluez::adapter_listed(&self.connection, &advertisement.adapter).await? {
+            // The adapter is gone (for example hci0 replaced by hci1), and BlueZ dropped the
+            // registration with it: only our local object can be left (P13-004).
+            return self.remove_advertisement_object_for_stop().await;
+        }
         let manager = advertising_manager_proxy(self, &advertisement.adapter).await?;
         let path = advertisement_path()?;
         match manager
@@ -160,6 +165,10 @@ impl BluezBackend {
             }
         }
 
+        self.remove_advertisement_object_for_stop().await
+    }
+
+    async fn remove_advertisement_object_for_stop(&self) -> Result<(), CoreError> {
         self.remove_advertisement_object().await.map_err(|error| {
             CoreError::with_diagnostic(
                 ErrorKind::Internal,

@@ -339,6 +339,19 @@ async fn managed_objects(connection: &Connection) -> Result<ManagedObjects, Core
         .map_err(|error| bluez_error("failed to enumerate BlueZ managed objects", error))
 }
 
+/// Whether BlueZ lists `adapter` now. BlueZ drops an adapter's NAP registration and
+/// advertisements together with the adapter, so an adapter missing from this list proves those
+/// are gone (P13-004). A BlueZ that cannot be read is an error, never "not listed".
+pub(crate) async fn adapter_listed(
+    connection: &Connection,
+    adapter: &AdapterHandle,
+) -> Result<bool, CoreError> {
+    Ok(enumerate_adapters(connection)
+        .await?
+        .iter()
+        .any(|candidate| candidate.handle == *adapter))
+}
+
 async fn enumerate_adapters(connection: &Connection) -> Result<Vec<BluetoothAdapter>, CoreError> {
     let objects = managed_objects(connection).await?;
     adapters_from_managed_objects(&objects)

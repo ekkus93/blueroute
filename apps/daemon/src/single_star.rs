@@ -330,6 +330,10 @@ async fn reassert_bluetooth<B: HostBluetooth>(
     } else {
         match bluez.nap_service_listed(&state.adapter).await {
             Ok(listed) => !listed,
+            // The adapter hosting the network is gone (for example hci0 replaced by hci1). BlueZ
+            // dropped its NAP and advertisement with it, so the host moves to the adapter
+            // selected now. The stop steps below only clear our own records (P13-004).
+            Err(error) if error.kind() == ErrorKind::MissingAdapter => true,
             Err(error) => return (state, Err(error)),
         }
     };
@@ -3474,6 +3478,12 @@ mod tests {
             fail_advertisement: bool,
             /// Removing the old advertisement fails for real (BlueZ unreachable).
             fail_stop: bool,
+            /// Reading hci0's services fails with this kind (MissingAdapter: hci0 is gone).
+            hci0_listing_error: Option<ErrorKind>,
+            /// The adapter `select_adapter` picks (hci0 if unset).
+            selected: Option<&'static str>,
+            /// The adapters the NAP and the advertisement were registered on, in order.
+            registered_on: Vec<String>,
             registrations: u32,
             log: Vec<&'static str>,
         }
@@ -3486,9 +3496,17 @@ mod tests {
 
             fn nap_service_listed<'a>(
                 &'a self,
-                _adapter: &'a AdapterHandle,
+                adapter: &'a AdapterHandle,
             ) -> NetworkOperationFuture<'a, bool> {
-                Box::pin(async move { Ok(self.0.lock().unwrap().nap_listed) })
+                Box::pin(async move {
+                    let state = self.0.lock().unwrap();
+                    match state.hci0_listing_error {
+                        Some(kind) if adapter.as_str() == "/org/bluez/hci0" => {
+                            Err(CoreError::new(kind, "injected listing"))
+                        }
+                        _ => Ok(state.nap_listed),
+                    }
+                })
             }
 
             fn stop_advertisement(&self, _advertisement: u32) -> NetworkOperationFuture<'_, ()> {
@@ -3513,17 +3531,23 @@ mod tests {
             }
 
             fn select_adapter(&self) -> NetworkOperationFuture<'_, AdapterHandle> {
-                Box::pin(async move { Ok(AdapterHandle::new("/org/bluez/hci0").unwrap()) })
+                Box::pin(async move {
+                    let selected = self.0.lock().unwrap().selected.unwrap_or("/org/bluez/hci0");
+                    Ok(AdapterHandle::new(selected).unwrap())
+                })
             }
 
             fn register_nap(
                 &self,
-                _adapter: AdapterHandle,
+                adapter: AdapterHandle,
                 _bridge: NetworkInterfaceHandle,
             ) -> NetworkOperationFuture<'_, ()> {
                 Box::pin(async move {
                     let mut state = self.0.lock().unwrap();
                     state.log.push("start nap");
+                    state
+                        .registered_on
+                        .push(format!("nap {}", adapter.as_str()));
                     state.nap_listed = true;
                     Ok(())
                 })
@@ -3531,12 +3555,15 @@ mod tests {
 
             fn start_advertisement(
                 &self,
-                _adapter: AdapterHandle,
+                adapter: AdapterHandle,
                 _network: NetworkId,
             ) -> NetworkOperationFuture<'_, u32> {
                 Box::pin(async move {
                     let mut state = self.0.lock().unwrap();
                     state.log.push("start advertisement");
+                    state
+                        .registered_on
+                        .push(format!("advertisement {}", adapter.as_str()));
                     if state.fail_advertisement {
                         return Err(CoreError::new(ErrorKind::BluezUnavailable, "injected"));
                     }
@@ -3668,6 +3695,60 @@ mod tests {
             assert!(hosting.advertised);
             assert_eq!(hosting.bluez_owner.as_deref(), Some(":1.22"));
             assert_eq!(bluez.0.lock().unwrap().registrations, 1);
+        }
+
+        /// P13-004: the hosting adapter disappears and another appears with the same BlueZ (hci0
+        /// replaced by hci1). The repair clears what it held on hci0 and moves the NAP and the
+        /// advertisement to hci1, instead of failing on hci0 at every pass.
+        #[test]
+        fn a_replaced_adapter_moves_the_host_to_the_new_one() {
+            let bluez = FakeBluez::default();
+            {
+                let mut state = bluez.0.lock().unwrap();
+                state.hci0_listing_error = Some(ErrorKind::MissingAdapter);
+                state.selected = Some("/org/bluez/hci1");
+            }
+            let (hosting, moved) = pass(&bluez, &healthy(), false);
+            assert!(moved.unwrap(), "repair reported");
+            assert_eq!(hosting.adapter.as_str(), "/org/bluez/hci1");
+            assert!(hosting.advertised);
+            {
+                let state = bluez.0.lock().unwrap();
+                assert_eq!(
+                    state.log,
+                    [
+                        "stop advertisement",
+                        "stop nap",
+                        "start nap",
+                        "start advertisement"
+                    ]
+                );
+                assert_eq!(
+                    state.registered_on,
+                    ["nap /org/bluez/hci1", "advertisement /org/bluez/hci1"]
+                );
+            }
+            let (_, settled) = pass(&bluez, &hosting, false);
+            assert!(!settled.unwrap(), "settled on hci1");
+        }
+
+        /// P13-004: only a missing adapter moves the host. A BlueZ that cannot be read fails the
+        /// pass and keeps the host where it is, for the next pass to retry.
+        #[test]
+        fn an_unreadable_adapter_fails_the_pass_without_moving_the_host() {
+            let bluez = FakeBluez::default();
+            {
+                let mut state = bluez.0.lock().unwrap();
+                state.hci0_listing_error = Some(ErrorKind::BluezUnavailable);
+                state.selected = Some("/org/bluez/hci1");
+            }
+            let (hosting, result) = pass(&bluez, &healthy(), false);
+            assert_eq!(result.unwrap_err().kind(), ErrorKind::BluezUnavailable);
+            assert_eq!(hosting.adapter.as_str(), "/org/bluez/hci0");
+            assert!(
+                bluez.0.lock().unwrap().log.is_empty(),
+                "nothing stopped or started"
+            );
         }
 
         #[test]

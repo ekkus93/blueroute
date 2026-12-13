@@ -522,6 +522,23 @@ async fn stop_nap(
     let Some(registration) = begin_nap_stop(control, adapter, owner.as_deref())? else {
         return Ok(());
     };
+    match crate::bluez::adapter_listed(connection, adapter).await {
+        Ok(true) => {}
+        // The adapter is gone, and BlueZ dropped the NAP registration with it: only this record
+        // is left. Clearing it lets a NAP register again if an adapter returns on this path
+        // (P13-004).
+        Ok(false) => return clear_nap_registration(control, adapter),
+        Err(error) => {
+            return match restore_nap_registration(control, adapter, &registration) {
+                Ok(()) => Err(error),
+                Err(state_error) => Err(CoreError::with_diagnostic(
+                    ErrorKind::Internal,
+                    "failed to read the Bluetooth adapters and failed to restore local ownership state",
+                    format!("adapter error: {error}; state error: {state_error}"),
+                )),
+            };
+        }
+    }
 
     let proxy = match network_server_proxy(connection, adapter, &registration.bluez_owner).await {
         Ok(proxy) => proxy,
@@ -1723,6 +1740,101 @@ mod tests {
         NapRegistration {
             bridge: bridge(bridge_name),
             bluez_owner: owner.to_owned(),
+        }
+    }
+
+    /// A stand-in BlueZ for `stop_nap`: it lists hci0 or not, and counts NAP unregisters.
+    mod removed_adapter_bus {
+        use std::collections::HashMap;
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+        use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+        use super::*;
+
+        type Managed = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
+
+        #[derive(Default)]
+        struct Stand {
+            listed: AtomicBool,
+            unregisters: AtomicU32,
+        }
+
+        struct ObjectManager(Arc<Stand>);
+
+        #[zbus::interface(name = "org.freedesktop.DBus.ObjectManager")]
+        impl ObjectManager {
+            fn get_managed_objects(&self) -> Managed {
+                if !self.0.listed.load(Ordering::SeqCst) {
+                    return Managed::new();
+                }
+                let powered = OwnedValue::try_from(Value::from(true)).unwrap();
+                HashMap::from([(
+                    OwnedObjectPath::try_from("/org/bluez/hci0").unwrap(),
+                    HashMap::from([(
+                        "org.bluez.Adapter1".to_owned(),
+                        HashMap::from([("Powered".to_owned(), powered)]),
+                    )]),
+                )])
+            }
+        }
+
+        struct NetworkServer(Arc<Stand>);
+
+        #[zbus::interface(name = "org.bluez.NetworkServer1")]
+        impl NetworkServer {
+            fn unregister(&self, _role: String) {
+                self.0.unregisters.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        fn seed(control: &NapControl, owner: &str) {
+            let registration = registration("br-blue", owner);
+            begin_nap_registration(control, &adapter(), &registration).unwrap();
+            activate_nap_registration(control, &adapter(), &registration).unwrap();
+        }
+
+        /// P13-004: BlueZ drops a NAP registration with its adapter. Stopping the NAP on an
+        /// adapter BlueZ no longer lists clears our record without asking BlueZ, so a NAP can
+        /// register again if an adapter returns on that path; a listed adapter is still
+        /// unregistered. Needs a private session bus:
+        /// `dbus-run-session -- cargo test -p blueroute-linux --lib --locked -- --ignored
+        /// removed_adapter_bus`
+        #[test]
+        #[ignore = "needs a private bus: run with dbus-run-session"]
+        fn a_nap_on_a_removed_adapter_is_forgotten_without_asking_bluez() {
+            async_io::block_on(async {
+                let stand = Arc::new(Stand::default());
+                let bluez = zbus::connection::Builder::session()
+                    .unwrap()
+                    .name("org.bluez")
+                    .unwrap()
+                    .serve_at("/", ObjectManager(stand.clone()))
+                    .unwrap()
+                    .serve_at("/org/bluez/hci0", NetworkServer(stand.clone()))
+                    .unwrap()
+                    .build()
+                    .await
+                    .unwrap();
+                let owner = bluez.unique_name().unwrap().to_string();
+                let client = Connection::session().await.unwrap();
+                let control = NapControl::default();
+
+                seed(&control, &owner);
+                stop_nap(&client, &control, &adapter()).await.unwrap();
+                assert!(control.states.lock().unwrap().get(&adapter()).is_none());
+                assert_eq!(
+                    stand.unregisters.load(Ordering::SeqCst),
+                    0,
+                    "BlueZ not asked"
+                );
+
+                stand.listed.store(true, Ordering::SeqCst);
+                seed(&control, &owner);
+                stop_nap(&client, &control, &adapter()).await.unwrap();
+                assert!(control.states.lock().unwrap().get(&adapter()).is_none());
+                assert_eq!(stand.unregisters.load(Ordering::SeqCst), 1);
+            });
         }
     }
 

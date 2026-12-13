@@ -502,7 +502,7 @@ Remaining gates, not part of this backlog:
 - BR-02 and CR-QUALIFY-06/08's third-device case.
 - The adapter repair on the final candidate (run at `8512c66`).
 - P6-012 (joins that miss a rarely received advertisement).
-- P13-004's adapter that changes path.
+- P13-004's adapter that changes path (fixed in software 2026-12-13; physical check open).
 
 **Acceptance.** Every applicable criterion has evidence or an explicitly open qualification gate.
 Each closed finding has a durable reproduction, a verified correction and current status links.
