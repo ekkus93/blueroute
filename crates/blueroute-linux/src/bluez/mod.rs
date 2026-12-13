@@ -16,7 +16,7 @@ use std::time::Duration;
 use zbus::fdo::{DBusProxy, ManagedObjects, ObjectManagerProxy};
 use zbus::message::Type as MessageType;
 use zbus::names::{BusName, OwnedInterfaceName};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, MatchRule, Message, MessageStream};
 
 const BLUEZ_SERVICE: &str = "org.bluez";
@@ -60,6 +60,11 @@ const TRUSTED_PROPERTY: &str = "Trusted";
 const START_DISCOVERY_METHOD: &str = "StartDiscovery";
 
 const STOP_DISCOVERY_METHOD: &str = "StopDiscovery";
+/// BlueZ adapter method that sets this D-Bus client's discovery filter.
+const SET_DISCOVERY_FILTER_METHOD: &str = "SetDiscoveryFilter";
+/// The weakest RSSI BlueZ accepts as a threshold. It drops nothing, but a threshold makes the
+/// kernel filter discovery results itself (P6-012).
+const NETWORK_DISCOVERY_RSSI_THRESHOLD: i16 = -127;
 
 const PAIR_METHOD: &str = "Pair";
 
@@ -114,6 +119,52 @@ impl BluezBackend {
     async fn snapshot(&self) -> Result<Vec<BluetoothAdapter>, CoreError> {
         enumerate_adapters(&self.connection).await
     }
+
+    /// Starts an LE scan for BlueRoute network advertisements (P6-012). Stop it with
+    /// `stop_discovery`.
+    ///
+    /// For a plain `StartDiscovery`, the kernel enables the controller's duplicate filter. A
+    /// controller that filters by address then reports only the first advertisement it hears
+    /// from each device until the scan restarts, so a host that also sends another advertisement
+    /// can go unreported for most of a scan. This scan sets an RSSI threshold first, so the
+    /// kernel filters results itself and turns the controller's filter off, and LE-only
+    /// transport, because a network advertisement is LE. The filter belongs to this D-Bus
+    /// connection and BlueZ drops it when the connection closes, so use a `BluezBackend`
+    /// dedicated to the scan: a later plain `start_discovery` on the same connection would still
+    /// be filtered.
+    pub async fn start_network_discovery(&self, adapter: AdapterHandle) -> Result<(), CoreError> {
+        set_discovery_filter(&self.connection, &adapter, network_discovery_filter()).await?;
+        call_discovery_method(&self.connection, &adapter, START_DISCOVERY_METHOD).await
+    }
+}
+
+/// The discovery filter for BlueRoute network scans; see `start_network_discovery`.
+fn network_discovery_filter() -> HashMap<&'static str, Value<'static>> {
+    HashMap::from([
+        ("Transport", Value::from("le")),
+        ("RSSI", Value::from(NETWORK_DISCOVERY_RSSI_THRESHOLD)),
+    ])
+}
+
+async fn set_discovery_filter(
+    connection: &Connection,
+    adapter: &AdapterHandle,
+    filter: HashMap<&'static str, Value<'static>>,
+) -> Result<(), CoreError> {
+    let current = ensure_adapter_exists(connection, adapter).await?;
+    let proxy = crate::uncached_proxy(
+        connection,
+        BLUEZ_SERVICE,
+        current.handle.as_str(),
+        ADAPTER_INTERFACE,
+    )
+    .await
+    .map_err(|error| discovery_error(SET_DISCOVERY_FILTER_METHOD, error))?;
+    proxy
+        .call_method(SET_DISCOVERY_FILTER_METHOD, &(filter,))
+        .await
+        .map_err(|error| discovery_error(SET_DISCOVERY_FILTER_METHOD, error))?;
+    Ok(())
 }
 
 impl BluetoothBackend for BluezBackend {
@@ -342,10 +393,10 @@ fn discovery_error(method: &'static str, error: zbus::Error) -> CoreError {
         Some(name) => discovery_method_error_kind(&name),
         None => ErrorKind::BluezUnavailable,
     };
-    let operation = if method == START_DISCOVERY_METHOD {
-        "start Bluetooth discovery"
-    } else {
-        "stop Bluetooth discovery"
+    let operation = match method {
+        START_DISCOVERY_METHOD => "start Bluetooth discovery",
+        SET_DISCOVERY_FILTER_METHOD => "set the Bluetooth discovery filter",
+        _ => "stop Bluetooth discovery",
     };
     CoreError::with_diagnostic(kind, format!("failed to {operation}"), error.to_string())
 }
@@ -769,6 +820,14 @@ mod tests {
         objects.insert(OwnedObjectPath::try_from(path).unwrap(), interfaces);
     }
 
+    #[test]
+    fn the_network_discovery_filter_is_le_only_with_the_weakest_rssi_threshold() {
+        let filter = network_discovery_filter();
+        assert_eq!(filter.len(), 2);
+        assert_eq!(filter["Transport"], Value::from("le"));
+        // An int16 ('n'), as BlueZ requires, and the weakest value it accepts.
+        assert_eq!(filter["RSSI"], Value::I16(-127));
+    }
     #[test]
     fn device_paths_are_scoped_to_one_adapter_and_one_object_level() {
         let hci0 = AdapterHandle::new("/org/bluez/hci0").unwrap();

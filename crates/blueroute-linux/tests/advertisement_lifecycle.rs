@@ -8,6 +8,10 @@
 //! BlueZ rejects has already removed the exported local object, so the next repair stops an
 //! advertisement whose local object is already gone. That must complete, not fail forever.
 //!
+//! P6-012: the same stand-in answers the adapter's discovery methods, so the BlueRoute network
+//! scan (`start_network_discovery`) can be checked to set its LE filter with an RSSI threshold
+//! before it starts scanning, while a plain scan sets none.
+//!
 //! `BluezBackend::connect_system()` uses the *system* bus. The outer test re-runs this binary
 //! with `DBUS_SYSTEM_BUS_ADDRESS` pointed at the private bus from `dbus-run-session` (setting it
 //! in-process would need `unsafe`). The child runs each `scenario_*` test one at a time, because
@@ -25,14 +29,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use blueroute_core::{ErrorKind, NetworkId};
-use blueroute_linux::{AdapterHandle, BluezBackend, NetworkAdvertisement};
+use blueroute_linux::{AdapterHandle, BluetoothBackend, BluezBackend, NetworkAdvertisement};
 use zbus::connection::Builder;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 use zbus::{Connection, interface};
 
 const CHILD: &str = "BLUEROUTE_ADVERTISEMENT_LIFECYCLE_CHILD";
 const CHILD_BOUND: Duration = Duration::from_secs(120);
-const SCENARIOS: usize = 5;
+const SCENARIOS: usize = 7;
 const ADAPTER: &str = "/org/bluez/hci0";
 const NETWORK: [u8; 16] = [0x5a; 16];
 
@@ -47,6 +51,12 @@ struct Script {
     registered: Option<String>,
     register_calls: u32,
     unregister_calls: u32,
+    /// Reject `SetDiscoveryFilter`.
+    reject_filter: bool,
+    /// The discovery filter this client set last.
+    filter: Option<HashMap<String, OwnedValue>>,
+    /// Adapter discovery calls, in order.
+    discovery_calls: Vec<&'static str>,
 }
 
 #[derive(Clone, Default)]
@@ -67,6 +77,7 @@ enum BluezError {
     Failed(String),
     AlreadyExists(String),
     DoesNotExist(String),
+    InvalidArguments(String),
 }
 
 struct ObjectManager;
@@ -118,6 +129,31 @@ impl AdvertisingManager {
     }
 }
 
+struct Adapter(Shared);
+
+#[interface(name = "org.bluez.Adapter1")]
+impl Adapter {
+    fn set_discovery_filter(&self, filter: HashMap<String, OwnedValue>) -> Result<(), BluezError> {
+        let mut script = self.0.lock();
+        script.discovery_calls.push("SetDiscoveryFilter");
+        if script.reject_filter {
+            return Err(BluezError::InvalidArguments(
+                "rejected by the stand-in".to_owned(),
+            ));
+        }
+        script.filter = Some(filter);
+        Ok(())
+    }
+
+    fn start_discovery(&self) {
+        self.0.lock().discovery_calls.push("StartDiscovery");
+    }
+
+    fn stop_discovery(&self) {
+        self.0.lock().discovery_calls.push("StopDiscovery");
+    }
+}
+
 async fn stand_in_bluez(script: &Shared) -> Connection {
     Builder::session()
         .unwrap()
@@ -126,6 +162,8 @@ async fn stand_in_bluez(script: &Shared) -> Connection {
         .serve_at("/", ObjectManager)
         .unwrap()
         .serve_at(ADAPTER, AdvertisingManager(script.clone()))
+        .unwrap()
+        .serve_at(ADAPTER, Adapter(script.clone()))
         .unwrap()
         .build()
         .await
@@ -363,5 +401,78 @@ fn scenario_real_backend_errors_stay_visible_and_retryable() {
         assert_eq!(restored.network(), network());
         assert!(restarted.lock().registered.is_some());
         assert_eq!(restarted.lock().register_calls, 1);
+    });
+}
+
+/// P6-012: a BlueRoute network scan sets its filter (LE only, an int16 RSSI threshold of -127)
+/// before it starts, so the kernel turns the controller's duplicate filter off. A plain scan, as
+/// pairing and peer discovery use, sets no filter.
+#[test]
+#[ignore = "run by advertisement_lifecycle_scenarios_over_a_private_bus"]
+fn scenario_a_network_scan_filters_before_it_starts_and_a_plain_scan_does_not() {
+    if !in_child() {
+        return;
+    }
+    async_io::block_on(async {
+        let script = Shared::default();
+        let _bluez = stand_in_bluez(&script).await;
+        let backend = BluezBackend::connect_system().await.unwrap();
+        backend.start_network_discovery(adapter()).await.unwrap();
+        backend.stop_discovery(adapter()).await.unwrap();
+        {
+            let script = script.lock();
+            assert_eq!(
+                script.discovery_calls,
+                ["SetDiscoveryFilter", "StartDiscovery", "StopDiscovery"]
+            );
+            let filter = script.filter.as_ref().expect("the scan set a filter");
+            assert_eq!(filter.len(), 2, "{filter:?}");
+            let transport = String::try_from(filter["Transport"].try_clone().unwrap()).unwrap();
+            assert_eq!(transport, "le");
+            let rssi = i16::try_from(filter["RSSI"].try_clone().unwrap()).unwrap();
+            assert_eq!(rssi, -127);
+        }
+
+        {
+            let mut script = script.lock();
+            script.discovery_calls.clear();
+            script.filter = None;
+        }
+        let plain = BluezBackend::connect_system().await.unwrap();
+        plain.start_discovery(adapter()).await.unwrap();
+        let script = script.lock();
+        assert_eq!(script.discovery_calls, ["StartDiscovery"]);
+        assert!(script.filter.is_none());
+    });
+}
+
+/// P6-012: a filter BlueZ rejects is reported, and no unfiltered scan is started in its place.
+#[test]
+#[ignore = "run by advertisement_lifecycle_scenarios_over_a_private_bus"]
+fn scenario_a_rejected_scan_filter_is_reported_and_starts_no_scan() {
+    if !in_child() {
+        return;
+    }
+    async_io::block_on(async {
+        let script = Shared::default();
+        script.lock().reject_filter = true;
+        let _bluez = stand_in_bluez(&script).await;
+        let backend = BluezBackend::connect_system().await.unwrap();
+        let error = backend
+            .start_network_discovery(adapter())
+            .await
+            .expect_err("the stand-in rejects the filter");
+        assert_eq!(
+            error.message(),
+            "failed to set the Bluetooth discovery filter"
+        );
+        assert!(
+            error
+                .diagnostic()
+                .unwrap_or_default()
+                .contains("InvalidArguments"),
+            "{error:?}"
+        );
+        assert_eq!(script.lock().discovery_calls, ["SetDiscoveryFilter"]);
     });
 }

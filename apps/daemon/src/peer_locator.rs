@@ -26,7 +26,8 @@ pub fn select_single_peer(mut peers: Vec<PeerHandle>) -> Result<PeerHandle, Core
     match peers.len() {
         0 => Err(CoreError::new(
             ErrorKind::PanFailure,
-            "no nearby device is advertising that BlueRoute network",
+            "no nearby device is advertising that BlueRoute network; check that the host is \
+             hosting it and in range, then try again",
         )),
         1 => Ok(peers.remove(0)),
         _ => Err(CoreError::new(
@@ -36,9 +37,10 @@ pub fn select_single_peer(mut peers: Vec<PeerHandle>) -> Result<PeerHandle, Core
     }
 }
 
-/// How long a lookup may scan for a host it cannot see yet. On the rig, discovery took up to
-/// about 40 s to report the host's advertisement after `discover start`, so a join made too
-/// early failed and had to be retried by hand.
+/// How long a lookup may scan for a host it cannot see yet. With a plain scan, the rig took up to
+/// about 40 s to report the host's advertisement, because the controller's duplicate filter
+/// passed on only one of the host's advertisements per scan cycle (P6-012). The scan now turns
+/// that filter off (`start_network_discovery`).
 const LOCATE_SCAN_BUDGET: Duration = Duration::from_secs(30);
 /// How often BlueZ's view is read again while scanning.
 const LOCATE_POLL: Duration = Duration::from_millis(500);
@@ -84,7 +86,8 @@ where
 }
 
 /// Looks at BlueZ's view across powered adapters. If no device advertises the network yet, it
-/// scans for up to `LOCATE_SCAN_BUDGET` on its own BlueZ connection: a per-client discovery
+/// runs a network scan (`start_network_discovery`, P6-012) for up to `LOCATE_SCAN_BUDGET` on its
+/// own BlueZ connection: a per-client discovery
 /// session that changes no networking state, is stopped before returning, and is ended by BlueZ
 /// if the daemon goes away. Any device found is still only an untrusted hint (D2).
 #[derive(Clone, Copy, Debug, Default)]
@@ -132,7 +135,7 @@ impl PeerLocator for BluezPeerLocator {
                 || advertising_peers(&bluez, &adapters, network),
                 || async {
                     for adapter in &adapters {
-                        bluez.start_discovery(adapter.clone()).await?;
+                        bluez.start_network_discovery(adapter.clone()).await?;
                     }
                     Ok(())
                 },

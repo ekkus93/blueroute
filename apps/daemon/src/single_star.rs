@@ -1453,7 +1453,9 @@ where
 
             let bluez = BluezBackend::connect_system().await?;
             let adapter = select_powered_discovery_adapter(&bluez).await?;
-            bluez.start_discovery(adapter.clone()).await?;
+            // An LE scan with the controller's duplicate filter off (P6-012), on this dedicated
+            // connection, whose filter BlueZ drops with it.
+            bluez.start_network_discovery(adapter.clone()).await?;
             let active = ActiveNetworkDiscovery { adapter, bluez };
 
             let install_error = match self.discovery.lock() {
