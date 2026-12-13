@@ -64,7 +64,9 @@ These decisions are inputs to this work. They are recorded with rationale in the
      nothing restores hosting for that network.
   2. The intent lives in a sidecar file like `pending-join-v1`, so the v3 membership schema is
      unchanged; the membership role is also set to unknown, which every existing restore path
-     already refuses (safe on downgrade).
+     already refuses (safe on downgrade). *Amended 2026-12-13 (CCR-R1): that role write was best
+     effort and came after the commit. It now comes before the commit, after a preparation
+     record, and both are checked; see the [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md).*
   3. Unfinished cleanup is retried by the 15 s maintenance tick with backoff and at once by a
      repeated leave; status shows "closing, cleanup pending" with the last error.
   4. A partial leave is reported as a new error kind (leave committed, cleanup pending) with its

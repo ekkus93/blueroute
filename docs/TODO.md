@@ -71,7 +71,7 @@ authority for those (RLC-01/02).
 | P0-001 | `[x]` | Workspace structure is complete and `cargo check --workspace --locked` is green on `master`. |
 | P0-002 | `[-]` | Toolchain/development policy documented; clean supported Debian validation pending. |
 | P0-003 | `[x]` | Rust formatting/lint policy is configured; `cargo fmt --all -- --check` and locked Clippy with `-D warnings` are green on `master`. |
-| P0-004 | `[-]` | CI runs on pull requests and `master`; formatting failure was previously demonstrated, and a deliberately failing *ignored* Rust integration test is now verified as a failure signal by the live CI workflow ([exact-head CI 39920496143](https://github.com/ekkus93/blueroute/actions/runs/39920496143) passed at `0706756c`). Frontend-specific checks remain pending frontend introduction. |
+| P0-004 | `[x]` | CI runs on pull requests and `master`; formatting failure was previously demonstrated, and a deliberately failing *ignored* Rust integration test is now verified as a failure signal by the live CI workflow ([exact-head CI 39920496143](https://github.com/ekkus93/blueroute/actions/runs/39920496143) passed at `0706756c`). Frontend-specific checks remain pending frontend introduction. *(2026-12-13, CCR-R3-05: superseded. The `desktop-frontend` CI job has run the frontend checks since 2026-11-12, and every box and acceptance line is met.)* |
 | P0-005 | `[x]` | Development documentation complete. |
 | P1-001..P1-007 | `[-]` | **PARTIAL (2026-12-11, one two-machine rig):** the inventory, basic stability, manual PAN connectivity, the NetworkManager/BlueZ boundary ([P1-004 ADR](P1-004-PAN-BOUNDARY-ADR.md)) and the single-link baseline are recorded with linked results ([rig reports](platforms/RIG-2026-12-11.md)). Still open: a Dell Chromebook 3100 fixture, a reboot test, traffic with Wi-Fi off, distance, and every multi-client limit. One pair of adapters is not a general claim. |
 | P1-008 | `[x]` | Capability-matrix format complete. |
@@ -2092,6 +2092,14 @@ minutes before it gives up.
 
 **C-02 (2026-12-12, software):** the host leave is now transactional so that what clients are told always agrees with the host's durable state: read-only preparation, then a durable closing intent (`closing-host-v1`, the commit point), then the announcement (500 ms per session, capped at 5 s, scoped to the listener generation, new admissions refused), teardown, the `NotMember` save and clearing the intent. After the commit nothing restores hosting (save-failure rollback removed); unfinished cleanup is retried by the tick with backoff, by a repeated leave and at startup, and a partial leave is `org.blueroute.Error.LeaveCleanupPending` (CLI exit 6). Evidence: `apps/daemon/src/closure_tests.rs` (real dispatch, worker, mutual TLS, client reconnector); see SPEC section 37 item 14. On the rig (H and C on `8512c66`, [evidence](BR-RIG-EVIDENCE-2026-12-12.md#c-01-and-c-02-build-on-the-rig)) the successful leave through the new committed path still told C at once and finished with H Healthy; the rig re-run with a deliberately failing teardown remains hardware evidence.
 
+**Amendment (2026-12-13, CCR-R1 and CCR-R2, software):** the order above is now: read-only
+preparation, a preparation record, the membership role set to unknown (the older-reader guard),
+each write checked, then the closing intent. A failure before the intent rolls both back. The
+announcement is best effort: "what clients are told" above means the message attempted, not
+receipt, and `LeaveCleanupPending` proves the commit only. The current order is SPEC invariant 14;
+see the [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) and
+[CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md). The paragraph above is kept as written.
+
 **Rig re-check after C-02 (2026-12-12 evening, `6151bd1`)** ([record](BR-RIG-EVIDENCE-2026-12-12.md#ccr-qualify-01-and--03-the-rig-candidate-6151bd1-2026-12-12-evening)): the client
 logged "host closed the network; not reconnecting" at once, read "the host closed this network"
 0.5 s later, and made 0 reconnect attempts in 4 minutes. Its leave then took 0.37 s. The acceptance
@@ -2661,7 +2669,7 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 
 ## P12-001 — Bootstrap Tauri desktop app
 
-- [x] Tauri 2 (`apps/desktop/src-tauri`, `tauri` 2.12.5 / `tauri-build` 2.7.4, no plugins or commands registered, empty capability set, restrictive CSP).
+- [x] Tauri 2 (`apps/desktop/src-tauri`, `tauri` 2.12.5 / `tauri-build` 2.7.4, no plugins or commands registered, empty capability set, restrictive CSP). *(2026-12-13, CCR-R3-05: true at bootstrap; P12-002 later registered ten commands, each granted individually.)*
 - [x] TypeScript frontend.
 
 - [x] React preferred unless ADR changes it (React 19, Vite).
@@ -2681,7 +2689,7 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 - [x] Rust backend uses `blueroute-client` (typed read-only bridge foundation, not yet a Tauri runtime).
 - [x] narrow Tauri commands (`platform_check`, `overview`, `networks`, `devices` registered; each individually granted via the app manifest and default capability).
 - [x] safe event forwarding (payload-free `daemon-signal` connected/changed/disconnected only; bounded 1s–30s reconnect backoff; capability grants listen/unlisten, never emit).
-- [x] no arbitrary command execution (2026-11-07 audit: no Tauri plugins, no `std::process`/shell/fs use in desktop or `src-tauri`, exactly four app commands each granted individually, no `core:default`, no `withGlobalTauri`/dangerous config, restrictive CSP).
+- [x] no arbitrary command execution (2026-11-07 audit: no Tauri plugins, no `std::process`/shell/fs use in desktop or `src-tauri`, exactly four app commands each granted individually *(2026-12-13, CCR-R3-05: now ten, still each granted individually)*, no `core:default`, no `withGlobalTauri`/dangerous config, restrictive CSP).
 
 **Acceptance**
 
@@ -2689,7 +2697,7 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 
 **Software partial (2026-11-07, signals and read-only UI):** `apps/desktop/src/watch.rs` forwards only payload-free `connected`/`changed`/`disconnected` signals (daemon event payloads are never sent to web content). The React UI (`useDaemon`, coalesced refresh on each signal) renders live typed snapshots in plain language: first-run readiness, the network and device lists with friendly reachability wording (for example \"Connected through another device\"), IDs only under collapsed \"Technical details\", and actionable messages for each daemon error. Create/join buttons are intentionally disabled with an explanatory note; there is no Internet-sharing UI. Source `799d01203fd1b5cf606675a9062d0159d96f95a1`, [exact-head CI #42412516220](https://github.com/ekkus93/blueroute/actions/runs/42412516220) **passed**; the debug binary was also started locally and ran without crashing. **All P12-002 subtasks are done, but the acceptance is not claimed:** the UI has not been observed rendering live daemon state in a visible window or against a running daemon, only through jsdom tests with a faked daemon. P12-002 stays OPEN pending that observation. No Bluetooth hardware acceptance is claimed.
 
-**Software partial (2026-11-07):** The Tauri 2 shell registers exactly four read-only commands (`platform_check`, `overview`, `networks`, `devices`), declared in `src-tauri/build.rs`'s app manifest and individually granted by `capabilities/default.json` (no plugins, shell, filesystem or opener access). Bridge types now have stable snake_case serde wire shapes, and the frontend has a typed `invoke` wrapper (`ui/src/daemon.ts`) with vitest coverage. Source `891e6cd8987dd623d57c4883607acbd2e995675d`, [exact-head CI #42409652334](https://github.com/ekkus93/blueroute/actions/runs/42409652334) **passed**. **P12-002 remains OPEN:** safe event forwarding, a final no-arbitrary-execution audit of the Tauri surface, and the acceptance (frontend rendering live daemon state in the running app) are not done; the commands were not exercised against a live daemon through the GUI. No Bluetooth hardware acceptance is claimed.
+**Software partial (2026-11-07; ten commands since, see the audit line above):** The Tauri 2 shell registers exactly four read-only commands (`platform_check`, `overview`, `networks`, `devices`), declared in `src-tauri/build.rs`'s app manifest and individually granted by `capabilities/default.json` (no plugins, shell, filesystem or opener access). Bridge types now have stable snake_case serde wire shapes, and the frontend has a typed `invoke` wrapper (`ui/src/daemon.ts`) with vitest coverage. Source `891e6cd8987dd623d57c4883607acbd2e995675d`, [exact-head CI #42409652334](https://github.com/ekkus93/blueroute/actions/runs/42409652334) **passed**. **P12-002 remains OPEN:** safe event forwarding, a final no-arbitrary-execution audit of the Tauri surface, and the acceptance (frontend rendering live daemon state in the running app) are not done; the commands were not exercised against a live daemon through the GUI. No Bluetooth hardware acceptance is claimed.
 
 **Software partial (2026-11-04):** `apps/desktop/src/lib.rs` now contains a compiled, typed **read-only desktop daemon bridge** built on the shared version-gated `BlueRouteClient`: `overview`, `networks`, and `devices` queries return typed values and coarse errors without exposing raw D-Bus, arbitrary command dispatch, or privileged mutations to the future web frontend. The overview explicitly leaves authenticated remote-peer counts unknown and Internet sharing unavailable even when local health is good. Unit tests cover fail-closed UI claims and typed error classification. Workspace dependencies are locked and the full CI suite passed at `e22a5b090da375f92250692cd9a102ed268feba6`, [exact-head CI #41810282987](https://github.com/ekkus93/blueroute/actions/runs/41810282987). **P12-002 remains OPEN:** Tauri 2 app initialization, command registration, event forwarding, frontend integration, and Debian desktop acceptance have not been implemented or demonstrated. No Bluetooth hardware acceptance is claimed.
 
@@ -2818,7 +2826,7 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 
 ## P12-011 — Desktop accessibility pass
 
-- [x] keyboard navigation (only native buttons, inputs and forms in document order; no custom widgets or pointer-only actions; create and rename submit from the keyboard, tested).
+- [x] keyboard navigation (only native buttons, inputs and forms in document order; no custom widgets or pointer-only actions *(2026-12-13, CCR-R3-05: true when written; the 2026-12-11 redesign uses Material web components, so this needs the open live keyboard pass)*; create and rename submit from the keyboard, tested).
 - [x] focus states (`:focus-visible` outline on a dedicated focus token in both themes).
 - [x] semantic labels (labelled card regions, labelled forms and lists, alerts versus polite status, decorative icons hidden).
 - [x] contrast (2026-11-12: every text/background token pair computed at WCAG AA or better in light and dark; minimum 5.26:1).
@@ -2884,7 +2892,7 @@ current network again after it (`6151bd1`). Rig: adapter repair at `8512c66`
 - [x] health transition (Degraded while BlueZ is gone or re-registration fails; back to Healthy after a successful repair).
 - [x] re-enumerate/reconcile (on a new BlueZ owner: a powered adapter is selected again and the NAP and advertisement are registered again; tested as a pure owner decision and through `reconcile_running`).
 
-**SOFTWARE COMPLETE / HARDWARE DEFERRED (2026-11-12, host side):** see the P13-001 note. Not run against a real `bluetoothd` restart; joined clients recover through the P6-010 reconnector when their session ends.
+**SOFTWARE COMPLETE / HARDWARE DEFERRED (2026-11-12, host side):** see the P13-001 note. Not run against a real `bluetoothd` restart; joined clients recover through the P6-010 reconnector when their session ends. *(2026-12-13, CCR-R3-05: superseded in part. On 2026-12-11 a real `bluetooth.service` restart on the rig host was repaired in 15.5 s without a BlueRoute restart; second-device rediscovery is still unrecorded. See [the tracker](HARDWARE_ACCEPTANCE_BACKLOG.md).)*
 
 **Acceptance**
 

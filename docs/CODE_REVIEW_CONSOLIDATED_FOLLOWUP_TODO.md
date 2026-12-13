@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3-01 to CCR-R3-04 done 2026-12-13; CCR-R3 (rest), integration, validation and closeout open  
+**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3-01 to CCR-R3-05 done 2026-12-13; CCR-R3 (rest), integration, validation and closeout open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -145,7 +145,7 @@ behavior retain their existing distinct effects without widening protocol or fro
   package wording and local/remote/no-agent guidance. Distinguish document agreement from actual
   installed/physical observation. Retain every unevidenced original condition with an owner;
   explicitly resolve any prior deferral instead of silently calling it completed.
-- [ ] **CCR-R3-05** Align SPEC invariant 14, C-02 design, protocol/threat model, summaries,
+- [x] **CCR-R3-05** Align SPEC invariant 14, C-02 design, protocol/threat model, summaries,
   original/remediation TODO notes and frontend guides with the final durable-closure and
   notification contract. Date amendments, preserve historical runs and identify proposals as proposals.
 - [ ] **CCR-R3-06** Store the complete comparison evidence and reviewed baseline/candidate
@@ -307,7 +307,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
 | CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back; the CCR-R1-08 three-reader matrix over 64 durable states ([journal](#ccr-r1-08-older-readers-against-every-durable-state-2026-12-13)) fails on the CCR-R1-04 code | Software only, with simulated older readers (`af56171`, `b5d7b41`); no installed downgrade | None for CCR-R1. Private-broker integration (CCF-INTEGRATION-02) and installed-package qualification (CCF-VALIDATE-03) remain |
 | CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
-| CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)) | Document checks | No new observation; existing installed and rig records compared | CCR-R3-05 through -07 and parent acceptance |
+| CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)); closure contract aligned across the C-02 design, SPEC summary, threat model, TODO and remediation notes and the user guide, with dated amendments; the 11 consolidated status differences, the BR-04 boxes and the handed-on stale wording applied (CCR-R3-05, [journal](#ccr-r3-05-closure-contract-and-summaries-aligned-2026-12-13)) | Document checks | No new observation; existing installed and rig records compared | CCR-R3-06, -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
 | CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
 | CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
@@ -1192,3 +1192,61 @@ throughout. No new observation was made.
 
 **Checks.** The local link and anchor check, Markdown table cell counts, and the privacy grep
 over the diff and over all of `docs/` passed.
+
+### CCR-R3-05: closure contract and summaries aligned (2026-12-13)
+
+**Source.** `f5ec5b6` plus this change; documentation only. Requirement CF-DOC-05.
+
+**Contract.** The final closure and notification contract is SPEC invariant 14, as amended by
+CCR-R1 (preparation record, then the older-reader guard, each checked, before the commit) and
+CCR-R2 (the announcement is best effort; `LeaveCleanupPending` proves the commit and never
+receipt).
+
+**Already in agreement, unchanged:** `SPEC.md` invariant 14, `P5-PROTOCOL.md`,
+`CR-F5-REMOVAL-CLEANUP.md` (`PreparedHost`), the CCR-R1 and CCR-R2 documents, `ADMINISTRATOR.md`
+(exit 6), `TROUBLESHOOTING.md` (closing network, unresolved leave), and the CLI, TUI and desktop
+text (CCR-R2-02/03).
+
+**Amended, with dated notes; earlier text kept:**
+
+| Document | Was | Now |
+| --- | --- | --- |
+| `C-02-HOST-CLOSURE-DESIGN.md` header | "It is selected; implementation is pending" | Later status: CCR-R1 implemented and verified; SPEC invariant 14 governs. A CCR-R2 amendment marks the design's "notified count" and "everything told is true" as proposal text |
+| `SPEC_CONSOLIDATED.md` host-closure row | Order without the preparation record or guard; "tells authenticated clients" | The CCR-R1 order and `unresolved_leave`; "attempts to tell", with no receipt; CCR-R1/R2 evidence, software only |
+| `P14-001-THREAT-MODEL.md` T09, T16 | Downgrade not tied to closure; send condition was "intent written" | T09: a downgrade cannot restore a closed host (guard before commit), with the matrix and older-reader tests. T16: the commit write must return success; sending proves no receipt |
+| `TODO.md` C-02 note (P7-006) | C-02 order; "what clients are told" | Dated CCR-R1/R2 amendment after it |
+| `CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md` decision 2 | Role set to unknown, safe on downgrade (best effort, after the commit) | Amended: before the commit, after a preparation record, both checked |
+| `USER_GUIDE.md` host leave | No mention of an unresolved refused leave | One sentence and a link to *Unresolved leave* |
+| `TODO_CONSOLIDATED.md` P7-006, P6-008 | C-02 only | The CCR-R1/R2 contract, software only |
+
+**Summaries.**
+- `TODO_CONSOLIDATED.md` now carries the CCR-R3-03 status differences:
+  - to Verified: P6-002, P6-006, P13-009 and P15-001;
+  - to Partial: P8-004, P11-001, P12-005, P15-005, P16-007 and P17-003;
+  - P6-012 already had its row.
+- Each row keeps its earlier text, and the reason follows "Later:" with the marker
+  *(2026-12-13, CCR-R3-05)*.
+- The register header is dated.
+- Both BR-04 boxes are ticked in software. The `9d499ec` regressions cover every listed case and
+  ran in the CCR-VALIDATE candidate `6151bd1`, and all three front ends write through the shared
+  export, whose test keeps files private and never overwrites.
+- The installed-cleanup item names the C checks at `6151bd1`, and says the CCR-R1-06 removal
+  change has no installed run.
+
+**Stale wording handed on by CCR-R3-03, fixed with dated notes:**
+- P0-004: the overview row is now `[x]`. Every box and acceptance line is met, and the frontend
+  CI job has run since 2026-11-12.
+- P1-001, P1-002 and P1-005: each consolidated summary says what is actually still open.
+- P12-001 and P12-002: "no" and "four" commands; there are now ten, each granted individually.
+- P12-011: "no custom widgets"; the redesign uses Material web components.
+- P13-002: a real `bluetooth.service` restart on the rig host was repaired on 2026-12-11;
+  second-device rediscovery is still unrecorded.
+
+**Not changed, and why:**
+- The BR-05 boxes. The ADR and support summaries of December join evidence, and the installed
+  authorization cases, are still open (CCR-R3-04 section 6).
+- The P11-002 contradiction. It is a front-end change outside this backlog, and its owner is
+  P11-002.
+
+**Checks.** The local link and anchor check, Markdown table cell counts, and the privacy grep over
+the diff and over all of `docs/` passed.

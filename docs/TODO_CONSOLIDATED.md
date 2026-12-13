@@ -2,7 +2,11 @@
 
 **Review baseline** · 2026-12-12 · `050cb4a2469eb6af8154ad4fc06c8d8975f58b48`  
 **Reconciled against** · 2026-12-12 · `af56171` (C-03 reconciliation; see [the evidence
-record](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#c-03-reconciliation-evidence))
+record](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#c-03-reconciliation-evidence))  
+**Updated** · 2026-12-13 (CCR-R3-05): the 11 task statuses that the
+[original-task comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) found different, the BR-04
+boxes, the P7-006 closure contract and the installed-checks note. Each change is marked
+"*(2026-12-13, CCR-R3-05)*" and keeps the earlier text before "Later:"
 
 **Role.** This file is a review summary: the findings from the December review (BR-01..BR-06), the
 qualification gates, and a one-row-per-task cross-reference to the original register. It is not the
@@ -10,7 +14,7 @@ authoritative status register. [TODO.md](TODO.md) holds the detailed task status
 acceptance clauses and dated results, and wins wherever the two differ. Dated evidence (for
 example [BR-RIG-EVIDENCE-2026-12-12.md](BR-RIG-EVIDENCE-2026-12-12.md)) holds what a run actually
 exercised. Findings and tasks keep their original IDs and recorded outcomes. The text under "Status
-at af56171" lines and the 2026-12-12 rows reflects later commits. Everything else still describes
+at af56171" lines, the 2026-12-12 rows and the text marked CCR-R3-05 reflects later commits. Everything else still describes
 the `050cb4a` baseline and is historical until a later line says otherwise.
 
 Companion to the [consolidated specification](SPEC_CONSOLIDATED.md). The [original backlog](TODO.md)
@@ -153,14 +157,17 @@ recovery](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md)
 **Status at af56171** · Software fix landed in `9d499ec`
 (`crates/blueroute-protocol/src/support_bundle.rs`): complete typed identifiers are matched before
 display names. Boxes keep their original wording; qualification on the exact candidate is still to
-be recorded.
+be recorded. *Later (2026-12-13, CCR-R3-05): both boxes met in software. The regressions in
+`support_bundle.rs` cover every listed case and ran in the CCR-VALIDATE candidate `6151bd1`; the
+CLI, TUI and desktop all write through the shared `blueroute_client::support_bundle`, whose test
+keeps new files private and never overwrites.*
 
 **Affected** · P13-009, RV-04 and RV-06.
 
-- [ ] Match and pseudonymize complete typed identifiers before a name can consume a substring.
+- [x] Match and pseudonymize complete typed identifiers before a name can consume a substring.
       Preserve consistent replacements across structured fields and free text while keeping intended
       diagnostic information.
-- [ ] Add a regression for a valid display name matching a NodeId prefix. Cover equivalent
+- [x] Add a regression for a valid display name matching a NodeId prefix. Cover equivalent
       fingerprint and MAC cases, separated long addresses, identifier prefixes, normal named fields,
       and free text. Verify preservation of ordinary versions and the shared output for CLI, TUI and
       desktop. Keep new-file permissions and no-overwrite behavior.
@@ -266,7 +273,11 @@ scenarios](HARDWARE_ACCEPTANCE_BACKLOG.md) · [Traffic procedure](P6-006-APPLICA
       only to a joined client's own leave.
 - [ ] Requalify the affected lifecycle on a named candidate. Part A passed on the November VM rerun.
       Part B covered a plain NAP client, a joined client, and B2 on the December rig. The foreign
-      third-device and foreign-profile comparisons remain open.
+      third-device and foreign-profile comparisons remain open. *Later (2026-12-13, CCR-R3-05):
+      installed checks on the rig's client machine at `6151bd1` (upgrade, removal with a committed
+      but unfinished host leave, abort on an unreadable closing record, reinstall, purge); the
+      CCR-R1-06 removal change has no installed run yet. See the
+      [Part A/B comparison](CCR-R3-04-PART-AB-COMPARISON.md).*
 - [ ] Record identity/membership retention on ordinary remove, verified cleanup before purge, abort
       recovery, reinstall, and no unintended cleanup on upgrade or restart. Check address, bridge,
       profile, route, forwarding baseline, and Bluetooth observations independently where
@@ -340,11 +351,11 @@ task and acceptance procedures when implementing or closing it.
 
 | Task | Status | Implementation and acceptance |
 | --- | --- | --- |
-| [P1-001](TODO.md#p1-001--inventory-initial-test-systems) · Inventory initial test systems | Partial | Two rig machines have versioned reports. Add available fixtures and identify drivers, firmware, services and test commands. |
-| [P1-002](TODO.md#p1-002--verify-basic-bluetooth-stability) · Verify basic Bluetooth stability | Partial | Discovery, pairing, power changes and reconnect were observed. Repeat after reboot and record controller/firmware quirks. |
+| [P1-001](TODO.md#p1-001--inventory-initial-test-systems) · Inventory initial test systems | Partial | Two rig machines have versioned reports. Add available fixtures and identify drivers, firmware, services and test commands. Later: drivers, services and commands are recorded for both rig machines (H firmware aside); the open item is the Chromebook fixture *(2026-12-13, CCR-R3-05)*. |
+| [P1-002](TODO.md#p1-002--verify-basic-bluetooth-stability) · Verify basic Bluetooth stability | Partial | Discovery, pairing, power changes and reconnect were observed. Repeat after reboot and record controller/firmware quirks. Later: the quirks are recorded in the rig reports; only the reboot repeat remains *(2026-12-13, CCR-R3-05)*. |
 | [P1-003](TODO.md#p1-003--prove-manual-panunap-connectivity) · Prove manual PANU/NAP connectivity | Partial | Manual PANU/NAP, BNEP, IPv4, ping, TCP and UDP have scoped evidence. Repeat with alternate network paths isolated. |
 | [P1-004](TODO.md#p1-004--determine-networkmanager-vs-direct-bluez-responsibility) · Determine NetworkManager vs direct BlueZ responsibility | Verified | Accepted and tested BlueZ NAP / NetworkManager bridge, PANU and IP boundary on the initial pair. Qualify other stacks separately. |
-| [P1-005](TODO.md#p1-005--measure-single-link-baseline) · Measure single-link baseline | Partial | TCP/UDP, latency, loss, resource use and a 30-minute one-way transfer are recorded. Characterize practical range, conditions and sustained bidirectional contention. |
+| [P1-005](TODO.md#p1-005--measure-single-link-baseline) · Measure single-link baseline | Partial | TCP/UDP, latency, loss, resource use and a 30-minute one-way transfer are recorded. Characterize practical range, conditions and sustained bidirectional contention. Later: P1-005 itself leaves only distance and radio conditions open; bidirectional contention is this summary's addition *(2026-12-13, CCR-R3-05)*. |
 | [P1-006](TODO.md#p1-006--measure-simultaneous-pan-connection-limits) · Measure simultaneous PAN connection limits | Open | Increment attached clients, exercise simultaneous traffic, record stable/unstable counts and failures, and repeat on another controller class. |
 | [P1-007](TODO.md#p1-007--test-suspendresume-and-range-loss) · Test suspend/resume and range loss | Partial | Forced link loss and adapter resets exercised. Observe actual range return, suspend/resume and state left in the kernel/backend. |
 | [P1-008](TODO.md#p1-008--create-capability-matrix-format) · Create capability matrix format | Verified | Capability format captures roles, forwarding, backend, limits, provenance, quirks and unknown values without model-specific data types. |
@@ -406,13 +417,13 @@ task and acceptance procedures when implementing or closing it.
 | Task | Status | Implementation and acceptance |
 | --- | --- | --- |
 | [P6-001](TODO.md#p6-001--implement-create-network-operation) · Implement create-network operation | Verified | Create commits a logical network with an owned NAP, bridge and segment only when current capability allows. Host creation has rig evidence. |
-| [P6-002](TODO.md#p6-002--implement-discoverable-blueroute-network-identity) · Implement discoverable BlueRoute network identity | Recheck | LE discovery exposes the full logical network ID without authenticating it. Discoverability after a partial host repair (BR-03): retry `13d185b`, C-01 fix `3e578b9`, rediscovery passed on the rig 2026-12-12. Candidate qualification open. |
+| [P6-002](TODO.md#p6-002--implement-discoverable-blueroute-network-identity) · Implement discoverable BlueRoute network identity | Verified | LE discovery exposes the full logical network ID without authenticating it. Discoverability after a partial host repair (BR-03): retry `13d185b`, C-01 fix `3e578b9`, rediscovery passed on the rig 2026-12-12. Candidate qualification open. Later: CCR-VALIDATE passed on `6151bd1` and repair plus rediscovery were repeated on `b227d5e`, 2026-12-13, on the recorded adapters *(2026-12-13, CCR-R3-05)*. |
 | [P6-003](TODO.md#p6-003--implement-join-approvaltrust-workflow) · Implement join approval/trust workflow | Partial | Durable peer authorization and independent pins are in use on the rig. Finish required pairing/trust handoff for the normal join workflow. |
 | [P6-004](TODO.md#p6-004--implement-join-network-operation) · Implement join-network operation | Partial | Feature-on transaction commits only after PANU, lease, authenticated control and approval. Finish adverse/reboot/multi-client evidence and obtain the production gate decision. |
 | [P6-005](TODO.md#p6-005--implement-ipv4-allocation-for-one-star) · Implement IPv4 allocation for one star | Verified | Select deterministic private IPv4 and conflict-check live addresses/routes. Preserve transient-state separation and repeat owned apply/remove. Multiple unique client leases are P6-007. |
-| [P6-006](TODO.md#p6-006--prove-ordinary-application-traffic) · Prove ordinary application traffic | Partial | Standalone traffic tooling, ping/SSH, TCP integrity and UDP passed in scoped experiments. Finish verified alternate-path isolation, contention and full physical cleanup. |
+| [P6-006](TODO.md#p6-006--prove-ordinary-application-traffic) · Prove ordinary application traffic | Verified | Standalone traffic tooling, ping/SSH, TCP integrity and UDP passed in scoped experiments. Finish verified alternate-path isolation, contention and full physical cleanup. Later: every P6-006 item and its acceptance was met on one adapter pair on 2026-12-11 with PAN-bound traffic; the isolation, contention and cleanup conditions above are this summary's, not P6-006 criteria, and stay with P1-005, P15-005 and CR-QUALIFY *(2026-12-13, CCR-R3-05)*. |
 | [P6-007](TODO.md#p6-007--add-third-and-subsequent-clients) · Add third and subsequent clients | Partial | Authenticated control admission and sourced diagnostics exist. Qualify distinct leases, live attached-client counts, concurrent traffic, and the tested controller ceiling. |
-| [P6-008](TODO.md#p6-008--implement-leave-network-operation) · Implement leave-network operation | Recheck | Normal host/client leave observed. Bridge ownership recheck (`1363700`), strict client leave (`7d944a4`), and the missing-device/no-adapter decision (`d800003`) are recorded; same-peer whole-device disconnect is accepted (`b1ee6a5`). Open: third-device and foreign-profile physical comparisons, restart and retry cases, and package removal's stricter proof. |
+| [P6-008](TODO.md#p6-008--implement-leave-network-operation) · Implement leave-network operation | Recheck | Normal host/client leave observed. Bridge ownership recheck (`1363700`), strict client leave (`7d944a4`), and the missing-device/no-adapter decision (`d800003`) are recorded; same-peer whole-device disconnect is accepted (`b1ee6a5`). Open: third-device and foreign-profile physical comparisons, restart and retry cases, and package removal's stricter proof. Later: a host leave is the CCR-R1 transaction (preparation record and older-reader guard, each checked, before the commit) with the CCR-R2 outcomes; software only *(2026-12-13, CCR-R3-05)*. |
 | [P6-009](TODO.md#p6-009--implement-daemon-restart-reconciliation) · Implement daemon restart reconciliation | Partial | Durable role and host/client restoration are implemented. Finish the restart/reboot matrix, partial host recovery and uncertain client leave. |
 | [P6-010](TODO.md#p6-010--implement-link-loss-reconnect) · Implement link-loss reconnect | Partial | Feature-on reconnect detects loss and bounds attempts, with forced loss observed. Verify actual range recovery and the exact candidate's exhaustion behavior. |
 | [P6-011](TODO.md#p6-011--a-join-refused-before-any-link-is-made-must-not-block-later-joins) · A join refused before any link is made must not block later joins | Verified | Added 2026-12-12. Software fix `93e48cd` counts BlueZ's missing `Network1` interface as no PAN link. Rig acceptance met (C on `93e48cd`, H on `37f435a`; [evidence](BR-RIG-EVIDENCE-2026-12-12.md#p6-011-rig-check-of-the-fix)). Private-bus end-to-end test `a_refused_join_does_not_block_the_next_over_a_private_bus`: real join coordinator and backends, stand-in BlueZ answering as the rig's did; fails with the rig's guard error when the fix is disabled; in CI. |
@@ -427,7 +438,7 @@ task and acceptance procedures when implementing or closing it.
 | [P7-003](TODO.md#p7-003--implement-peer-hellocapability-exchange) · Implement peer hello/capability exchange | Partial | Typed CLI enrollment and exporter-bound Hello reached hardware with a feature build. Confirm operator verification, peer claims and approval boundaries for the deployed workflow. |
 | [P7-004](TODO.md#p7-004--implement-control-session-lifecycle) · Implement control-session lifecycle | Partial | Session transitions, worker isolation, authenticated transport and reconnect are implemented. Verify repeated physical PAN reconnect, revocation and churn without leaks. |
 | [P7-005](TODO.md#p7-005--fuzzproperty-test-parser) · Fuzz/property-test parser | Partial | Deterministic parser and authenticated worker adversarial tests pass. Exercise the remaining integrated ingress and egress message boundaries and retain fail-closed coverage. |
-| [P7-006](TODO.md#p7-006--tell-joined-clients-when-the-host-closes-the-network) · Tell joined clients when the host closes the network | Verified | Added 2026-12-12 and COMPLETE with rig pass (H and C on `37f435a`; [evidence](BR-RIG-EVIDENCE-2026-12-12.md#p7-006-host-leave-tells-the-client)). C-02's adverse transaction requirements are met in software (`8512c66`; tests `33a99d3`, `857235f`): `NetworkClosed` is sent only after a durable commit that is never undone, so a client reporting closure always agrees with the host. Qualification on the candidate: CCR-QUALIFY-03. |
+| [P7-006](TODO.md#p7-006--tell-joined-clients-when-the-host-closes-the-network) · Tell joined clients when the host closes the network | Verified | Added 2026-12-12 and COMPLETE with rig pass (H and C on `37f435a`; [evidence](BR-RIG-EVIDENCE-2026-12-12.md#p7-006-host-leave-tells-the-client)). C-02's adverse transaction requirements are met in software (`8512c66`; tests `33a99d3`, `857235f`): `NetworkClosed` is sent only after a durable commit that is never undone, so a client reporting closure always agrees with the host. Qualification on the candidate: CCR-QUALIFY-03. Later: the commit write must return success, and the older-reader guard is written and checked before it (CCR-R1); "tells" means the message is attempted, never confirmed receipt (CCR-R2); software only *(2026-12-13, CCR-R3-05)*. |
 
 ### P8 — Routed topology
 
@@ -436,7 +447,7 @@ task and acceptance procedures when implementing or closing it.
 | [P8-001](TODO.md#p8-001--build-neighbor-observation-model) · Build neighbor observation model | Verified | Model bounded discovered candidates with provenance, expiry and separate confirmed active edges. |
 | [P8-002](TODO.md#p8-002--implement-distinct-subnet-allocation-per-pan-segment) · Implement distinct subnet allocation per PAN segment | Partial | Distinct reservation, collision and reclamation models exist. Wire allocations into the owned Linux runtime and verify multiple physical segments. |
 | [P8-003](TODO.md#p8-003--implement-forwarding-on-routing-nodes) · Implement forwarding on routing nodes | Partial | Forwarding intent and baseline leases are implemented as components. Apply/release them through live authorized topology with ownership and loss/retry coverage. |
-| [P8-004](TODO.md#p8-004--implement-route-computation-v1) · Implement route computation v1 | Verified | Compute stable weighted routes deterministically over active, connected, explicitly eligible transit nodes. Pure graph/path suites cover alternatives and partitions. |
+| [P8-004](TODO.md#p8-004--implement-route-computation-v1) · Implement route computation v1 | Partial | Compute stable weighted routes deterministically over active, connected, explicitly eligible transit nodes. Pure graph/path suites cover alternatives and partitions. Later: no test routes through a healthy tree graph, which the acceptance names; that clause is open *(2026-12-13, CCR-R3-05)*. |
 | [P8-005](TODO.md#p8-005--implement-route-distributionapplication) · Implement route distribution/application | Partial | Route reconciliation and projection helpers exist. Complete the signed link-state and authorization design, expose the live graph, and compute and apply routes locally under ownership. |
 | [P8-006](TODO.md#p8-006--prove-two-hop-tcpip) · Prove two-hop TCP/IP | Open | Prove two-hop ping, TCP and UDP without a direct A–C PAN link. Record performance relative to a direct link. |
 | [P8-007](TODO.md#p8-007--prove-interconnected-stars) · Prove interconnected stars | Open | Demonstrate bidirectional physical traffic across two routed PAN segments with verified hubs and prefixes. |
@@ -469,7 +480,7 @@ task and acceptance procedures when implementing or closing it.
 
 | Task | Status | Implementation and acceptance |
 | --- | --- | --- |
-| [P11-001](TODO.md#p11-001--create-ratatui-application-shell) · Create Ratatui application shell | Recheck | Ratatui shell and owner watcher exist; fix the dropped overlapping refresh in BR-01 and run a real text-only console against the daemon. |
+| [P11-001](TODO.md#p11-001--create-ratatui-application-shell) · Create Ratatui application shell | Partial | Ratatui shell and owner watcher exist; fix the dropped overlapping refresh in BR-01 and run a real text-only console against the daemon. Later: BR-01 fixed (`a803616`, trailing-read tests); the real text-only console run remains *(2026-12-13, CCR-R3-05)*. |
 | [P11-002](TODO.md#p11-002--implement-overviewstatus-screen) · Implement overview/status screen | Partial | Network, health, device count and capability information render in plain words. BR-01 governs freshness, and counts must retain their evidence scope. |
 | [P11-003](TODO.md#p11-003--implement-networks-screen) · Implement networks screen | Partial | Remembered networks and authorized create/leave/retry work. Complete nearby discovery and a supported join workflow. |
 | [P11-004](TODO.md#p11-004--implement-devices-screen) · Implement devices screen | Partial | Device state, reachability and details work. Document CLI-only trust operations and qualify routed peer presentation when live data is available. |
@@ -484,7 +495,7 @@ task and acceptance procedures when implementing or closing it.
 | [P12-002](TODO.md#p12-002--implement-tauri-to-daemon-bridge) · Implement Tauri-to-daemon bridge | Verified | Fixed Rust bridge commands, typed responses, payload-free watcher and effect lifetime are tested. Preserve the narrow file-export exception. |
 | [P12-003](TODO.md#p12-003--design-visualcomponent-system) · Design visual/component system | Verified | Shared typography, layout, controls/dialogs, accessible states and theme tokens support primary workflows. |
 | [P12-004](TODO.md#p12-004--implement-first-runplatform-check-screen) · Implement first-run/platform-check screen | Verified | Readiness distinguishes unavailable or unknown facts and gates appropriate actions. Keep join unavailable while production gate is closed. |
-| [P12-005](TODO.md#p12-005--implement-create-network-workflow) · Implement create-network workflow | Verified | Validated name, progress, errors and authorized create are covered by component, broker and scoped host observations. |
+| [P12-005](TODO.md#p12-005--implement-create-network-workflow) · Implement create-network workflow | Partial | Validated name, progress, errors and authorized create are covered by component, broker and scoped host observations. Later: those host observations were CLI creates; no create from the desktop app against a live daemon is recorded *(2026-12-13, CCR-R3-05)*. |
 | [P12-006](TODO.md#p12-006--implement-nearby-network-join-workflow) · Implement nearby-network join workflow | Open | Implement nearby network selection, verified identity/trust, progress and error guidance when production join is available. |
 | [P12-007](TODO.md#p12-007--implement-connected-network-dashboard) · Implement connected-network dashboard | Partial | Single-star dashboard presents health, devices, client state and confirmed leave. Qualify live routed changes and path details later. |
 | [P12-008](TODO.md#p12-008--implement-devicedetails-ui) · Implement device/details UI | Verified | Device details present names, observed reachability, attributed peer facts and advanced identity detail. |
@@ -505,7 +516,7 @@ task and acceptance procedures when implementing or closing it.
 | [P13-006](TODO.md#p13-006--add-bounded-retrybackoff) · Add bounded retry/backoff | Verified | Use typed retryability, capped backoff and finite work without duplicate generation attempts. Exercise cancellation and cleanup on exact deadlines. |
 | [P13-007](TODO.md#p13-007--add-structured-journald-logging) · Add structured journald logging | Verified | Bounded structured request/journald output carries outcome and error categories without secret or payload disclosure. |
 | [P13-008](TODO.md#p13-008--add-diagnostic-snapshot-model) · Add diagnostic snapshot model | Partial | Shared snapshots expose system, capability, errors, authenticated peers and some interfaces. Add live topology/routes and unavailable semantics. |
-| [P13-009](TODO.md#p13-009--add-support-bundle-export) · Add support bundle export | Recheck | Support bundles are available across frontends. Fix and qualify structured/free-text pseudonymization for overlap cases in BR-04. |
+| [P13-009](TODO.md#p13-009--add-support-bundle-export) · Add support bundle export | Verified | Support bundles are available across frontends. Fix and qualify structured/free-text pseudonymization for overlap cases in BR-04. Later: fixed in `9d499ec` with regressions for every listed case, run in the CCR-VALIDATE candidate `6151bd1`; software only *(2026-12-13, CCR-R3-05)*. |
 
 ### P14 — Security
 
@@ -522,11 +533,11 @@ task and acceptance procedures when implementing or closing it.
 
 | Task | Status | Implementation and acceptance |
 | --- | --- | --- |
-| [P15-001](TODO.md#p15-001--define-debian-package-contents) · Define Debian package contents | Partial | Package paths and split are verified in built artifacts. Reconcile stale TUI metadata under BR-05. |
+| [P15-001](TODO.md#p15-001--define-debian-package-contents) · Define Debian package contents | Verified | Package paths and split are verified in built artifacts. Reconcile stale TUI metadata under BR-05. Later: the package description and manifest already describe the authorized TUI (C-03 item 2), and `build-package.sh` checks the file list against the manifest *(2026-12-13, CCR-R3-05)*. |
 | [P15-002](TODO.md#p15-002--build-debian-package) · Build Debian package | Partial | Locked release packages build and validate. Qualify clean Debian installs on the representative supported baseline. |
 | [P15-003](TODO.md#p15-003--first-install-service-behavior) · First-install service behavior | Partial | Fresh installed service starts without creating a network or sharing an uplink, and connected frontends report service/capability state. Evidence is scoped to the VM/rig runs. TODO.md keeps "GUI detects daemon and capability state" open, pending a clean-install check of the packaged GUI (corrected 2026-12-12, C-03-07). |
 | [P15-004](TODO.md#p15-004--upgrade-test) · Upgrade test | Verified | Isolated older fixture and VM upgrade retain IDs/state, migrate v2 role state, and restart without cleanup. Repeat on the release candidate. |
-| [P15-005](TODO.md#p15-005--uninstall-cleanup-test) · Uninstall cleanup test | Recheck | Ordinary removal and purge have VM and scoped physical evidence. Complete BR-02, BR-06 and foreign Bluetooth preservation before declaring cleanup closed. |
+| [P15-005](TODO.md#p15-005--uninstall-cleanup-test) · Uninstall cleanup test | Partial | Ordinary removal and purge have VM and scoped physical evidence. Complete BR-02, BR-06 and foreign Bluetooth preservation before declaring cleanup closed. Later: BR-02 decided (`b1ee6a5`) and RIG-02 fixed, so no contradicted claim remains; the NAT/firewall check and the third-device case remain *(2026-12-13, CCR-R3-05)*. |
 | [P15-006](TODO.md#p15-006--define-future-distribution-packaging-boundary) · Define future distribution packaging boundary | Verified | Document Debian-specific service, authorization and packaging integration behind the shared runtime and backend boundaries. |
 
 ### P16 — Physical acceptance
@@ -539,7 +550,7 @@ task and acceptance procedures when implementing or closing it.
 | [P16-004](TODO.md#p16-004--failurerecovery-acceptance) · Failure/recovery acceptance | Partial | Several restart/adapter cases observed. Finish range loss, hub failure, NetworkManager restart, physical suspend and recovery without manual cleanup. |
 | [P16-005](TODO.md#p16-005--resource-use-acceptance) · Resource-use acceptance | Partial | Record idle/active CPU, memory, scanning and sustained transfer on named platforms. Existing two-node samples are evidence for their configurations. |
 | [P16-006](TODO.md#p16-006--heterogeneous-node-acceptance) · Heterogeneous-node acceptance | Partial | Two different Intel adapters completed feature-on networking. Qualify representative heterogeneous roles, capacity exchange and policy selection. |
-| [P16-007](TODO.md#p16-007--client-only-capability-acceptance) · Client-only capability acceptance | Open | Demonstrate a genuine or safely hardware-restricted PANU-only node joins and never receives a prohibited NAP role. |
+| [P16-007](TODO.md#p16-007--client-only-capability-acceptance) · Client-only capability acceptance | Partial | Demonstrate a genuine or safely hardware-restricted PANU-only node joins and never receives a prohibited NAP role. Later: the simulated client-only policy is tested (`topology_policy`), which the task allows to be software-qualified; device evidence and a PANU-only join remain *(2026-12-13, CCR-R3-05)*. |
 
 ### P17 — Documentation and release
 
@@ -547,7 +558,7 @@ task and acceptance procedures when implementing or closing it.
 | --- | --- | --- |
 | [P17-001](TODO.md#p17-001--user-guide) · User guide | Partial | User guide covers install and local workflows. Align permissions advice and ship a qualified create/join/leave and recovery guide. |
 | [P17-002](TODO.md#p17-002--administratorcli-guide) · Administrator/CLI guide | Partial | CLI, logging and local diagnostics are documented. Extend live route/topology guidance as those providers become available. |
-| [P17-003](TODO.md#p17-003--architecture-documentation-pass) · Architecture documentation pass | Recheck | Architecture and ADRs exist. Resolve current-state drift in the original documentation and status authorities under BR-05. |
+| [P17-003](TODO.md#p17-003--architecture-documentation-pass) · Architecture documentation pass | Partial | Architecture and ADRs exist. Resolve current-state drift in the original documentation and status authorities under BR-05. Later: SPEC's current-state section now matches the code (`1d14f2f`, `bfe24f4`); the ADR/SPEC row comparison remains *(2026-12-13, CCR-R3-05)*. |
 | [P17-004](TODO.md#p17-004--troubleshooting-guide) · Troubleshooting guide | Partial | Common recovery described. Complete driver/firmware and routed peer paths on the supported baseline and check user-facing wording. |
 | [P17-005](TODO.md#p17-005--define-v1-support-matrix) · Define v1 support matrix | Partial | Evidence-gated matrix is a draft. Publish supported and tested distributions, versions, controllers, role limits and known quirks after qualification. |
 | [P17-006](TODO.md#p17-006--v1-release-gate) · v1 release gate | Open | Require exact revision CI, release support and physical acceptance, security review, cleanup, docs and disabled sharing. Record build and platform identifiers. |

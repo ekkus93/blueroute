@@ -13,6 +13,16 @@ the commit, checks it, adds a preparation record so a failure before the commit 
 back, and defines recovery for every durable state. It is selected; implementation is pending.
 The text below is unchanged.
 
+**Later status (2026-12-13, CCR-R3-05):** the CCR-R1 amendment is implemented (CCR-R1-02 to -06),
+with the crash and fault matrix and the older-reader runs in CCR-R1-07 and -08. The governing
+order is [SPEC.md](SPEC.md) invariant 14, not §3 below.
+
+**Amendment (2026-12-13, CCR-R2):** the notification wording below ("notified count", "nothing
+told", "everything told is true") is proposal text. The accepted vocabulary is in
+[CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md). The announcement is best effort and a completed
+write is not receipt; the protocol has no acknowledgement. No outcome of a leave may be read as
+proof that clients were told.
+
 Status: DECIDED 2026-12-12 (option A, above) and implemented (`d1544f6`, `8512c66`, later fixes in
 the remediation register). It was written as a proposal for maintainer decision (CLOSE-02); the text
 below is kept as proposed. Task: C-02-01 in
