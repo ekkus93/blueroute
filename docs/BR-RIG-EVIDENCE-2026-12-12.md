@@ -301,3 +301,43 @@ reception is intermittent. Filed as [P6-012](TODO.md#p6-012--a-join-can-miss-a-h
 
 **End state.** Both machines idle, in no network, Healthy, on the `6151bd1` package daemon, paired
 with each other (C's record of H now includes NAP), no BlueRoute-owned NetworkManager state.
+
+## P6-012: the network scan with the controller's duplicate filter off (2026-12-13, `89c5fb8`)
+
+**Cause, checked on C (Intel `8087:0a2a`, kernel 6.12.69, BlueZ 5.82).** For a plain
+`StartDiscovery`, `btmon` shows the kernel starting the LE scan with `Filter duplicates: Enabled`.
+With a discovery filter that sets an RSSI threshold, the scan runs with `Filter duplicates:
+Disabled`. H sends two advertisements (a TX-power one and BlueRoute's), and with the filter on, C
+reported only the first one heard from H in each scan cycle. The plain scan also interleaves LE
+with classic inquiry, so LE scanning was off for about 10 s of each cycle. The fix (`89c5fb8`) runs
+BlueRoute network scans as LE only with an RSSI threshold of -127, which drops nothing.
+
+**Trials.** H: package `6151bd1`, unchanged (the fix is on the scanning side). C: the hardware-test
+join build of `6151bd1` (old scan, daemon `d1aa2a84…`) or of `89c5fb8` (new scan, daemon
+`386a02f1…`), alternating. Each trial created a new network on H, trusted C's key and had C join
+it at once with no retry, while C's BlueZ still cached H's previous network (the original failure
+condition). Then both left.
+
+| Trial | C's scan | Controller duplicate filter | Network advertisement first received | Join (s) |
+| --- | --- | --- | --- | --- |
+| 1 | old | Enabled | 2.2 s into the scan | 9.4 |
+| 2 | new | Disabled | 3.4 s | 10.3 |
+| 3 | old | Enabled | 0.8 s | 7.4 |
+| 4 | new | Disabled | 0.9 s | 7.8 |
+| 5 | old | Enabled | 25.3 s, after the scan restarted | 32.0 |
+| 6 | new | Disabled | 0.8 s | 7.0 |
+
+In trial 5 (old), C's controller reported H once in the first LE period (its TX-power advertisement,
+at 1 s), then nothing from H until LE scanning stopped at 10.4 s. It resumed at 20.8 s, and the
+BlueRoute advertisement came 4.5 s later, near the 30 s scan limit. With the new scan, LE scanning
+never paused and H's reports arrived about once a second, alternating between its two
+advertisements. All six joins succeeded with no retry, so the old scan's failure did not happen in
+these three tries; trial 5 shows how close it came.
+
+**Scope.** One adapter pair, with C's controller as the scanner. Whether the kernel turns off
+another controller's duplicate filter for an RSSI threshold was not checked; H's AX200 was not used
+as the scanner.
+
+**End state.** C back on the `6151bd1` package daemon (`f94a0373…`), both machines idle, in no
+network, Healthy.
+

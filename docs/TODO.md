@@ -1211,12 +1211,24 @@ network", although H was advertising it. A `btmon` capture on C received H's Blu
 advertisement once in 25 s. C's BlueZ meanwhile cached H's previous network. The retry joined in
 7.6 s. Nothing was set up by the refused attempt.
 
+**Status (2026-12-13):** SOFTWARE COMPLETE / HARDWARE DEFERRED. Fixed in `89c5fb8` and
+accepted on one adapter pair ([evidence](BR-RIG-EVIDENCE-2026-12-12.md#p6-012-the-network-scan-with-the-controllers-duplicate-filter-off-2026-12-13-89c5fb8)). The second scanning adapter is still to check.
+
 - [ ] find why H's network advertisement reaches C so rarely (advertising interval, the other
       advertisement H's controller interleaves, C's scan parameters), on more than one adapter.
-- [ ] decide the fix: a longer or adaptive scan budget, explicit advertising intervals, or a
-      refusal message that says the host may need a moment and to try again.
-- [ ] tests for whatever changes; a rig run where a join made right after the host creates its
-      network succeeds without a manual retry.
+      Found on C's controller: a plain scan turns on the controller's duplicate filter, so of H's
+      two advertisements only the first heard is reported each scan cycle, and LE scanning pauses
+      for the classic inquiry. Still open: another scanning controller (H's AX200 was not used as
+      the scanner).
+- [x] decide the fix: a longer or adaptive scan budget, explicit advertising intervals, or a
+      refusal message that says the host may need a moment and to try again. Decided: BlueRoute
+      network scans (join lookup, `discover start`) set an LE-only filter with an RSSI threshold
+      of -127, so the kernel turns the controller's duplicate filter off; the 30 s budget is kept,
+      and a refusal says to check the host and try again (`89c5fb8`).
+- [x] tests for whatever changes; a rig run where a join made right after the host creates its
+      network succeeds without a manual retry. Private-bus scenarios in `advertisement_lifecycle`
+      (they fail without the filter call); on the rig, the network's advertisement arrived 0.8 to
+      3.4 s into the new scan in 3 of 3 trials, against up to 25.3 s with the old scan.
 
 **Acceptance**
 
