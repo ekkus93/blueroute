@@ -136,10 +136,18 @@ pub(crate) struct SaveFaults {
     pub(crate) prepare: std::sync::atomic::AtomicBool,
     /// Retiring a preparation record.
     pub(crate) clear_prepared: std::sync::atomic::AtomicBool,
+    /// Writing a commit record replaces the file, then reports an error.
+    pub(crate) commit_lands: std::sync::atomic::AtomicBool,
+    /// Clearing a commit record.
+    pub(crate) clear_commit: std::sync::atomic::AtomicBool,
+    /// The leave's membership role guard (checked by the leave in `single_star`).
+    pub(crate) guard: std::sync::atomic::AtomicBool,
+    /// The guard write replaces the membership file, then reports an error.
+    pub(crate) guard_lands: std::sync::atomic::AtomicBool,
 }
 
 #[cfg(test)]
-fn injected(fault: &std::sync::atomic::AtomicBool) -> Result<(), CoreError> {
+pub(crate) fn injected(fault: &std::sync::atomic::AtomicBool) -> Result<(), CoreError> {
     if fault.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(CoreError::new(
             ErrorKind::PersistenceError,
@@ -290,9 +298,10 @@ impl ClosingStore {
 
     pub(crate) fn save(&self, intent: Option<&ClosingIntent>) -> Result<(), CoreError> {
         #[cfg(test)]
-        if intent.is_some() {
-            injected(&self.faults.commit)?;
-        }
+        injected(match intent {
+            Some(_) => &self.faults.commit,
+            None => &self.faults.clear_commit,
+        })?;
         let mut text = String::from(HEADER);
         text.push('\n');
         if let Some(intent) = intent {
@@ -309,7 +318,12 @@ impl ClosingStore {
             ));
         }
         self.secrets
-            .save(FILE_NAME, &Secret::new(text.into_bytes()))
+            .save(FILE_NAME, &Secret::new(text.into_bytes()))?;
+        #[cfg(test)]
+        if intent.is_some() {
+            injected(&self.faults.commit_lands)?;
+        }
+        Ok(())
     }
 }
 

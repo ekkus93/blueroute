@@ -1436,43 +1436,18 @@ fn a_closure_the_tick_finishes_after_startup_failed_no_longer_reports_that_netwo
     assert_eq!(snapshot.current_network, None);
 }
 
-// CCF-BASE-02 / CCR-R1: the reviewed ordering (`b5d7b41`) saves the closing record, then tries
-// to record the role as unknown, and announces the closure even when that second save fails.
-// The current daemon honours the record; `af56171`, which has none, reads `Member/Host` and
-// hosts the network again while the client has stopped redialing. The older daemon is the
-// simulated reader in `single_star/af56171_restore.rs`, not an installed downgrade.
+// CCF-BASE-02 / CCR-R1: the reviewed ordering (`b5d7b41`) saved the closing record, then tried
+// to record the role as unknown, and announced the closure even when that second save failed.
+// `af56171`, which has no closing record, then read `Member/Host` and hosted the network again
+// while the client had stopped redialing. CCR-R1-03 writes the role guard, checked, before the
+// commit; the reproduction that pinned the defect (CCF-BASE) was retired then, and its
+// expectation below now runs. The older daemon is the simulated reader in
+// `single_star/af56171_restore.rs`, not an installed downgrade.
 
-/// The fault the review found: the closing record is saved, the early role save fails, the
-/// announcement still goes out and teardown fails. Pins the defect as it stands; CCR-R1's fix
-/// must make this fail, and then replace it with the expectation below.
+/// The CCR-R1 acceptance expectation for the fault the review found: once a client has been
+/// told the network closed, no daemon, current or older, may host it again. It failed on the
+/// reviewed ordering (CCF-BASE journal).
 #[test]
-fn ccr_r1_reproduction_an_early_role_save_failure_leaves_an_older_daemon_able_to_host() {
-    let harness = Harness::with_client();
-    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
-    harness.break_membership_save_now();
-    let error = harness.leave().unwrap_err();
-    assert!(is_pending(&error), "{error}");
-    harness.repair_membership_save();
-    // The client was told the network closed, and the record of the commit is on disk ...
-    assert!(harness.wait_client_terminal(5));
-    assert!(harness.intent_on_disk().is_some());
-    // ... but the membership still names this node the host.
-    assert!(harness.restorable_host());
-    assert_eq!(harness.membership_state(), Some(MembershipState::Member));
-    // The older daemon starts the host at startup and reasserts it on its tick.
-    assert_eq!(harness.older_daemon_restores(), (1, 1));
-    // The current daemon honours the record: its startup finishes the cleanup instead.
-    let (operations, runtime) = harness.restart();
-    futures_lite::future::block_on(operations.reconcile_on_startup()).unwrap();
-    assert_eq!(runtime.0.starts.load(Ordering::SeqCst), 0);
-    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
-}
-
-/// The CCR-R1 acceptance expectation for the same fault: once a client has been told the
-/// network closed, no daemon, current or older, may host it again. Fails on the reviewed
-/// ordering; CCR-R1-03 removes the ignore.
-#[test]
-#[ignore = "CCR-R1 (CCF-BASE-02): fails on the reviewed ordering until CCR-R1-03 lands"]
 fn ccr_r1_an_early_role_save_failure_never_lets_an_older_daemon_host_a_closed_network() {
     let harness = Harness::with_client();
     *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
@@ -1486,6 +1461,30 @@ fn ccr_r1_an_early_role_save_failure_never_lets_an_older_daemon_host_a_closed_ne
         "the client was told the network closed, yet the older daemon started the host {starts} \
          time(s) and reasserted it {reasserts} time(s)"
     );
+}
+
+/// The same fault on the new ordering: the guard cannot be written, so nothing is committed
+/// and nobody is told. The rollback cannot be written either, so the preparation stays as the
+/// proof, and the refusal says the leave did not happen. Hosting continues, and is what every
+/// daemon restores: correct, since no client was told otherwise.
+#[test]
+fn a_guard_that_cannot_be_written_commits_nothing_and_tells_nobody() {
+    let harness = Harness::with_client();
+    harness.break_membership_save_now();
+    let error = harness.leave().unwrap_err();
+    harness.repair_membership_save();
+    assert!(!is_pending(&error), "{error}");
+    assert!(error.to_string().contains("did not happen"), "{error}");
+    assert_client_unaffected(&harness);
+    assert!(harness.hosting() && harness.restorable_host());
+    assert_eq!(harness.runtime.0.stops.load(Ordering::SeqCst), 0);
+    assert!(harness.intent_on_disk().is_none());
+    assert!(harness.prepared_on_disk().is_some());
+    assert!(harness.operations.closing_status().is_none());
+    assert_eq!(harness.older_daemon_restores(), (1, 1));
+    harness.leave().unwrap();
+    assert!(harness.wait_client_terminal(5));
+    assert_eq!(harness.older_daemon_restores(), (0, 0));
 }
 
 /// The faults the earlier tests cover come after the role save succeeded, so the older daemon
@@ -1558,7 +1557,15 @@ fn set(fault: &AtomicBool) {
 }
 
 fn heal(faults: &crate::closing::SaveFaults) {
-    for fault in [&faults.commit, &faults.prepare, &faults.clear_prepared] {
+    for fault in [
+        &faults.commit,
+        &faults.prepare,
+        &faults.clear_prepared,
+        &faults.commit_lands,
+        &faults.clear_commit,
+        &faults.guard,
+        &faults.guard_lands,
+    ] {
         fault.store(false, Ordering::SeqCst);
     }
 }
@@ -1600,6 +1607,7 @@ fn a_refused_commit_rolls_the_preparation_back_and_tells_nobody() {
     assert_eq!(harness.prepared_on_disk(), None);
     assert!(harness.intent_on_disk().is_none());
     assert!(harness.operations.closing_status().is_none());
+    assert_eq!(harness.role(), Some(MembershipRole::Host));
     heal(harness.faults());
     harness.leave().unwrap();
     assert!(harness.wait_client_terminal(5));
@@ -1785,4 +1793,141 @@ fn a_restart_hosts_even_when_the_preparation_cannot_be_retired_yet() {
     heal(&operations.closing_store_for_tests().faults);
     futures_lite::future::block_on(operations.reconcile_running()).unwrap();
     assert_eq!(harness.prepared_on_disk(), None);
+}
+
+// CCR-R1-03: the guard is durable and checked before the commit, the announcement follows only
+// a commit write that returned success, and an error from a write that may have landed is never
+// taken to mean nothing was written.
+
+/// What every reader does with the durable state now: the current daemon's startup and the
+/// older daemon's startup and tick. Returns (current starts, older starts, older reasserts).
+fn restores(harness: &Harness) -> (usize, usize, usize) {
+    let (older_starts, older_reasserts) = harness.older_daemon_restores();
+    let (operations, runtime) = harness.restart();
+    let _ = futures_lite::future::block_on(operations.reconcile_on_startup());
+    (
+        runtime.0.starts.load(Ordering::SeqCst),
+        older_starts,
+        older_reasserts,
+    )
+}
+
+/// The guard write fails cleanly: rolled back (R1), nothing announced, the host as it was.
+#[test]
+fn a_failed_guard_write_is_rolled_back_and_tells_nobody() {
+    let harness = Harness::with_client();
+    set(&harness.faults().guard);
+    let error = harness.leave().unwrap_err();
+    assert!(!is_pending(&error), "{error}");
+    assert_client_unaffected(&harness);
+    assert_eq!(harness.role(), Some(MembershipRole::Host));
+    assert_eq!(harness.prepared_on_disk(), None);
+    assert!(harness.intent_on_disk().is_none());
+    assert!(harness.hosting());
+    heal(harness.faults());
+    harness.leave().unwrap();
+    assert!(harness.wait_client_terminal(5));
+}
+
+/// The guard write replaced the file and then reported an error: the rollback rewrites the
+/// host role rather than assuming the guard never landed.
+#[test]
+fn a_guard_write_that_landed_before_its_error_is_rolled_back_too() {
+    let harness = Harness::with_client();
+    set(&harness.faults().guard_lands);
+    let error = harness.leave().unwrap_err();
+    assert!(!is_pending(&error), "{error}");
+    assert_client_unaffected(&harness);
+    assert_eq!(harness.role(), Some(MembershipRole::Host));
+    assert_eq!(harness.prepared_on_disk(), None);
+    assert!(harness.intent_on_disk().is_none());
+}
+
+/// The commit write replaced the file and then reported an error, and the record was cleared:
+/// a refusal (R1) with the role restored, and nobody told.
+#[test]
+fn a_commit_that_landed_before_its_error_is_cleared_and_rolled_back() {
+    let harness = Harness::with_client();
+    set(&harness.faults().commit_lands);
+    let error = harness.leave().unwrap_err();
+    assert!(!is_pending(&error), "{error}");
+    assert_client_unaffected(&harness);
+    assert_eq!(harness.role(), Some(MembershipRole::Host));
+    assert_eq!(harness.prepared_on_disk(), None);
+    assert!(harness.intent_on_disk().is_none());
+    assert!(harness.operations.closing_status().is_none());
+}
+
+/// Outcome U: the commit write landed, reported an error, and could not be cleared. Nobody is
+/// told; the disk holds a valid commit beside the guard, so every reader treats it as closed
+/// and the current daemon finishes it.
+#[test]
+fn an_unconfirmed_commit_that_landed_is_finished_from_disk_and_never_hosted() {
+    let harness = Harness::with_client();
+    set(&harness.faults().commit_lands);
+    set(&harness.faults().clear_commit);
+    let error = harness.leave().unwrap_err();
+    assert!(!is_pending(&error), "{error}");
+    assert!(
+        error.to_string().contains("could not be confirmed"),
+        "{error}"
+    );
+    assert_client_unaffected(&harness);
+    assert!(harness.intent_on_disk().is_some());
+    assert_eq!(harness.role(), None);
+    assert_eq!(restores(&harness), (0, 0, 0));
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(harness.intent_on_disk().is_none());
+    assert_eq!(harness.prepared_on_disk(), None);
+}
+
+/// Outcome U where the commit never landed: no commit on disk, so the restart rolls the
+/// preparation back and hosts again. The older daemon refuses the guarded role meanwhile.
+#[test]
+fn an_unconfirmed_commit_that_never_landed_is_rolled_back_from_disk() {
+    let harness = Harness::with_client();
+    set(&harness.faults().commit);
+    set(&harness.faults().clear_commit);
+    let error = harness.leave().unwrap_err();
+    assert!(
+        error.to_string().contains("could not be confirmed"),
+        "{error}"
+    );
+    assert_client_unaffected(&harness);
+    assert!(harness.intent_on_disk().is_none());
+    assert!(harness.prepared_on_disk().is_some());
+    assert_eq!(harness.role(), None);
+    assert_eq!(restores(&harness), (1, 0, 0));
+    assert_eq!(harness.role(), Some(MembershipRole::Host));
+    assert_eq!(harness.prepared_on_disk(), None);
+}
+
+/// The running daemon's tick resolves outcome U from disk as well, without a restart.
+#[test]
+fn the_tick_finishes_an_unconfirmed_commit_that_landed() {
+    let harness = Harness::with_client();
+    set(&harness.faults().commit_lands);
+    set(&harness.faults().clear_commit);
+    harness.leave().unwrap_err();
+    heal(harness.faults());
+    futures_lite::future::block_on(harness.operations.reconcile_running()).unwrap();
+    assert!(!harness.hosting());
+    assert_eq!(harness.runtime.0.reasserts.load(Ordering::SeqCst), 0);
+    assert_eq!(harness.membership_state(), Some(MembershipState::NotMember));
+    assert!(harness.intent_on_disk().is_none());
+}
+
+/// After a successful commit the guard is already durable: whatever fails afterwards, the
+/// older daemon never hosts, and the client agrees.
+#[test]
+fn every_committed_state_is_refused_by_the_older_daemon() {
+    let harness = Harness::with_client();
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    set(&harness.faults().clear_prepared);
+    let error = harness.leave().unwrap_err();
+    assert!(is_pending(&error), "{error}");
+    assert!(harness.wait_client_terminal(5));
+    assert_eq!(harness.role(), None);
+    assert!(harness.intent_on_disk().is_some());
+    assert_eq!(restores(&harness), (0, 0, 0));
 }

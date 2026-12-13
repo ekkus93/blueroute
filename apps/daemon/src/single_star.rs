@@ -999,19 +999,58 @@ where
         )
     }
 
-    /// A leave refused after its preparation record may have been written: retire the record,
-    /// checked. Nothing was committed or announced either way, and the network is still
-    /// hosted. If the record cannot be retired the refusal says so; startup and the tick roll
-    /// it back (CCR-R1 design, outcome R2).
-    fn abandon_preparation(&self, cause: CoreError) -> CoreError {
-        match self.closing.save_prepared(None) {
+    /// Write `role` for `network` in the membership file. With `None` this is the leave's
+    /// older-reader guard: every restore path of every v3 daemon refuses an unknown role.
+    fn save_role(
+        &self,
+        registry: &mut MembershipRegistry,
+        network: NetworkId,
+        role: Option<MembershipRole>,
+    ) -> Result<(), CoreError> {
+        let membership = registry.network_mut(&network).ok_or_else(|| {
+            CoreError::new(
+                ErrorKind::InvalidState,
+                "BlueRoute membership changed during leave",
+            )
+        })?;
+        membership.role = role;
+        #[cfg(test)]
+        if role.is_none() {
+            crate::closing::injected(&self.closing.faults.guard)?;
+        }
+        self.store.save(registry)?;
+        #[cfg(test)]
+        if role.is_none() {
+            crate::closing::injected(&self.closing.faults.guard_lands)?;
+        }
+        Ok(())
+    }
+
+    /// A leave refused before its commit, after its preparation record may have been written:
+    /// restore the host role if the guard may have been written, then retire the record, each
+    /// checked and in that order, so the record is kept for as long as it is the only proof of
+    /// the role. Nothing was committed or announced either way, and the network is still
+    /// hosted. If either write fails the refusal says so, and startup and the tick finish the
+    /// rollback (CCR-R1 design, outcomes R1 and R2).
+    fn abandon_preparation(
+        &self,
+        cause: CoreError,
+        guarded: Option<(&mut MembershipRegistry, NetworkId)>,
+    ) -> CoreError {
+        let rollback = match guarded {
+            Some((registry, network)) => {
+                self.save_role(registry, network, Some(MembershipRole::Host))
+            }
+            None => Ok(()),
+        };
+        match rollback.and_then(|()| self.closing.save_prepared(None)) {
             Ok(()) => cause,
             Err(clear) => CoreError::with_diagnostic(
                 ErrorKind::PersistenceError,
                 "the leave did not happen and the network is still hosted; BlueRoute could not \
                  undo its preparation and will retry",
                 format!(
-                    "{}: {}; retiring the preparation: {}: {}",
+                    "{}: {}; undoing the preparation: {}: {}",
                     cause.message(),
                     cause.diagnostic().unwrap_or("no detail"),
                     clear.message(),
@@ -1410,37 +1449,42 @@ where
                 .prepare_stop_host(network, bridge, address)
                 .await?;
 
+            // Steps 1 to 3 of the CCR-R1 design. No await from here to the commit's result, so
+            // only a crash, never a cancelled request, can stop between them; every write's
+            // result is checked, and an error is never assumed to mean nothing was written.
+
             // Prepare durably: record that this node hosts the network before anything
-            // suppresses its role, so an interrupted leave is rolled back rather than guessed
-            // (CCR-R1 design, step 1). No await from here to the commit's result.
+            // suppresses its role, so an interrupted leave is rolled back rather than guessed.
             let prepared = PreparedLeave::new(network);
             if let Err(error) = self
                 .closing
                 .make_durable()
                 .and_then(|()| self.closing.save_prepared(Some(&prepared)))
             {
-                return Err(self.abandon_preparation(error));
+                return Err(self.abandon_preparation(error, None));
+            }
+
+            // Guard: the unknown role, which no v3 daemon restores, is durable before any
+            // commit exists, so no committed state lets an older daemon host this network.
+            if let Err(error) = self.save_role(&mut registry, network, None) {
+                return Err(self.abandon_preparation(error, Some((&mut registry, network))));
             }
 
             // Commit: the durable intent. From here the leave is finished, never undone, and
             // nothing may start hosting this network again.
             let intent = ClosingIntent::new(network);
             if let Err(error) = self.closing.save(Some(&intent)) {
-                return Err(self.abandon_preparation(error));
+                // The record may have been replaced before the error. Only a checked clear
+                // makes this a refusal; otherwise the disk decides later (outcome U).
+                if let Err(clear) = self.closing.save(None) {
+                    return Err(commit_unconfirmed(&error, &clear));
+                }
+                return Err(self.abandon_preparation(error, Some((&mut registry, network))));
             }
             self.show_closing(Some(&intent));
             // The commit record now decides; the preparation is retired here or by the cleanup.
             if let Err(error) = self.closing.save_prepared(None) {
                 eprintln!("BlueRoute could not retire the leave preparation yet: {error}");
-            }
-            // Also record the role as unknown, which every restore path refuses, so even a
-            // daemon that ignores the intent will not restore this host. The intent is what
-            // counts; a failure here changes nothing about the commit.
-            if let Some(membership) = registry.network_mut(&network) {
-                membership.role = None;
-                if let Err(error) = self.store.save(&registry) {
-                    eprintln!("BlueRoute could not mark the closing membership: {error}");
-                }
             }
 
             // Announce, bounded and best effort, while the PAN link is still up (P7-006).
@@ -1645,6 +1689,23 @@ fn closing_shown(intent: &ClosingIntent) -> ClosingNetwork {
         network: intent.network,
         last_error: intent.last_error.clone(),
     }
+}
+
+/// Outcome U of the CCR-R1 design: the commit write reported an error and the record could
+/// not be cleared, so it may or may not be durable. Nobody was told. Startup and the tick decide
+/// from disk: a commit record is finished, none is rolled back.
+fn commit_unconfirmed(error: &CoreError, clear: &CoreError) -> CoreError {
+    CoreError::with_diagnostic(
+        ErrorKind::PersistenceError,
+        "the leave could not be confirmed and nobody was told; BlueRoute will finish or undo it",
+        format!(
+            "{}: {}; clearing the closing record: {}: {}",
+            error.message(),
+            error.diagnostic().unwrap_or("no detail"),
+            clear.message(),
+            clear.diagnostic().unwrap_or("no detail")
+        ),
+    )
 }
 
 fn closing_refusal() -> CoreError {

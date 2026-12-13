@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted, CCR-R1-01 and CCR-R1-02 done 2026-12-13; all corrective acceptance open  
+**Status** · CCF-BASE accepted, CCR-R1-01 to CCR-R1-03 done 2026-12-13; all corrective acceptance open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -81,7 +81,7 @@ comparison, source SHA and fixture scope. Every subsequent task has an identifie
   Preserve host provenance before suppressing the role; recover interrupted preparation and
   rollback failure without fabricating host ownership, announcing closure or hiding unresolved state.
   Bound/validate new records and define their exact version/retirement behavior.
-- [ ] **CCR-R1-03** Implement the durable commit/older-reader guard ordering. Check every store
+- [x] **CCR-R1-03** Implement the durable commit/older-reader guard ordering. Check every store
   result and handle ambiguous atomic-replacement outcomes. No committed state may leave an older
   restore path authorized to host; guard persistence failure must not be followed by terminal send.
   Retain the existing transition and network/generation ownership boundaries.
@@ -305,7 +305,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | Work | Candidate / correction | Sensitive regression or comparison | Validation / qualification | Remaining acceptance |
 | --- | --- | --- | --- | --- |
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
-| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery implemented (CCR-R1-02, 2026-12-13, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) | CCR-R1-02 regressions over the production stores with injected store faults; the CCF-BASE expectation still fails, as it should until CCR-R1-03 | Software only | CCR-R1-03 through -08 and parent acceptance |
+| CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) and the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering | Software only | CCR-R1-04 through -08 and parent acceptance |
 | CCR-R2 | Pending | Pending | Pending | CCR-R2-01 through -04 and parent acceptance |
 | CCR-R3 | Pending | Pending | Pending | CCR-R3-01 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
@@ -515,3 +515,51 @@ rollback makes 7 of them fail.
 
 **Checks.** `tmp/fullcheck.sh` (fmt, check, both clippy configurations, workspace tests, the
 experimental-join tests and every private-bus integration test in CLAUDE.md): all 29 steps passed. The five library and lifecycle private-bus tests the script omits (`advertisement_lifecycle`, `removed_adapter_bus`, `repair_bus_tests`, `refused_join_bus_tests` and the C-02 closure D-Bus test) were run separately and passed.
+
+### CCR-R1-03: guard before commit (2026-12-13)
+
+**Source.** `4dea047` plus this change. Requirement CF-DOWN-01 and CF-DOWN-04 (commit part);
+design section 4, steps 2 and 3, outcomes R1, R2 and U.
+
+**Implemented** in `single_star.rs`. After the preparation record, the leave writes the membership
+role `none` (the older-reader guard) and checks the result, then writes the commit record. The
+old best-effort role write after the commit is gone. There is no `await` from the preparation to
+the commit result. Every failure before the commit rolls back in this order, each step checked:
+first the role `host` is restored (always rewritten, never assumed unchanged), then the
+preparation is retired. So the preparation stays as long as it is the only proof of the role. If
+a rollback write fails the outcome is R2. A failed commit write is first cleared, checked: a
+successful clear makes it a refusal with rollback; a failed clear is outcome U, a
+`PersistenceError` saying the leave could not be confirmed and nobody was told. Startup and the
+tick then decide from disk. The announcement still happens only after the commit write returned
+`Ok`, so in every state where a client may have been told, the guard is already durable.
+
+**Retired test.** The CCF-BASE reproduction
+`ccr_r1_reproduction_an_early_role_save_failure_leaves_an_older_daemon_able_to_host` pinned the
+defect and fails on this ordering, as CCF-BASE required. It is removed and its expectation
+`ccr_r1_an_early_role_save_failure_never_lets_an_older_daemon_host_a_closed_network` is no longer
+ignored.
+
+**Tests.** Test-only faults in `closing::SaveFaults` now also cover a guard write that fails or
+lands before its error, a commit write that lands before its error, and a failed commit clear.
+New regressions in `closure_tests.rs`:
+- the review's fault on the new ordering (R2, preparation kept, nobody told);
+- a failed guard write (R1);
+- a guard write that landed before its error;
+- a commit write that landed and was cleared;
+- outcome U with the commit landed (every reader refuses, the restart finishes it);
+- outcome U with no commit (the restart rolls back and hosts, the older daemon refuses
+  meanwhile);
+- the tick finishing outcome U;
+- a committed leave with failed teardown and an unretired preparation, where neither daemon hosts.
+
+The R1 test now also asserts that the role is `host` again. Negative control: with
+`single_star.rs` at `4dea047` (the CCR-R1-02 ordering), 7 of these fail, including the CCF-BASE
+expectation; with this change all 45 non-ignored `closure_tests` pass.
+
+**Remaining.**
+- Legacy closing record beside `Member`/`host`: finished without writing the guard first. This
+  is CCR-R1-05, and SPEC invariant 14 now names this limit.
+- Status, diagnostics and the join gate for the preparation record: CCR-R1-04.
+- Package removal: CCR-R1-06.
+
+**Checks.** `tmp/fullcheck.sh` plus the five private-bus tests it omits: 32 of 33 steps passed first time. `blueroute-client --test ownership_period` failed once in `lc_integration_the_shared_watcher_treats_a_returning_owner_as_a_new_period`. That crate is untouched by this change, and the test file passed 3 of 3 reruns, so it is recorded as an intermittent timing failure.

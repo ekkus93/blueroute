@@ -1,8 +1,9 @@
 # CCR-R1 durable host closure: transaction and durable-state design
 
 **Status** · SELECTED 2026-12-13 (CCR-R1-01). CCR-R1-02 implemented 2026-12-13: the preparation
-record, step 1 with outcomes R1 and R2, section 5.2 and section 5.4 for P. CCR-R1-03 to CCR-R1-06
-pending; until CCR-R1-03 the guard is still written after the commit. It
+record, step 1 with outcomes R1 and R2, section 5.2 and section 5.4 for P. CCR-R1-03 implemented
+2026-12-13: steps 2 and 3 in that order, every result checked, outcome U. CCR-R1-04 to CCR-R1-06
+pending. It
 changes no schema and no accepted policy, so the follow-up's rule lets it proceed without a new
 maintainer decision  
 **Baseline** · `b1dd4f9` (reviewed source `b5d7b41` plus the CCF-BASE reproductions)  
@@ -24,7 +25,8 @@ and clears the record. The current daemon honours the record. A pre-C-02 daemon 
 with the role still `host` it restores the network at startup and reasserts it on its tick, while
 clients that were told stay closed. A crash between the two writes leaves the same state. The
 CCF-BASE reproduction `ccr_r1_reproduction_an_early_role_save_failure_leaves_an_older_daemon_able_to_host`
-shows it with the actual `af56171` restore logic. The C-02 design already named this risk
+showed it with the actual `af56171` restore logic (at `b1dd4f9`; retired by CCR-R1-03, whose
+ordering makes it fail). The C-02 design already named this risk
 ("would restore the host; mitigated by A3"); the mitigation was best effort.
 
 ## 2. Readers that must stay safe
