@@ -99,6 +99,23 @@ names the network, which makes it `PreparedHost` or `ClosingHost`. A completed l
 `not-member`/`none`. Without such a record, `member`/`none` comes only from damaged, hand-edited
 or otherwise unexpected state.
 
+### After a downgrade (CCF-INTEGRATION-02, 2026-12-13)
+
+An older package's removal program classifies today's records by its own rules. Both earlier
+removal programs, `af56171` (before C-02) and `b5d7b41` (C-02), are checked against every durable
+state in `closure_tests::ccf_integration_older_removal_against_every_durable_state`:
+- None of them cleans a `client` network as a host, or cleans a `member`/`none` network as a host
+  without a record proving it hosted that network.
+- A host leave interrupted before its commit (`member`/`none` named only by a preparation) is
+  refused by both: cleanup fails and touches nothing.
+- A committed host leave whose cleanup is pending is refused by the pre-C-02 program, which
+  cannot read the closing record, and cleaned as a host by the C-02 one.
+
+A refusal is safe but blocks the older package's removal. Reinstalling the current package lets
+its daemon finish or undo the leave, after which removal succeeds. Alternatively, the manual
+unknown-role recovery in [ADMINISTRATOR.md](ADMINISTRATOR.md) applies. This is a simulated
+classification, not an installed downgrade; see the CCF-INTEGRATION-02 journal for its limits.
+
 ### Joined-client networks (FU-04, REMOVE-1..3)
 
 A network is a joined-client network when its persisted membership role is `client`; the client

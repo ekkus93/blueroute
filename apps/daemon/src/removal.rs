@@ -385,6 +385,9 @@ fn io_error(message: &'static str, error: &std::io::Error) -> CoreError {
 }
 
 #[cfg(test)]
+pub(crate) mod older_scope;
+
+#[cfg(test)]
 mod tests {
     use std::sync::Mutex;
 

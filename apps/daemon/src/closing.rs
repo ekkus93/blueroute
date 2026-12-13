@@ -396,6 +396,58 @@ mod tests {
         (dir, store)
     }
 
+    /// CCF-INTEGRATION-02: the exact bytes of `closing-host-v1`. The C-02 daemon (`b5d7b41`)
+    /// writes and reads this format, and an older reader after a downgrade depends on it, so
+    /// any change to it must fail here and be checked against that reader.
+    #[test]
+    fn the_closing_record_keeps_the_bytes_the_c02_daemon_reads_and_writes() {
+        let (dir, store) = store();
+        let path = dir.path().join("closing").join(FILE_NAME);
+        let id = "07070707070707070707070707070707";
+        let intent = ClosingIntent {
+            network: NetworkId::from_bytes([7; 16]),
+            committed_unix_ms: 1_765_600_000_000,
+            attempts: 2,
+            last_error: Some("stop failed".to_owned()),
+        };
+        store.save(Some(&intent)).unwrap();
+        let expected = format!("BLUEROUTE_CLOSING_HOST_V1\n{id}\t1765600000000\t2\tstop failed\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        store.save(None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "BLUEROUTE_CLOSING_HOST_V1\n"
+        );
+        // A fresh commit as the C-02 daemon writes it: no attempts and an empty error field.
+        std::fs::write(&path, format!("BLUEROUTE_CLOSING_HOST_V1\n{id}\t1\t0\t\n")).unwrap();
+        let loaded = store.load().unwrap().unwrap();
+        assert_eq!(loaded.network, NetworkId::from_bytes([7; 16]));
+        assert_eq!((loaded.committed_unix_ms, loaded.attempts), (1, 0));
+        assert_eq!(loaded.last_error, None);
+    }
+
+    /// CCF-INTEGRATION-02: the exact bytes of `leave-prepared-v1`. No earlier daemon reads it;
+    /// it is fixed so that a later reader can rely on it the same way.
+    #[test]
+    fn the_preparation_record_format_is_fixed() {
+        let (dir, store) = store();
+        let path = dir.path().join("closing").join(PREPARED_FILE_NAME);
+        let prepared = PreparedLeave {
+            network: NetworkId::from_bytes([7; 16]),
+            prepared_unix_ms: 1_765_600_000_000,
+        };
+        store.save_prepared(Some(&prepared)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "BLUEROUTE_LEAVE_PREPARED_V1\n07070707070707070707070707070707\thost\t1765600000000\n"
+        );
+        store.save_prepared(None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "BLUEROUTE_LEAVE_PREPARED_V1\n"
+        );
+    }
+
     #[test]
     fn an_intent_round_trips_and_clearing_it_leaves_no_intent() {
         let (_dir, store) = store();

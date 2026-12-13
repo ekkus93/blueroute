@@ -1018,6 +1018,60 @@ mod tests {
         assert_eq!(loaded.network(&unknown.network_id).unwrap().role, None);
     }
 
+    /// CCF-INTEGRATION-02: the exact bytes of the v3 membership file. This store is
+    /// byte-identical to the one in `af56171` and `b5d7b41`, so those daemons read and write
+    /// this text; an older reader after a downgrade depends on it, so any change must fail here.
+    #[test]
+    fn the_v3_format_is_byte_for_byte_what_earlier_daemons_read_and_write() {
+        let directory = TestDirectory::new();
+        let path = directory.state_path();
+        let mut host = network(1, "Host", true);
+        host.role = Some(MembershipRole::Host);
+        host.set_peer_member(peer(9), true);
+        host.trust_peer(peer(9));
+        let mut client = network(2, "Client", true);
+        client.role = Some(MembershipRole::Client);
+        let unknown = network(3, "Unknown", true);
+        let left = network(4, "Left", false);
+        let mut registry = MembershipRegistry::default();
+        for membership in [host, client, unknown, left] {
+            registry.remember_network(membership);
+        }
+        let id = |value: &str| value.repeat(16);
+        let expected = format!(
+            "BLUEROUTE_MEMBERSHIP_V3\n\
+             network\t{}\tmember\t486f7374\thost\n\
+             peer\t{}\t{}\t1\t1\n\
+             network\t{}\tmember\t436c69656e74\tclient\n\
+             network\t{}\tmember\t556e6b6e6f776e\tnone\n\
+             network\t{}\tnot-member\t4c656674\tnone\n",
+            id("01"),
+            id("01"),
+            id("09"),
+            id("02"),
+            id("03"),
+            id("04"),
+        );
+        let store = NetworkMembershipStore::new(&path);
+        store.save(&registry).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        // And the same text, as an earlier daemon left it, reads back as written.
+        fs::write(&path, &expected).unwrap();
+        let loaded = store.load().unwrap();
+        let roles: Vec<_> = loaded.networks().map(|m| (m.state, m.role)).collect();
+        assert_eq!(
+            roles,
+            [
+                (MembershipState::Member, Some(MembershipRole::Host)),
+                (MembershipState::Member, Some(MembershipRole::Client)),
+                (MembershipState::Member, None),
+                (MembershipState::NotMember, None),
+            ]
+        );
+        let host = loaded.network(&NetworkId::from_bytes([1; 16])).unwrap();
+        assert!(host.is_peer_member(&peer(9)) && host.is_peer_trusted(&peer(9)));
+    }
+
     #[test]
     fn a_role_on_a_non_member_or_an_invalid_role_is_rejected() {
         let directory = TestDirectory::new();

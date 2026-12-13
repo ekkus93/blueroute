@@ -3195,6 +3195,156 @@ fn every_durable_combination_is_safe_for_every_reader() {
 
 /// After the current daemon has run over the legacy state L once, even with teardown still
 /// failing, no reader hosts the network: the repair makes the downgrade safe.
+/// What one reader's package removal would do with this network: its class, or `Err` when an
+/// unreadable record fails the whole removal (nothing is touched).
+fn removal_class(
+    dir: &std::path::Path,
+    scope: impl Fn(
+        &crate::removal::RemovalPaths,
+    ) -> Result<
+        std::collections::BTreeMap<NetworkId, crate::removal::ScopeClass>,
+        CoreError,
+    >,
+) -> Result<crate::removal::ScopeClass, ()> {
+    let paths = crate::removal::RemovalPaths {
+        state_directory: dir.to_owned(),
+        memberships: dir.join("memberships-v1"),
+        client_record: dir.join("client-record"),
+    };
+    match scope(&paths) {
+        Ok(classes) => Ok(*classes
+            .get(&network())
+            .expect("the seeded network is known")),
+        Err(_) => Err(()),
+    }
+}
+
+// CCF-INTEGRATION-02: the package removal of both earlier daemons (`older_scope`, lifted from
+// `af56171` and `b5d7b41`) and the current one, over the same 64 durable states as the restore
+// matrix above, written by the production stores in the formats the golden-byte tests fix.
+// Safety: no removal cleans a client network as a host, or cleans a network with no role as a
+// host without a record proving it hosted; every unproven state is refused (fails, touches
+// nothing). The counts pin where each older removal refuses what the current one cleans.
+#[test]
+fn ccf_integration_older_removal_against_every_durable_state() {
+    use crate::removal::ScopeClass::{
+        ClosingHost, CompletedLeave, Host, PreparedHost, UnknownRole,
+    };
+    use crate::removal::older_scope::{af56171_removal_scope, b5d7b41_removal_scope};
+    use crate::removal::{ScopeClass, removal_scope};
+    use Record::{Absent, OtherNetwork, ThisNetwork, Unreadable};
+    use Row::{Client, NotMember, RoleNone};
+    let harness = Harness::without_worker();
+    let root = tempfile::Builder::new()
+        .prefix("blueroute-ccf-integration-02-")
+        .tempdir()
+        .unwrap();
+    let records = [Absent, ThisNetwork, OtherNetwork, Unreadable];
+    let hosts =
+        |class: &Result<ScopeClass, ()>| matches!(class, Ok(Host | ClosingHost | PreparedHost));
+    let (mut index, mut pre_refuses, mut c02_refuses, mut current_refuses) = (0, 0, 0, 0);
+    let mut older_refuse_current_cleans = 0;
+    for closing in records {
+        for prepared in records {
+            for row in [Row::Host, RoleNone, Client, NotMember] {
+                let state = format!("C={closing:?} P={prepared:?} M={row:?}");
+                let dir = root.path().join(index.to_string());
+                index += 1;
+                seed_state(&harness.host_dir, &dir, closing, prepared, row);
+                let before = std::fs::read(dir.join("memberships-v1")).unwrap();
+                let pre = removal_class(&dir, af56171_removal_scope);
+                let c02 = removal_class(&dir, b5d7b41_removal_scope);
+                let current = removal_class(&dir, |paths| {
+                    removal_scope(paths)
+                        .map(|scopes| scopes.into_iter().map(|(id, s)| (id, s.class)).collect())
+                });
+                // Classifying reads only.
+                assert_eq!(std::fs::read(dir.join("memberships-v1")).unwrap(), before);
+                let refuses =
+                    |class: &Result<ScopeClass, ()>| matches!(class, Err(()) | Ok(UnknownRole));
+                pre_refuses += usize::from(refuses(&pre));
+                c02_refuses += usize::from(refuses(&c02));
+                current_refuses += usize::from(refuses(&current));
+                if (refuses(&pre) || refuses(&c02)) && !refuses(&current) {
+                    older_refuse_current_cleans += 1;
+                }
+                for (class, reader) in [(&pre, "af56171"), (&c02, "b5d7b41"), (&current, "current")]
+                {
+                    match row {
+                        Client => assert!(
+                            matches!(class, Ok(ScopeClass::Client) | Err(())),
+                            "{reader} {state}: {class:?}"
+                        ),
+                        NotMember => assert!(
+                            matches!(class, Ok(CompletedLeave) | Err(())),
+                            "{reader} {state}: {class:?}"
+                        ),
+                        Row::Host => assert!(
+                            matches!(class, Ok(Host) | Err(())),
+                            "{reader} {state}: {class:?}"
+                        ),
+                        RoleNone => {
+                            // Host cleanup of a network with no role needs a record proving
+                            // this node hosted it.
+                            let proven = match class {
+                                Ok(ClosingHost) => closing == ThisNetwork,
+                                Ok(PreparedHost) => prepared == ThisNetwork,
+                                _ => true,
+                            };
+                            assert!(proven, "{reader} {state}: {class:?}");
+                        }
+                    }
+                }
+                // What each earlier program cannot know.
+                assert!(
+                    !matches!(pre, Ok(ClosingHost | PreparedHost)),
+                    "{state}: {pre:?}"
+                );
+                assert!(!matches!(c02, Ok(PreparedHost)), "{state}: {c02:?}");
+                // A committed closure (this design's commit, beside the guard): the pre-C-02
+                // removal refuses it; C-02 and current clean it as the host it was.
+                if closing == ThisNetwork && row == RoleNone {
+                    assert_eq!(pre, Ok(UnknownRole), "{state}");
+                    assert_eq!(c02, Ok(ClosingHost), "{state}");
+                    if prepared != Unreadable {
+                        assert_eq!(current, Ok(ClosingHost), "{state}");
+                    }
+                }
+                // An interrupted leave before its commit: both earlier removals refuse it,
+                // the current one cleans it as the host the preparation proves.
+                if closing == Absent && prepared == ThisNetwork && row == RoleNone {
+                    assert_eq!((pre, c02), (Ok(UnknownRole), Ok(UnknownRole)), "{state}");
+                    assert_eq!(current, Ok(PreparedHost), "{state}");
+                }
+                // An unreadable record fails a removal that reads it, and only such a one.
+                if closing == Unreadable {
+                    assert_eq!((c02, current), (Err(()), Err(())), "{state}");
+                }
+                if prepared == Unreadable {
+                    assert_eq!(current, Err(()), "{state}");
+                }
+                assert!(
+                    pre.is_ok() && (closing == Unreadable || c02.is_ok()),
+                    "{state}"
+                );
+                // Nothing here makes any removal clean a client or unproven network as a host.
+                if row == Client || row == NotMember {
+                    assert!(!hosts(&pre) && !hosts(&c02) && !hosts(&current), "{state}");
+                }
+            }
+        }
+    }
+    assert_eq!(index, 64);
+    // af56171: every role-none row. b5d7b41: an unreadable closing record (16) and a role-none
+    // row without its closing record (8). Current: either record unreadable (28) and a role-none
+    // row with neither record for it (C and P each absent or another network: 4).
+    assert_eq!((pre_refuses, c02_refuses, current_refuses), (16, 24, 32));
+    // Where an older removal refuses what the current one cleans: the three committed states
+    // with a readable preparation (pre-C-02 refuses), and the two interrupted preparations
+    // without a closing record for this network (both refuse).
+    assert_eq!(older_refuse_current_cleans, 5);
+}
+
 #[test]
 fn after_the_current_daemon_repairs_the_legacy_state_no_reader_hosts_it() {
     let harness = Harness::without_worker();
