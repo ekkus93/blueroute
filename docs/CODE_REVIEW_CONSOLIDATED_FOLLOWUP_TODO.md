@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3-01 and CCR-R3-02 done 2026-12-13; CCR-R3 (rest), integration, validation and closeout open  
+**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3-01 to CCR-R3-03 done 2026-12-13; CCR-R3 (rest), integration, validation and closeout open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -137,7 +137,7 @@ behavior retain their existing distinct effects without widening protocol or fro
 - [x] **CCR-R3-02** Reconcile each current evidence/remaining-acceptance row with later fixes,
   sensitive regressions, scoped rig/package results and accepted residuals. Retire obsolete open
   test/qualification claims as current directions; keep new CCR-R1 work and external gates explicit.
-- [ ] **CCR-R3-03** Compare every relevant original task, nested subtask, unboxed requirement
+- [x] **CCR-R3-03** Compare every relevant original task, nested subtask, unboxed requirement
   and acceptance clause with the consolidated cross-reference. Preserve hierarchy, IDs, source
   states/locations, separate verdicts, evidence and gaps in a repository-maintained comparison.
   Include P6-011/P7-006 and current P6-012; count reconciliation is supplemental to leaf inspection.
@@ -307,7 +307,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCF-BASE | Baseline `b5d7b41`, reproductions added in the CCF-BASE commit (2026-12-13) | CCR-R1 reproduction passes and its ignored expectation fails on the reviewed ordering; both flip when the announcement stops after a failed role save; CCR-R2 outcomes captured; register and inventory discrepancies recorded ([journal](#ccf-base-baseline-and-reproductions-2026-12-13)) | Software only; no installed or physical step | None |
 | CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back; the CCR-R1-08 three-reader matrix over 64 durable states ([journal](#ccr-r1-08-older-readers-against-every-durable-state-2026-12-13)) fails on the CCR-R1-04 code | Software only, with simulated older readers (`af56171`, `b5d7b41`); no installed downgrade | None for CCR-R1. Private-broker integration (CCF-INTEGRATION-02) and installed-package qualification (CCF-VALIDATE-03) remain |
 | CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
-| CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)) | Document checks | Not applicable | CCR-R3-03 through -07 and parent acceptance |
+| CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)) | Document checks | Not applicable | CCR-R3-04 through -07 and parent acceptance |
 | CCF-INTEGRATION | Pending | Pending | Pending | CCF-INTEGRATION-01 through -04 and parent acceptance |
 | CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
 | CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
@@ -1061,3 +1061,80 @@ P6-011 is compared in CCR-R3-03.
 
 **Checks.** Cell counts of every row, the local link and anchor check, and the privacy grep
 passed.
+
+### CCR-R3-03: original-task comparison (2026-12-13)
+
+**Source.** `0539429` plus this change; documentation only. Requirement CF-DOC-03. Result:
+[CCR-R3-03-ORIGINAL-TASK-COMPARISON.md](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md).
+
+**Scope.** The comparison covers every item of the CCF-BASE-04 inventory: 634 checkboxes
+(nested ones included), 27 unboxed bullets, 186 acceptance clauses and 78 dated evidence notes.
+That is 925 items under all 155 `TODO.md` tasks, P6-011, P7-006 and P6-012 included. Each keeps
+its line, depth and source checkbox state and gets a separate evidence-based verdict, and each
+task gets a derived status compared with its consolidated row.
+
+Item verdicts:
+
+| Verdict | Items |
+| --- | --- |
+| Met | 484 |
+| Met (scoped) | 122 |
+| Open | 175 |
+| Contradicted | 1 |
+| Out of scope | 52 |
+| Context | 91 |
+
+The consolidated status agrees for 144 tasks and differs for 11.
+
+**Method and limits.**
+- Six reviewers, one group of phases each, worked from one written brief. A local merge step
+  refused any result that missed or repeated an inventory line or a task.
+- The coordinating author checked every contradiction and every difference against the source
+  (commits, tests and records). Two verdicts were changed (recorded in the document's header):
+  - P7-004 `TODO.md:2000` became Met (scoped), the rule for boxes unticked while production
+    join is closed.
+  - P8-004 `TODO.md:2228`, tree graphs, became Open.
+- A sample of ten other verdicts was read against its lines.
+- Machine names and addresses in the evidence text were replaced with roles.
+- This is a document and source comparison only: no test was rerun, and no installed or physical
+  observation was made or extended.
+
+**The contradiction.** P11-002 `TODO.md:2591`, ticked, says the TUI shows "Connected devices: N"
+from authenticated control sessions, and "not reported", never a guessed zero, otherwise. The
+rebuilt TUI shows "N devices" from `NetworkSummary.member_count`, which counts durable member
+records (`single_star.rs` `list_networks`). When the network record cannot be read, it shows 0
+(`apps/tui/src/pages.rs`, the fallback summary). The box stays as it is; the gap is owned by
+P11-002. Restoring "not reported" is a front-end change outside this backlog.
+
+**Status differences** (applied to the consolidated summary in CCR-R3-05):
+
+| Task | Consolidated | Derived |
+| --- | --- | --- |
+| P6-002 | Recheck | Verified: C-01/BR-03 fixed, repair repeated on `b227d5e` |
+| P6-006 | Partial | Verified on one adapter pair: the summary adds conditions that are not P6-006 criteria |
+| P6-012 | No row | Verified on one adapter pair (`89c5fb8`) |
+| P8-004 | Verified | Partial: no test routes through a healthy tree graph |
+| P11-001 | Recheck | Partial: BR-01 fixed (`a803616`); a real text console run remains |
+| P12-005 | Verified | Partial: no recorded create from the desktop app against a live daemon |
+| P13-009 | Recheck | Verified: BR-04 fixed (`9d499ec`), software-only by its record |
+| P15-001 | Partial | Verified: the stale package wording was already corrected |
+| P15-005 | Recheck | Partial: BR-02 decided and RIG-02 fixed; NAT/firewall check and third device remain |
+| P16-007 | Open | Partial: the simulated client-only policy is tested; device evidence remains |
+| P17-003 | Recheck | Partial: SPEC and CONTRIBUTING now agree with code; the ADR/SPEC row comparison remains |
+
+**Register gap closed now.** P6-012 has a row in `TODO_CONSOLIDATED.md` (Verified, scoped to one
+adapter pair, dated 2026-12-13). The register now has 155 task rows, matching `TODO.md`.
+
+**Stale wording found, for CCR-R3-05.** None of it changes a verdict:
+- P0-004: the overview row and the 2026-10-23 note still say "in progress". The desktop frontend
+  CI job closed that.
+- The P1-001, P1-002 and P1-005 consolidated summaries list done work, or a condition that is not
+  in the task.
+- P12-001 and P12-002 count "no" and "four" commands; there are now ten, each granted separately.
+- P12-011 says "no custom widgets"; the 2026-12-11 redesign uses Material components.
+- P13-002's status line says no real `bluetoothd` restart was run; the 2026-12-11 note records
+  one.
+- The BR-04 boxes in `TODO_CONSOLIDATED.md` are still unticked after the fix.
+
+**Checks.** The merge coverage check (925 of 925 items, 155 of 155 tasks), the local link and
+anchor check, Markdown table cell counts and the privacy grep passed.
