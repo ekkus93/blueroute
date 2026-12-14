@@ -367,22 +367,91 @@ fn invalid_vouches_are_refused() {
     }
 }
 
+fn record_frame(network_id: NetworkId, message: Value) -> Vec<u8> {
+    let envelope = json!({
+        "version": 1,
+        "network": network_id.to_string(),
+        "sender": node(2).to_string(),
+        "session_id": vec![7; 16],
+        "sequence": 3,
+        "message": message,
+    });
+    let payload = serde_json::to_vec(&envelope).unwrap();
+    let mut frame = u32::try_from(payload.len()).unwrap().to_be_bytes().to_vec();
+    frame.extend_from_slice(&payload);
+    frame
+}
+
+/// T5a: the control wire carries both records, relayed by a sender other than their origin, but
+/// only in their canonical form and only for the session's own network. The frame is checked for
+/// form; trust comes later, from `verify_record`.
 #[test]
-fn the_control_wire_still_rejects_topology_records() {
-    // Until stage T5, neither record is a control message: a frame carrying one fails decoding.
-    for kind in ["link_state", "member_vouch"] {
-        let envelope = json!({
-            "version": 1,
-            "network": network().to_string(),
-            "sender": node(1).to_string(),
-            "session_id": vec![7; 16],
-            "sequence": 3,
-            "message": {"type": kind, "record": serde_json::to_value(signed_state()).unwrap()},
-        });
-        let payload = serde_json::to_vec(&envelope).unwrap();
-        let mut frame = u32::try_from(payload.len()).unwrap().to_be_bytes().to_vec();
-        frame.extend_from_slice(&payload);
-        assert!(decode_control_frame(&frame).is_err(), "{kind} accepted");
+fn the_control_wire_accepts_only_well_formed_records_for_its_network() {
+    use blueroute_protocol::control::ControlMessage;
+
+    let state = serde_json::to_value(signed_state()).unwrap();
+    let vouch_record = serde_json::to_value(sign_record(vouch(), &key(1)).unwrap()).unwrap();
+    let decoded = decode_control_frame(&record_frame(
+        network(),
+        json!({"type": "link_state", "data": {"record": state}}),
+    ))
+    .unwrap();
+    let envelope = &decoded;
+    assert_eq!(envelope.sender, node(2));
+    let ControlMessage::LinkState { record } = &envelope.message else {
+        panic!("not a link-state message");
+    };
+    assert!(verify_record(record, network(), pin(1), &Crypto).is_ok());
+    assert!(
+        decode_control_frame(&record_frame(
+            network(),
+            json!({"type": "member_vouch", "data": {"record": vouch_record}})
+        ))
+        .is_ok()
+    );
+
+    let other = NetworkId::from_bytes([0x43; 16]);
+    let mut unsorted = state.clone();
+    unsorted["body"]["links"].as_array_mut().unwrap().reverse();
+    let mut extra = state.clone();
+    extra["route"] = json!("10.0.0.0/8");
+    let refused = [
+        (
+            "another network",
+            other,
+            json!({"type": "link_state", "data": {"record": state}}),
+        ),
+        (
+            "non-canonical record",
+            network(),
+            json!({"type": "link_state", "data": {"record": unsorted}}),
+        ),
+        (
+            "unknown record field",
+            network(),
+            json!({"type": "link_state", "data": {"record": extra}}),
+        ),
+        (
+            "unknown data field",
+            network(),
+            json!({"type": "link_state", "data": {"record": state, "apply": true}}),
+        ),
+        (
+            "missing record",
+            network(),
+            json!({"type": "link_state", "data": {}}),
+        ),
+        (
+            "vouch body as link state",
+            network(),
+            json!({"type": "link_state", "data": {"record": vouch_record}}),
+        ),
+    ];
+    for (label, network_id, message) in refused {
+        assert!(
+            decode_control_frame(&record_frame(network_id, message)).is_err(),
+            "{label} accepted"
+        );
     }
 }
 

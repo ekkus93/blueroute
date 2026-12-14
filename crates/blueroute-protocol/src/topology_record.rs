@@ -6,9 +6,9 @@
 //! is signed by its origin's control key and relayed unchanged, so a relay cannot invent or alter
 //! one (P8-005 D3).
 //!
-//! **Not on the wire yet.** `ControlMessage` carries neither record, so the control protocol still
-//! rejects them; they become acceptable only in stage T5. This module defines the strict encoding,
-//! validation, signing and verification. Cryptography stays behind [`RecordSigner`] and
+//! On the wire (T5a) both records travel as `ControlMessage::LinkState` and `MemberVouch`; the
+//! frame decoder checks their form only. This module defines the strict encoding, validation,
+//! signing and verification. Cryptography stays behind [`RecordSigner`] and
 //! [`RecordVerifier`], which the daemon implements with its control TLS key.
 //!
 //! Canonical form: entry lists are sorted by peer with no duplicates, keys and signatures are
@@ -465,7 +465,8 @@ pub fn sign_record<B: RecordBody>(
     })
 }
 
-fn check_form<B: RecordBody>(record: &SignedRecord<B>) -> Result<(), RecordError> {
+/// Check a record's form (body rules, key and signature encoding) without verifying it.
+pub fn check_record_form<B: RecordBody>(record: &SignedRecord<B>) -> Result<(), RecordError> {
     record.body.validate()?;
     from_hex(&record.signer_key, MAX_SIGNER_KEY_BYTES)?;
     from_hex(&record.signature, MAX_SIGNATURE_BYTES)?;
@@ -473,7 +474,7 @@ fn check_form<B: RecordBody>(record: &SignedRecord<B>) -> Result<(), RecordError
 }
 
 pub fn encode_record<B: RecordBody>(record: &SignedRecord<B>) -> Result<Vec<u8>, RecordError> {
-    check_form(record)?;
+    check_record_form(record)?;
     let bytes = serde_json::to_vec(record).map_err(|_| RecordError::Malformed)?;
     if bytes.len() > MAX_RECORD_BYTES {
         return Err(RecordError::Oversize);
@@ -488,7 +489,7 @@ pub fn decode_record<B: RecordBody>(bytes: &[u8]) -> Result<SignedRecord<B>, Rec
     }
     let record: SignedRecord<B> =
         serde_json::from_slice(bytes).map_err(|_| RecordError::Malformed)?;
-    check_form(&record)?;
+    check_record_form(&record)?;
     Ok(record)
 }
 
@@ -501,7 +502,7 @@ pub fn verify_record<B: RecordBody>(
     signer_pin: SpkiSha256,
     verifier: &impl RecordVerifier,
 ) -> Result<Verified<B>, RecordError> {
-    check_form(record)?;
+    check_record_form(record)?;
     if record.body.network() != network {
         return Err(RecordError::WrongNetwork);
     }

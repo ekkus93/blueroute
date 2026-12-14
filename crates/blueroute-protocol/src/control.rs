@@ -10,6 +10,8 @@ use blueroute_core::{IpPrefix, NetworkId, NodeCapabilities, NodeId, normalized_i
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
 
+use crate::topology_record::{SignedLinkState, SignedMemberVouch, check_record_form};
+
 /// Versioned independently from the local daemon API.
 pub const CONTROL_VERSION: u16 = 1;
 /// Maximum number of bytes in a serialized control payload.
@@ -134,7 +136,7 @@ fn validate_facts(facts: &HelloFacts, sender: NodeId) -> Result<(), ControlFrame
     Ok(())
 }
 
-/// Initial bootstrap and liveness types only; no unauthenticated route changes.
+/// Bootstrap, liveness and origin-signed topology facts; never a route or a command.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(
     tag = "type",
@@ -157,6 +159,18 @@ pub enum ControlMessage {
     /// a joined client stops reconnecting. A peer that predates it rejects the unknown message
     /// and ends the session, which is the earlier behaviour.
     NetworkClosed,
+    /// An origin-signed link-state record (P8-005, P9-004 T5a), sent by its origin or relayed
+    /// unchanged. The frame is no authority: a receiver verifies the signature against the key
+    /// pinned or vouched for the record's origin before it uses anything in it. It carries facts,
+    /// never a route or a command. A peer that predates it rejects it and ends the session, so a
+    /// sender offers records only where the receiver is known to accept them.
+    LinkState {
+        record: SignedLinkState,
+    },
+    /// An origin-signed vouch (P9-004 D6), with the same rules as `LinkState`.
+    MemberVouch {
+        record: SignedMemberVouch,
+    },
 }
 
 impl ControlMessage {
@@ -228,6 +242,20 @@ fn validate(envelope: &ControlEnvelope) -> Result<(), ControlFrameError> {
                 return Err(invalid("zero hello challenge"));
             }
             validate_facts(facts, envelope.sender)?;
+        }
+        // Form only: the signature is checked by the receiver against the origin's key. A record
+        // for another network never travels in this network's session, relayed or not.
+        ControlMessage::LinkState { record } => {
+            check_record_form(record).map_err(|_| invalid("malformed link-state record"))?;
+            if record.body.network != envelope.network {
+                return Err(invalid("link-state record for another network"));
+            }
+        }
+        ControlMessage::MemberVouch { record } => {
+            check_record_form(record).map_err(|_| invalid("malformed member vouch"))?;
+            if record.body.network != envelope.network {
+                return Err(invalid("member vouch for another network"));
+            }
         }
         _ => {}
     }

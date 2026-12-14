@@ -108,7 +108,11 @@ impl SessionControlStream {
                 return self.reject(SessionStreamError::AfterGoodbye);
             }
             match frame.message {
-                ControlMessage::Heartbeat => {}
+                // Records are data for the receiver to verify; they neither end nor restart the
+                // session.
+                ControlMessage::Heartbeat
+                | ControlMessage::LinkState { .. }
+                | ControlMessage::MemberVouch { .. } => {}
                 ControlMessage::Goodbye | ControlMessage::NetworkClosed => self.closed = true,
                 ControlMessage::Hello { .. } | ControlMessage::HelloAck { .. } => {
                     return self.reject(SessionStreamError::UnexpectedHandshake);

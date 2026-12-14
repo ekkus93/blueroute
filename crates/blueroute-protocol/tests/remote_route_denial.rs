@@ -1,9 +1,10 @@
 //! P14-003 fail-closed remote routing/control boundary, before TLS integration.
 //!
-//! The current P7 protocol deliberately has NO route, topology mutation,
-//! remote join or gateway command. Only an independently authenticated,
-//! pinned and authorized future control transport may introduce one. These
-//! negative tests do not implement or authenticate any remote route changes.
+//! The P7 protocol deliberately has NO route, topology mutation, remote join
+//! or gateway command. Since P9-004 T5a it carries origin-signed topology
+//! *facts* (`link_state`, `member_vouch`), which a receiver verifies and from
+//! which it computes its own routes; none of the command names below is
+//! accepted. These negative tests do not authenticate any remote change.
 
 use blueroute_core::{NetworkId, NodeId};
 use blueroute_protocol::control::{
