@@ -81,6 +81,10 @@ pub struct NetworkMembership {
     /// Set when `Member` is committed and cleared on leave. `None` on a `Member` means the role
     /// is unknown, and callers must refuse to act on it rather than guess.
     pub role: Option<MembershipRole>,
+    /// The parent hub this hosting node attaches to as one uplink (P9-004 D7, membership schema
+    /// v4). Only on a `Member` with role `Host`, never inferred from Bluetooth facts. The stores
+    /// refuse it unless the multi-hub schema is enabled, which only `experimental-join` builds do.
+    pub uplink: Option<NodeId>,
     peers: BTreeMap<NodeId, PeerMembership>,
 }
 
@@ -91,6 +95,7 @@ impl NetworkMembership {
             network_name,
             state: MembershipState::NotMember,
             role: None,
+            uplink: None,
             peers: BTreeMap::new(),
         }
     }

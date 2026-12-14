@@ -13,6 +13,12 @@ const FORMAT_HEADER_PREFIX: &str = "BLUEROUTE_MEMBERSHIP_V";
 const LEGACY_FORMAT_VERSION: u32 = 1;
 const V2_FORMAT_VERSION: u32 = 2;
 const CURRENT_FORMAT_VERSION: u32 = 3;
+/// P9-004 D7: v3 plus an uplink field on each network record. Written only when some network
+/// records an uplink, so a registry without one stays byte-for-byte v3 (and readable by earlier
+/// daemons); read and written only when the multi-hub schema is enabled.
+const MULTI_HUB_FORMAT_VERSION: u32 = 4;
+/// Only `experimental-join` daemon builds enable this (through the `multi-hub-schema` feature).
+const MULTI_HUB_SCHEMA: bool = cfg!(feature = "multi-hub-schema");
 const MEMBERSHIP_FILE_MODE: u32 = 0o600;
 static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
 
@@ -24,11 +30,24 @@ static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
 /// because a restart must recover a stable fact rather than resume an in-flight operation.
 pub struct NetworkMembershipStore {
     path: PathBuf,
+    /// Whether schema v4 (a hub's uplink) may be read and written. Off, a v4 file is refused as
+    /// an earlier daemon refuses it, rather than read with its uplink ignored.
+    multi_hub: bool,
 }
 
 impl NetworkMembershipStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            multi_hub: MULTI_HUB_SCHEMA,
+        }
+    }
+
+    /// Tests, and builds that enable the multi-hub schema, may choose it per store.
+    #[cfg(any(test, feature = "multi-hub-schema"))]
+    pub fn with_multi_hub_schema(mut self, enabled: bool) -> Self {
+        self.multi_hub = enabled;
+        self
     }
 
     pub fn path(&self) -> &Path {
@@ -61,8 +80,8 @@ impl NetworkMembershipStore {
         let serialized = fs::read_to_string(&self.path).map_err(|error| {
             persistence_error("failed to read the network membership state file", error)
         })?;
-        let migration = migrate_to_current(&serialized)?;
-        let registry = parse_registry(&migration.serialized)?;
+        let migration = migrate_to_current(&serialized, self.multi_hub)?;
+        let registry = parse_registry(&migration.serialized, self.multi_hub)?;
         if migration.migrated {
             self.save(&registry)?;
         }
@@ -71,7 +90,7 @@ impl NetworkMembershipStore {
 
     /// Atomically replaces the durable registry with the supplied stable state.
     pub fn save(&self, registry: &MembershipRegistry) -> Result<(), CoreError> {
-        let serialized = serialize_registry(registry)?;
+        let serialized = serialize_registry(registry, self.multi_hub)?;
         self.ensure_parent_directory()?;
         self.validate_destination()?;
 
@@ -178,8 +197,22 @@ struct MigrationResult {
     migrated: bool,
 }
 
-fn migrate_to_current(serialized: &str) -> Result<MigrationResult, CoreError> {
+fn migrate_to_current(serialized: &str, multi_hub: bool) -> Result<MigrationResult, CoreError> {
     let original_version = detect_format_version(serialized)?;
+    if original_version == MULTI_HUB_FORMAT_VERSION && multi_hub {
+        // v4 is v3 plus uplinks; it is read as it is and never rewritten down to v3.
+        return Ok(MigrationResult {
+            serialized: serialized.to_owned(),
+            migrated: false,
+        });
+    }
+    if original_version == MULTI_HUB_FORMAT_VERSION {
+        return Err(CoreError::new(
+            ErrorKind::PersistenceError,
+            "network membership state uses the multi-hub schema version 4, which this build does \
+             not enable",
+        ));
+    }
     if original_version > CURRENT_FORMAT_VERSION {
         return Err(CoreError::new(
             ErrorKind::PersistenceError,
@@ -287,7 +320,7 @@ fn migrate_v2_to_v3(serialized: &str) -> Result<String, CoreError> {
         }
     }
     // Validate the complete migrated document before any caller may rewrite disk state.
-    parse_registry(&migrated)?;
+    parse_registry(&migrated, false)?;
     Ok(migrated)
 }
 
@@ -295,8 +328,21 @@ fn format_header(version: u32) -> String {
     format!("{FORMAT_HEADER_PREFIX}{version}")
 }
 
-fn serialize_registry(registry: &MembershipRegistry) -> Result<String, CoreError> {
-    let mut output = format_header(CURRENT_FORMAT_VERSION);
+fn serialize_registry(registry: &MembershipRegistry, multi_hub: bool) -> Result<String, CoreError> {
+    let v4 = registry
+        .networks()
+        .any(|membership| membership.uplink.is_some());
+    if v4 && !multi_hub {
+        return Err(CoreError::new(
+            ErrorKind::PersistenceError,
+            "cannot persist a hub uplink: the multi-hub schema is not enabled in this build",
+        ));
+    }
+    let mut output = format_header(if v4 {
+        MULTI_HUB_FORMAT_VERSION
+    } else {
+        CURRENT_FORMAT_VERSION
+    });
     output.push('\n');
 
     for membership in registry.networks() {
@@ -309,9 +355,14 @@ fn serialize_registry(registry: &MembershipRegistry) -> Result<String, CoreError
         let encoded_name = encode_hex(membership.network_name.as_str().as_bytes());
         let role = durable_role_code(membership.state, membership.role)?;
         output.push_str(&format!(
-            "network\t{}\t{state}\t{encoded_name}\t{role}\n",
+            "network\t{}\t{state}\t{encoded_name}\t{role}",
             membership.network_id
         ));
+        if v4 {
+            output.push('\t');
+            output.push_str(&durable_uplink_code(membership)?);
+        }
+        output.push('\n');
 
         for peer in membership.peers() {
             if peer.node_id == NodeId::from_bytes([0; 16]) {
@@ -330,10 +381,11 @@ fn serialize_registry(registry: &MembershipRegistry) -> Result<String, CoreError
     Ok(output)
 }
 
-fn parse_registry(serialized: &str) -> Result<MembershipRegistry, CoreError> {
+fn parse_registry(serialized: &str, multi_hub: bool) -> Result<MembershipRegistry, CoreError> {
     let mut lines = serialized.lines();
-    let current_header = format_header(CURRENT_FORMAT_VERSION);
-    if lines.next() != Some(current_header.as_str()) {
+    let header = lines.next();
+    let v4 = multi_hub && header == Some(format_header(MULTI_HUB_FORMAT_VERSION).as_str());
+    if !v4 && header != Some(format_header(CURRENT_FORMAT_VERSION).as_str()) {
         return Err(malformed_state(
             "unsupported or missing current membership format header",
         ));
@@ -351,7 +403,7 @@ fn parse_registry(serialized: &str) -> Result<MembershipRegistry, CoreError> {
             .next()
             .ok_or_else(|| malformed_line(line_number, "missing record type"))?;
         match record_type {
-            "network" => parse_network_record(&mut registry, &mut fields, line_number)?,
+            "network" => parse_network_record(&mut registry, &mut fields, line_number, v4)?,
             "peer" => parse_peer_record(&mut registry, &mut fields, line_number)?,
             _ => return Err(malformed_line(line_number, "unknown record type")),
         }
@@ -367,6 +419,7 @@ fn parse_network_record<'a>(
     registry: &mut MembershipRegistry,
     fields: &mut impl Iterator<Item = &'a str>,
     line_number: usize,
+    v4: bool,
 ) -> Result<(), CoreError> {
     let network_id = required_field(fields, line_number, "network id")?
         .parse::<NetworkId>()
@@ -401,6 +454,13 @@ fn parse_network_record<'a>(
     let mut membership = NetworkMembership::new(network_id, display_name);
     membership.state = state;
     membership.role = role;
+    if v4 {
+        membership.uplink = parse_durable_uplink(
+            required_field(fields, line_number, "hub uplink")?,
+            &membership,
+            line_number,
+        )?;
+    }
     registry.remember_network(membership);
     Ok(())
 }
@@ -497,6 +557,53 @@ fn durable_role_code(
             "cannot persist a transient network membership state",
         )),
     }
+}
+
+/// v4 only. An uplink is meaningful only on a hosting member: a hub attached to a parent hub.
+fn durable_uplink_code(membership: &NetworkMembership) -> Result<String, CoreError> {
+    match membership.uplink {
+        None => Ok("none".to_owned()),
+        Some(uplink) if uplink == NodeId::from_bytes([0; 16]) => {
+            Err(malformed_state("cannot persist an all-zero hub uplink"))
+        }
+        Some(uplink)
+            if membership.state == MembershipState::Member
+                && membership.role == Some(MembershipRole::Host) =>
+        {
+            Ok(uplink.to_string())
+        }
+        Some(_) => Err(CoreError::new(
+            ErrorKind::PersistenceError,
+            "cannot persist a hub uplink for a network this node does not host",
+        )),
+    }
+}
+
+fn parse_durable_uplink(
+    value: &str,
+    membership: &NetworkMembership,
+    line_number: usize,
+) -> Result<Option<NodeId>, CoreError> {
+    if value == "none" {
+        return Ok(None);
+    }
+    let uplink = value
+        .parse::<NodeId>()
+        .map_err(|error| malformed_value(line_number, "invalid hub uplink", error))?;
+    if uplink == NodeId::from_bytes([0; 16]) {
+        return Err(malformed_line(
+            line_number,
+            "all-zero hub uplink is invalid",
+        ));
+    }
+    if membership.state != MembershipState::Member || membership.role != Some(MembershipRole::Host)
+    {
+        return Err(malformed_line(
+            line_number,
+            "a hub uplink requires a hosting member",
+        ));
+    }
+    Ok(Some(uplink))
 }
 
 fn parse_durable_role(
@@ -1070,6 +1177,142 @@ mod tests {
         );
         let host = loaded.network(&NetworkId::from_bytes([1; 16])).unwrap();
         assert!(host.is_peer_member(&peer(9)) && host.is_peer_trusted(&peer(9)));
+    }
+
+    /// P9-004 D7 (T4a): with the multi-hub schema a hub's uplink is written as v4 and read back;
+    /// a registry without an uplink is still written as v3, byte for byte.
+    #[test]
+    fn the_multi_hub_schema_writes_v4_only_for_an_uplink() {
+        let directory = TestDirectory::new();
+        let path = directory.state_path();
+        let store = NetworkMembershipStore::new(&path).with_multi_hub_schema(true);
+        let mut hub = network(1, "Hub", true);
+        hub.role = Some(MembershipRole::Host);
+        let mut registry = MembershipRegistry::default();
+        registry.remember_network(hub.clone());
+        let mut client = network(2, "Client", true);
+        client.role = Some(MembershipRole::Client);
+        registry.remember_network(client);
+        store.save(&registry).unwrap();
+        let v3 = fs::read_to_string(&path).unwrap();
+        assert!(v3.starts_with("BLUEROUTE_MEMBERSHIP_V3\n"));
+        NetworkMembershipStore::new(&path)
+            .with_multi_hub_schema(false)
+            .save(&registry)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), v3);
+
+        hub.uplink = Some(peer(7));
+        registry.remember_network(hub);
+        store.save(&registry).unwrap();
+        let id = |value: &str| value.repeat(16);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!(
+                "BLUEROUTE_MEMBERSHIP_V4\n\
+                 network\t{}\tmember\t487562\thost\t{}\n\
+                 network\t{}\tmember\t436c69656e74\tclient\tnone\n",
+                id("01"),
+                id("07"),
+                id("02"),
+            )
+        );
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded, registry);
+        // Loading v4 does not rewrite it.
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .starts_with("BLUEROUTE_MEMBERSHIP_V4\n")
+        );
+    }
+
+    /// Off (every build but `experimental-join`), v4 is refused like a future schema: never read
+    /// with its uplink ignored, never rewritten as v3, and an uplink is never saved.
+    #[test]
+    fn without_the_multi_hub_schema_v4_and_uplinks_are_refused() {
+        let directory = TestDirectory::new();
+        let path = directory.state_path();
+        let mut hub = network(1, "Hub", true);
+        hub.role = Some(MembershipRole::Host);
+        hub.uplink = Some(peer(7));
+        let mut registry = MembershipRegistry::default();
+        registry.remember_network(hub);
+        let off = NetworkMembershipStore::new(&path).with_multi_hub_schema(false);
+        assert_eq!(
+            off.save(&registry).unwrap_err().kind(),
+            ErrorKind::PersistenceError
+        );
+        assert!(!path.exists());
+        NetworkMembershipStore::new(&path)
+            .with_multi_hub_schema(true)
+            .save(&registry)
+            .unwrap();
+        let written = fs::read_to_string(&path).unwrap();
+        assert_eq!(off.load().unwrap_err().kind(), ErrorKind::PersistenceError);
+        assert_eq!(fs::read_to_string(&path).unwrap(), written);
+        // The default store follows the build: off unless the feature is on.
+        assert_eq!(
+            NetworkMembershipStore::new(&path).load().is_ok(),
+            cfg!(feature = "multi-hub-schema")
+        );
+    }
+
+    #[test]
+    fn an_uplink_needs_a_hosting_member_and_a_valid_id() {
+        let directory = TestDirectory::new();
+        let path = directory.state_path();
+        let store = NetworkMembershipStore::new(&path).with_multi_hub_schema(true);
+        let id = NetworkId::from_bytes([8; 16]);
+        let hub = "07".repeat(16);
+        for body in [
+            format!(
+                "{}\t{hub}\n",
+                network_line(id, "member", Some("client")).trim_end()
+            ),
+            format!(
+                "{}\t{hub}\n",
+                network_line(id, "member", Some("none")).trim_end()
+            ),
+            format!(
+                "{}\t{hub}\n",
+                network_line(id, "not-member", Some("none")).trim_end()
+            ),
+            format!(
+                "{}\t{}\n",
+                network_line(id, "member", Some("host")).trim_end(),
+                "00".repeat(16)
+            ),
+            format!(
+                "{}\tparent\n",
+                network_line(id, "member", Some("host")).trim_end()
+            ),
+            // v4 records need the field; v3 records must not have it.
+            network_line(id, "member", Some("host")),
+        ] {
+            fs::write(&path, format!("BLUEROUTE_MEMBERSHIP_V4\n{body}")).unwrap();
+            assert_eq!(
+                store.load().unwrap_err().kind(),
+                ErrorKind::PersistenceError,
+                "{body:?}"
+            );
+        }
+        fs::write(
+            &path,
+            format!(
+                "BLUEROUTE_MEMBERSHIP_V3\n{}\t{hub}\n",
+                network_line(id, "member", Some("host")).trim_end()
+            ),
+        )
+        .unwrap();
+        assert!(store.load().is_err());
+        // Saving an uplink on a client is refused too.
+        let mut client = network(9, "Client", true);
+        client.role = Some(MembershipRole::Client);
+        client.uplink = Some(peer(7));
+        let mut registry = MembershipRegistry::default();
+        registry.remember_network(client);
+        assert!(store.save(&registry).is_err());
     }
 
     #[test]

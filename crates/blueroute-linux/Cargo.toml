@@ -18,5 +18,9 @@ zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
 [dev-dependencies]
 tempfile = "3.27.0"
 
+[features]
+# Membership schema v4, a hub's uplink (P9-004 D7). Only the daemon's `experimental-join` enables it.
+multi-hub-schema = []
+
 [lints]
 workspace = true
