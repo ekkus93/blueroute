@@ -2641,9 +2641,9 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 
 ## P11-005 — Implement diagnostics screen
 
-- [ ] topology (typed observations rendered when supplied; daemon does not yet expose live topology).
+- [x] topology (typed observations rendered when supplied; daemon does not yet expose live topology). *(2026-12-14: the daemon now reports topology from live authenticated control sessions, P13-008.)*
 - [x] capabilities (local values, unknowns, and provenance displayed via shared snapshot).
-- [ ] interfaces/routes (typed details rendered if supplied; live observation provider still pending).
+- [x] interfaces/routes (typed details rendered if supplied; live observation provider still pending). *(2026-12-14: the daemon now reports the host's and a joined client's owned interfaces and the empty single-star route table, P13-008.)*
 - [ ] errors/transitions (bounded API failures displayed; link transitions still unavailable).
 
 **Acceptance**
@@ -2994,7 +2994,9 @@ host close ([evidence](BR-RIG-EVIDENCE-2026-12-12.md#adapter-repair-on-b227d5e-a
 ## P13-008 — Add diagnostic snapshot model
 
 - [x] daemon/kernel and BlueZ/NetworkManager versions plus adapter inventory and capability facts in one API 1.1 snapshot.
-- [ ] authenticated peers, interfaces/addresses, routes and topology (model fields are present as unavailable until a live observation provider exists).
+- [x] authenticated peers, interfaces/addresses, routes and topology (model fields are present as unavailable until a live observation provider exists).
+
+**Live fields (software, 2026-12-14):** `GetDiagnostics` now fills `topology` from the live authenticated control sessions (the nodes `ListNodes` lists, one `Active`/`Healthy` link from this computer to each peer; `control_session_topology`, `apps/daemon/src/lib.rs`), reports `routes` as the empty BlueRoute route table of a single star, and reports a joined client's PANU interface with its live owned addresses as well as the host's bridge (`diagnostic_client_interfaces`, `apps/daemon/src/single_star.rs`). Unknown stays `None`: no control worker means no topology; on a client an unreadable store or unreachable NetworkManager leaves interfaces unknown. `observed_peers` stays `None` because discovery is not authenticated. The CLI and TUI already render these fields; the desktop app lists the same `NodeSummary` nodes through `ListNodes` and has no topology view (P19-003). Tests: `diagnostics_topology_follows_live_authenticated_sessions`, `diagnostics_topology_is_unknown_without_a_control_worker`, `diagnostic_interfaces_cover_a_joined_client_and_nothing_else`. Not yet seen on the rig; the client path is behind the closed join gate.
 - [x] bounded recent API failures with timestamp, operation and coarse failure class.
 
 **Software partial (2026-10-15):** `DiagnosticSnapshot` is the shared CLI/API model. Startup capability metadata and the last 16 daemon API failures are populated; unavailable live interface, route, peer and topology observations are represented as `None`, not fabricated empty results. This task remains open until one live Linux observation provider fills those fields and front ends consume them.

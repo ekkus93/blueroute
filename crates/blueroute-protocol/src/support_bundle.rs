@@ -297,6 +297,15 @@ mod tests {
                     {"name": "enx020000000001", "addresses": ["10.201.118.2/24"]}
                 ],
                 "authenticated_control_peers": [PEER],
+                "routes": [],
+                "topology": {
+                    "nodes": [
+                        {"id": NODE, "name": "home-pc", "reachability": "local"},
+                        {"id": PEER, "name": "Device b2b2b2b2", "reachability": "direct_link"}
+                    ],
+                    "links": [{"id": format!("control:{NODE}-{PEER}"), "left": NODE,
+                               "right": PEER, "state": "active", "health": "healthy"}]
+                },
                 "recent_errors": [{"operation": "join",
                     "message": "failed at /org/bluez/hci0/dev_02_00_00_00_00_02"}]
             },
@@ -361,6 +370,14 @@ mod tests {
             "{name}"
         );
         assert_eq!(id_of("/diagnostics/authenticated_control_peers/0"), peer);
+        // The topology uses the same placeholders, including inside a link's id.
+        let node = id_of("/nodes/0/id");
+        assert_eq!(id_of("/diagnostics/topology/nodes/1/id"), peer);
+        assert_eq!(id_of("/diagnostics/topology/nodes/1/name"), name);
+        assert_eq!(
+            id_of("/diagnostics/topology/links/0/id"),
+            format!("control:{node}-{peer}")
+        );
         // A BlueZ path and the adapter's own address are the same MAC.
         let mac = id_of("/diagnostics/system/adapters/0/address");
         assert!(id_of("/diagnostics/recent_errors/0/message").ends_with(&format!("dev_{mac}")));

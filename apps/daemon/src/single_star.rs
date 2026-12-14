@@ -159,6 +159,15 @@ pub trait StarHostRuntime: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// A joined client's interfaces carrying addresses `network` owns and that are live now
+    /// (P13-008). `None` when this runtime cannot observe them.
+    fn diagnostic_client_interfaces(
+        &self,
+        _network: NetworkId,
+    ) -> NetworkOperationFuture<'_, Option<Vec<DiagnosticInterface>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Every check `stop_host` would refuse on, without changing anything (C-02). A host leave
     /// runs this before it commits, so a refusal leaves hosting and clients untouched.
     fn prepare_stop_host(
@@ -632,6 +641,23 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                 active.network,
                 &addresses,
             )))
+        })
+    }
+
+    fn diagnostic_client_interfaces(
+        &self,
+        network: NetworkId,
+    ) -> NetworkOperationFuture<'_, Option<Vec<DiagnosticInterface>>> {
+        Box::pin(async move {
+            let network_manager = NetworkManagerBackend::connect_system().await?;
+            let mut live = Vec::new();
+            for address in network_manager.addresses().await? {
+                // A profile can still list an address removed from the interface by hand.
+                if address.owner == network && network_manager.address_is_live(&address).await? {
+                    live.push(address);
+                }
+            }
+            Ok(Some(owned_interface_diagnostics(network, &live)))
         })
     }
 
@@ -1515,7 +1541,32 @@ where
     fn diagnostic_interfaces(
         &self,
     ) -> NetworkOperationFuture<'_, Option<Vec<DiagnosticInterface>>> {
-        self.runtime.diagnostic_interfaces()
+        Box::pin(async move {
+            if let Some(interfaces) = self.runtime.diagnostic_interfaces().await? {
+                return Ok(Some(interfaces));
+            }
+            // Not hosting: a joined client reports its own PANU interface (P13-008). Diagnostics
+            // are wanted most when something is broken, so an unreadable store or an unreachable
+            // NetworkManager leaves the interfaces unknown instead of failing the whole snapshot;
+            // the health and recent errors already report those faults.
+            let Ok(registry) = self.store.load() else {
+                return Ok(None);
+            };
+            let Ok(Some(network)) = current_network(&registry) else {
+                return Ok(None);
+            };
+            let role = registry
+                .network(&network)
+                .and_then(|membership| membership.role);
+            if role != Some(MembershipRole::Client) {
+                return Ok(None);
+            }
+            Ok(self
+                .runtime
+                .diagnostic_client_interfaces(network)
+                .await
+                .unwrap_or(None))
+        })
     }
 
     fn create_network(&self, name: DisplayName) -> NetworkOperationFuture<'_, NetworkId> {
@@ -3431,6 +3482,101 @@ mod tests {
                 .kind(),
             ErrorKind::NetworkBackendUnavailable
         );
+    }
+
+    /// P13-008: a hosting runtime reports its bridge; otherwise only a joined client asks the
+    /// runtime for its own PANU interface, and a node in no network reports none.
+    #[test]
+    fn diagnostic_interfaces_cover_a_joined_client_and_nothing_else() {
+        #[derive(Default)]
+        struct ClientInterfaces {
+            hosting: bool,
+            asked: Mutex<Vec<NetworkId>>,
+        }
+
+        fn interface(name: &str) -> Vec<DiagnosticInterface> {
+            vec![DiagnosticInterface {
+                name: name.into(),
+                addresses: vec!["10.201.7.2/24".into()],
+            }]
+        }
+
+        impl StarHostRuntime for ClientInterfaces {
+            fn diagnostic_interfaces(
+                &self,
+            ) -> NetworkOperationFuture<'_, Option<Vec<DiagnosticInterface>>> {
+                Box::pin(async move { Ok(self.hosting.then(|| interface("brb-host"))) })
+            }
+
+            fn diagnostic_client_interfaces(
+                &self,
+                network: NetworkId,
+            ) -> NetworkOperationFuture<'_, Option<Vec<DiagnosticInterface>>> {
+                Box::pin(async move {
+                    self.asked.lock().unwrap().push(network);
+                    Ok(Some(interface("bnep0")))
+                })
+            }
+
+            fn start_host(
+                &self,
+                _network: NetworkId,
+                _bridge: NetworkInterfaceHandle,
+                _address: InterfaceAddress,
+            ) -> NetworkOperationFuture<'_, ()> {
+                Box::pin(async { Ok(()) })
+            }
+
+            fn stop_host(
+                &self,
+                _network: NetworkId,
+                _bridge: NetworkInterfaceHandle,
+                _address: InterfaceAddress,
+            ) -> NetworkOperationFuture<'_, ()> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let observe = |label: &str, role: Option<Option<MembershipRole>>, hosting: bool| {
+            let (_temp, _, store) = temp_store(&format!("interfaces-{label}"));
+            let network = NetworkId::from_bytes([0x77; 16]);
+            if let Some(role) = role {
+                store.save(&registry_with_role(network, role)).unwrap();
+            }
+            let runtime = ClientInterfaces {
+                hosting,
+                ..ClientInterfaces::default()
+            };
+            let operations = SingleStarNetworkOperations::with_runtime_and_generator(
+                store,
+                DaemonConfig::default(),
+                nap_capabilities(Some(true)),
+                runtime,
+                SequenceGenerator::new([]),
+            );
+            let interfaces =
+                futures_lite::future::block_on(operations.diagnostic_interfaces()).unwrap();
+            let asked = operations.runtime.asked.lock().unwrap().clone();
+            (interfaces, asked, network)
+        };
+
+        let (hosted, asked, _) = observe("host", Some(Some(MembershipRole::Host)), true);
+        assert_eq!(hosted, Some(interface("brb-host")));
+        assert!(asked.is_empty(), "a host never asks for client interfaces");
+
+        let (joined, asked, network) = observe("client", Some(Some(MembershipRole::Client)), false);
+        assert_eq!(joined, Some(interface("bnep0")));
+        assert_eq!(asked, [network]);
+
+        for (label, role) in [
+            ("none", None),
+            ("unknown-role", Some(None)),
+            ("host-down", Some(Some(MembershipRole::Host))),
+        ] {
+            let (interfaces, asked, _) = observe(label, role, false);
+            assert!(interfaces.is_none(), "{label}: unobserved, not empty");
+            assert!(asked.is_empty(), "{label}");
+        }
     }
 
     #[test]

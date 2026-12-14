@@ -473,7 +473,7 @@ task and acceptance procedures when implementing or closing it.
 | [P10-002](TODO.md#p10-002--implement-status-commands) · Implement status commands | Partial | Typed status, capabilities, network and node output work. Extend status with real routed-node observations once produced. |
 | [P10-003](TODO.md#p10-003--implement-network-lifecycle-commands) · Implement network lifecycle commands | Partial | Create, leave and discovery are wired and authorized. The CLI join command requires the P6-004 production gate decision for default builds. |
 | [P10-004](TODO.md#p10-004--implement-trust-commands) · Implement trust commands | Partial | Explicit CLI trust, revoke and key enrollment exist. Wrong or absent approval fails closed. Independent confirmation remains part of the join flow. TODO.md keeps "pending requests" (enrollment/approval UX) open and says not to accept the task before the final authorization/UX checks (corrected 2026-12-12, C-03-07). |
-| [P10-005](TODO.md#p10-005--implement-diagnostics-command) · Implement diagnostics command | Partial | Human/JSON diagnostics include typed local, backend, peer and interface information. Add live route/topology data. Bundle pseudonymization is BR-04. |
+| [P10-005](TODO.md#p10-005--implement-diagnostics-command) · Implement diagnostics command | Partial | Human/JSON diagnostics include typed local, backend, peer and interface information. Live topology, routes and client interfaces added 2026-12-14 (P13-008); rig check pending. Bundle pseudonymization is BR-04. |
 | [P10-006](TODO.md#p10-006--define-exit-code-contract) · Define exit-code contract | Verified | Scriptable 0–5 exit contract has software and real private-broker coverage. Preserve compatibility with exact typed errors. |
 
 ### P11 — TUI
@@ -484,7 +484,7 @@ task and acceptance procedures when implementing or closing it.
 | [P11-002](TODO.md#p11-002--implement-overviewstatus-screen) · Implement overview/status screen | Partial | Network, health, device count and capability information render in plain words. BR-01 governs freshness, and counts must retain their evidence scope. |
 | [P11-003](TODO.md#p11-003--implement-networks-screen) · Implement networks screen | Partial | Remembered networks and authorized create/leave/retry work. Complete nearby discovery and a supported join workflow. |
 | [P11-004](TODO.md#p11-004--implement-devices-screen) · Implement devices screen | Partial | Device state, reachability and details work. Document CLI-only trust operations and qualify routed peer presentation when live data is available. |
-| [P11-005](TODO.md#p11-005--implement-diagnostics-screen) · Implement diagnostics screen | Partial | Folded diagnostics render known capabilities, errors, interfaces and reconnect state. Live topology and routes are missing. |
+| [P11-005](TODO.md#p11-005--implement-diagnostics-screen) · Implement diagnostics screen | Partial | Folded diagnostics render known capabilities, errors, interfaces and reconnect state. The daemon now supplies live topology and routes (2026-12-14, P13-008); link transitions are missing. |
 | [P11-006](TODO.md#p11-006--tui-usability-review) · TUI usability review | Partial | Keyboard navigation, focus, helpful sizing and main quit paths have renderer tests. Review discoverability, modal keys and a text-only session. |
 
 ### P12 — Desktop
@@ -515,7 +515,7 @@ task and acceptance procedures when implementing or closing it.
 | [P13-005](TODO.md#p13-005--handle-suspendresume) · Handle suspend/resume | Partial | Logind wake integration has fake-broker evidence. Test physical sleep/resume with bounded retries and correct reconciliation. |
 | [P13-006](TODO.md#p13-006--add-bounded-retrybackoff) · Add bounded retry/backoff | Verified | Use typed retryability, capped backoff and finite work without duplicate generation attempts. Exercise cancellation and cleanup on exact deadlines. |
 | [P13-007](TODO.md#p13-007--add-structured-journald-logging) · Add structured journald logging | Verified | Bounded structured request/journald output carries outcome and error categories without secret or payload disclosure. |
-| [P13-008](TODO.md#p13-008--add-diagnostic-snapshot-model) · Add diagnostic snapshot model | Partial | Shared snapshots expose system, capability, errors, authenticated peers and some interfaces. Add live topology/routes and unavailable semantics. |
+| [P13-008](TODO.md#p13-008--add-diagnostic-snapshot-model) · Add diagnostic snapshot model | Partial | Shared snapshots expose system, capability, errors, authenticated peers and some interfaces. Live topology, routes and client interfaces added 2026-12-14 with unknown kept as `None`; rig check pending. |
 | [P13-009](TODO.md#p13-009--add-support-bundle-export) · Add support bundle export | Verified | Support bundles are available across frontends. Fix and qualify structured/free-text pseudonymization for overlap cases in BR-04. Later: fixed in `9d499ec` with regressions for every listed case, run in the CCR-VALIDATE candidate `6151bd1`; software only *(2026-12-13, CCR-R3-05)*. |
 
 ### P14 — Security

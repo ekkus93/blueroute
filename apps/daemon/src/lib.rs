@@ -51,15 +51,16 @@ pub use authorization::{
     command_operation,
 };
 use blueroute_core::{
-    CoreError, DisplayName, ErrorKind, HealthLevel, NetworkId, NodeCapabilities, NodeId,
-    Reachability,
+    CoreError, DisplayName, ErrorKind, HealthLevel, LinkHealth, LinkState, NetworkId,
+    NodeCapabilities, NodeId, Reachability,
 };
 use blueroute_protocol::peer_pin::SpkiSha256;
 use blueroute_protocol::{
     ADDRESS_CONFLICT_ERROR, ApiVersion, AuthorizationRefusal, Command, DBUS_INTERFACE_NAME,
-    DBUS_OBJECT_PATH, DaemonStatus, DiagnosticFailure, DiagnosticSnapshot, Event,
-    LEAVE_CLEANUP_PENDING_ERROR, NodeSummary, PEER_AUTHENTICATION_ERROR, ProtocolCodecError,
-    Response, SystemDiagnosticMetadata, decode_command, encode_event, encode_response,
+    DBUS_OBJECT_PATH, DaemonStatus, DiagnosticFailure, DiagnosticSnapshot, DiagnosticTopology,
+    DiagnosticTopologyLink, Event, LEAVE_CLEANUP_PENDING_ERROR, NodeSummary,
+    PEER_AUTHENTICATION_ERROR, ProtocolCodecError, Response, SystemDiagnosticMetadata,
+    decode_command, encode_event, encode_response,
 };
 pub use client_leave::{
     ClientLeaveBackend, SystemClientLeave, disconnect_host_clients, leave_client_observed,
@@ -768,6 +769,11 @@ impl DaemonService {
     /// single star their session runs over the PANU link to this host, so they are direct links.
     /// Nothing else (discovery, trust alone, advertisements) ever becomes a node here.
     fn node_summaries(&self) -> fdo::Result<Vec<NodeSummary>> {
+        self.listed_nodes().map_err(core_error_to_dbus)
+    }
+
+    /// This computer plus every peer with a live mutually authenticated control session.
+    fn listed_nodes(&self) -> Result<Vec<NodeSummary>, CoreError> {
         let local = self.local_node_summary()?;
         let local_id = local.as_ref().map(|node| node.id);
         let mut nodes: Vec<NodeSummary> = local.into_iter().collect();
@@ -780,7 +786,7 @@ impl DaemonService {
                 }
                 nodes.push(NodeSummary {
                     id: peer,
-                    name: authenticated_peer_name(peer).map_err(core_error_to_dbus)?,
+                    name: authenticated_peer_name(peer)?,
                     reachability: Reachability::DirectLink,
                     reported: Some(facts),
                 });
@@ -789,19 +795,15 @@ impl DaemonService {
         Ok(nodes)
     }
 
-    fn local_node_summary(&self) -> fdo::Result<Option<NodeSummary>> {
-        let Some(node) = self
-            .status_snapshot()
-            .map_err(core_error_to_dbus)?
-            .local_node
-        else {
+    fn local_node_summary(&self) -> Result<Option<NodeSummary>, CoreError> {
+        let Some(node) = self.status_snapshot()?.local_node else {
             return Ok(None);
         };
         Ok(Some(NodeSummary {
             id: node,
             name: match self.device_name.lock().ok().and_then(|name| name.clone()) {
                 Some(name) => name,
-                None => DisplayName::new("Local node").map_err(core_error_to_dbus)?,
+                None => DisplayName::new("Local node")?,
             },
             reachability: Reachability::Local,
             reported: None,
@@ -866,8 +868,14 @@ impl DaemonService {
             system,
             observed_peers: None,
             interfaces: None,
-            routes: None,
-            topology: None,
+            // BlueRoute applies routes only in a routed topology (P8), which this daemon does not
+            // build: in a single star every member is a direct link. The running host check
+            // removes any route left on the network's owned profile (P13-001).
+            routes: Some(Vec::new()),
+            topology: match &self.control_peers {
+                Some(_) => Some(control_session_topology(self.listed_nodes()?)),
+                None => None,
+            },
             authenticated_control_peers: self
                 .control_peers
                 .as_ref()
@@ -1277,6 +1285,31 @@ impl Drop for MutationGuard<'_> {
     }
 }
 
+/// The star as this daemon sees it (P13-008): this computer, the peers listed with it, and one
+/// link from this computer to each peer. A link stands for a live mutually authenticated control
+/// session over the PAN, rechecked about once a second, so it is `Active` and `Healthy` while
+/// listed; it says nothing about radio quality. Without a local node there are no links.
+fn control_session_topology(nodes: Vec<NodeSummary>) -> DiagnosticTopology {
+    let local = nodes
+        .iter()
+        .find(|node| node.reachability == Reachability::Local)
+        .map(|node| node.id);
+    let links = local.map_or_else(Vec::new, |local| {
+        nodes
+            .iter()
+            .filter(|node| node.id != local)
+            .map(|peer| DiagnosticTopologyLink {
+                id: format!("control:{local}-{}", peer.id),
+                left: local,
+                right: peer.id,
+                state: LinkState::Active,
+                health: LinkHealth::Healthy,
+            })
+            .collect()
+    });
+    DiagnosticTopology { nodes, links }
+}
+
 /// The control protocol carries no display name, so an authenticated peer is labelled by the
 /// start of its NodeId. The label is never used to identify or authorize anything.
 fn authenticated_peer_name(peer: NodeId) -> Result<DisplayName, CoreError> {
@@ -1370,6 +1403,77 @@ mod local_node_tests {
                 .unwrap_err();
             assert!(matches!(refused.fdo(), Some(fdo::Error::NotSupported(_))));
         });
+    }
+
+    /// P13-008: diagnostics show the star from live authenticated control sessions, the same
+    /// nodes `ListNodes` lists, and an empty BlueRoute route table.
+    #[test]
+    fn diagnostics_topology_follows_live_authenticated_sessions() {
+        futures_lite::future::block_on(async {
+            let local = NodeId::from_bytes([0x74; 16]);
+            let peer = NodeId::from_bytes([0xac; 16]);
+            let peers = AuthenticatedControlPeers::default();
+            let service =
+                DaemonService::new(local, HealthLevel::Healthy, NodeCapabilities::default())
+                    .with_control_peers(peers.clone());
+            let diagnostics = || async {
+                let Response::Diagnostics(snapshot) =
+                    decode(&service.execute(Command::GetDiagnostics).await.unwrap())
+                else {
+                    panic!("expected diagnostics");
+                };
+                snapshot
+            };
+
+            // No session: this computer alone, no links, and no routes.
+            let alone = diagnostics().await;
+            let topology = alone.topology.expect("observed from the control worker");
+            assert_eq!(topology.nodes.len(), 1);
+            assert_eq!(topology.nodes[0].id, local);
+            assert!(topology.links.is_empty());
+            assert_eq!(alone.routes, Some(Vec::new()));
+
+            // A live session: one active link from this computer to the peer.
+            peers.set_for_tests(vec![peer]);
+            let joined = diagnostics().await;
+            let topology = joined.topology.unwrap();
+            let Response::Nodes(listed) =
+                decode(&service.execute(Command::ListNodes).await.unwrap())
+            else {
+                panic!("expected nodes");
+            };
+            assert_eq!(topology.nodes, listed, "one representation of the nodes");
+            assert_eq!(
+                topology.links,
+                [DiagnosticTopologyLink {
+                    id: format!("control:{local}-{peer}"),
+                    left: local,
+                    right: peer,
+                    state: LinkState::Active,
+                    health: LinkHealth::Healthy,
+                }]
+            );
+
+            // The session ends: the link and the peer go with it.
+            peers.set_for_tests(Vec::new());
+            let ended = diagnostics().await.topology.unwrap();
+            assert_eq!(ended.nodes.len(), 1);
+            assert!(ended.links.is_empty());
+        });
+    }
+
+    /// A daemon without a control worker has no session observations, so topology stays
+    /// unknown rather than an invented lone node.
+    #[test]
+    fn diagnostics_topology_is_unknown_without_a_control_worker() {
+        let service = DaemonService::new(
+            NodeId::from_bytes([0x75; 16]),
+            HealthLevel::Healthy,
+            NodeCapabilities::default(),
+        );
+        let snapshot = service.diagnostics_snapshot().unwrap();
+        assert!(snapshot.topology.is_none());
+        assert!(snapshot.observed_peers.is_none());
     }
 
     #[test]
