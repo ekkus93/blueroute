@@ -171,7 +171,7 @@ pub(super) fn certificate_fingerprint(
     SpkiSha256::from_verified_certificate_digest(digest).map_err(|_| ControlTlsError::InvalidKey)
 }
 
-fn certificate_subject_public_key_info(
+pub(super) fn certificate_subject_public_key_info(
     certificate: &CertificateDer<'_>,
 ) -> Result<Vec<u8>, ControlTlsError> {
     let (remaining, parsed) = X509Certificate::from_der(certificate.as_ref())

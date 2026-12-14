@@ -54,7 +54,7 @@ fn links(selection: &NapSelection) -> BTreeSet<NapLink> {
 /// its two ends' path costs, plus `UNSERVED_NODE_COST` per candidate the plan leaves out. `None`
 /// when the plan can no longer be realized: a hub that cannot host or has no usable adapter, a
 /// client that cannot join, a link without an observed edge in both directions, a hub over its
-/// ceiling, a node in two places, or a node that is not a candidate at all.
+/// ceiling, a node hosting twice or attached twice, or a node that is not a candidate at all.
 pub fn nap_selection_cost(inputs: &TopologyPolicyInputs, selection: &NapSelection) -> Option<u64> {
     let usable = |id: &NodeId| {
         inputs.candidates.get(id).filter(|candidate| {
@@ -65,20 +65,25 @@ pub fn nap_selection_cost(inputs: &TopologyPolicyInputs, selection: &NapSelectio
                 .is_some_and(|usable| usable.value)
         })
     };
-    let mut placed = BTreeSet::new();
+    // A node may host one star and be the client of one other (a hub's uplink), but never host
+    // twice or attach twice.
+    let (mut hubs, mut clients) = (BTreeSet::new(), BTreeSet::new());
     let mut cost = 0_u64;
     for star in &selection.stars {
         let hub = usable(&star.hub)?;
         let ceiling = hub.capabilities.connection_policy_ceiling.as_ref()?.value;
         if hub.capabilities.can_host_pan() != Some(true)
             || star.clients.len() > usize::from(ceiling)
-            || !placed.insert(star.hub)
+            || !hubs.insert(star.hub)
         {
             return None;
         }
         for client_id in &star.clients {
             let client = usable(client_id)?;
-            if client.capabilities.can_join_pan() != Some(true) || !placed.insert(*client_id) {
+            if client.capabilities.can_join_pan() != Some(true)
+                || *client_id == star.hub
+                || !clients.insert(*client_id)
+            {
                 return None;
             }
             let forward = hub.neighbors.get(client_id)?;
@@ -89,7 +94,7 @@ pub fn nap_selection_cost(inputs: &TopologyPolicyInputs, selection: &NapSelectio
     let unserved = inputs
         .candidates
         .keys()
-        .filter(|id| !placed.contains(id))
+        .filter(|id| !hubs.contains(id) && !clients.contains(id))
         .count();
     Some(cost.saturating_add(UNSERVED_NODE_COST.saturating_mul(unserved as u64)))
 }

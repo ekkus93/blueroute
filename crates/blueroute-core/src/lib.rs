@@ -20,6 +20,7 @@ mod route_recovery;
 mod secret;
 mod segment_allocator;
 mod topology;
+mod topology_connect;
 mod topology_executor;
 mod topology_loss;
 mod topology_plan;
@@ -27,6 +28,7 @@ mod topology_policy;
 mod topology_rebuild;
 mod topology_recovery;
 mod topology_recovery_flow;
+mod topology_reports;
 mod topology_stability;
 
 pub use addressing::{Ipv4StarAddressPlan, ensure_ipv4_segment_available, normalized_ipv4_prefix};
@@ -60,6 +62,10 @@ pub use route_recovery::reconcile_observed_topology_routes;
 pub use secret::Secret;
 pub use segment_allocator::{MAX_PREFIX_PROBES, MAX_RESERVED_PAN_SEGMENTS, SegmentIpv4Allocator};
 pub use topology::{LinkHealth, LinkState, PanLink, PanSegment, Reachability, TopologyGraph};
+pub use topology_connect::{
+    ConnectedNapPlan, LocalNapDiff, LocalNapPart, LocalNapStep, connect_nap_stars, diff_local_nap,
+    local_nap_part,
+};
 pub use topology_executor::{NapExecutionReport, NapTopologyOperator, execute_nap_plan};
 pub use topology_loss::HubLossTracker;
 pub use topology_plan::{NapLink, NapPlanDiff, NapPlanStep, diff_nap_topology};
@@ -74,6 +80,11 @@ pub use topology_recovery::{HubLossRecoveryPlan, plan_hub_loss_recovery};
 pub use topology_recovery_flow::{
     HubLossRecoveryExecution, HubRecoveryRetryState, execute_confirmed_hub_loss_recovery,
     execute_confirmed_hub_loss_recovery_with_backoff,
+};
+pub use topology_reports::{
+    Admission, KeyDigest, LocalApproval, MAX_STORED_MEMBERS, MAX_STORED_VOUCHES, MAX_VOUCH_CHAIN,
+    MemberReport, MemberVouch, ReportOutcome, ReportStore, ReportedTopology, UNREPORTED_LINK_COST,
+    VouchStore, build_policy_inputs, build_reported_topology, reported,
 };
 pub use topology_stability::{
     TopologyChangeDecision, TopologyChangeObservation, TopologyStabilityPolicy,

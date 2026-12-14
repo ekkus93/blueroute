@@ -137,6 +137,15 @@ attachments (schema v4 with migration from v3). Restart reconciliation (P6-009) 
    passed on hardware. Priority moves to the P7-003 enrollment flow and a deliberate, default-off
    way to enable join on a test rig, which unblock that milestone.
 
+## Update (2026-12-14)
+
+The condition in answer 5 was met on 2026-12-11, when a two-node single-star join passed on one
+rig. With the P9-004 design accepted ([P9-004-MULTI-HUB-TOPOLOGY-DESIGN.md](P9-004-MULTI-HUB-TOPOLOGY-DESIGN.md)),
+the maintainer approved building the pure stages: S1 (the signed `LinkState` record, extended
+with the P9-004 D2 fields and a `MemberVouch` record) and S2 (the graph builder) go ahead as
+P9-004 T2 and T3. The wire keeps rejecting both records until S3/T5. Router approval (answer 2)
+is carried network-wide like a vouch (P9-004 answer 4).
+
 ## Out of scope
 Internet gateway and default routes (P18), IPv6 (P19), Babel or other routing daemons (P8-009),
 automatic role selection (P9).

@@ -578,6 +578,8 @@ Ordinary users do not select PANU/NAP roles. The topology engine considers:
 
 A device model name is never a topology-policy input by itself.
 
+Multi-hub planning (P9-004, design accepted 2026-12-14, [design](P9-004-MULTI-HUB-TOPOLOGY-DESIGN.md)): every node computes the same plan from the same origin-signed inputs and changes only its own links; there is no coordinator and no topology command. A link forms only when both ends' plans contain it, because a hub admits only the clients its own plan assigns. Stars are joined by a spanning tree of **uplinks** (a hub attached as a client of one other hub), only through hubs that claim routing and hold a router approval. Groups the candidate graph does not join are reported as separate partitions. The pure planning (`connect_nap_stars`, `local_nap_part`, `diff_local_nap`), the signed `LinkState` and `MemberVouch` records (signed with the control TLS key and verified against the signer's pin) and the report, vouch and graph stores exist; nothing runs in the daemon, and the control wire still rejects every topology record. A vouch admits a member only through at most three vouches back to a local approval, each counted only under the key it verified against; a local revocation overrides any vouch, and vouches that name different keys for one member refuse it.
+
 ### 14.5 Topology convergence
 
 BlueRoute should favor a healthy existing topology over constant optimization. Hub loss or range loss should trigger bounded reformation where alternate physical links exist.

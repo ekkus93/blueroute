@@ -1,7 +1,7 @@
 # P9-004 — Multi-hub topology in the daemon (design, PROPOSED)
 
-**Status:** PROPOSED 2026-12-14, awaiting maintainer answers (see the end). Docs only: no code, wire
-format or invariant changes yet. It builds on the accepted direction in
+**Status:** ACCEPTED 2026-12-14 (maintainer answers at the end). The pure stages T1 to T3 are built
+(see the P9-004 entry in [TODO.md](TODO.md)); nothing runs in the daemon yet. It builds on the accepted direction in
 [P8-005-TOPOLOGY-DISTRIBUTION.md](P8-005-TOPOLOGY-DISTRIBUTION.md) and the maintainer's answers
 recorded there on 2026-11-12. Production `JoinNetwork` stays closed throughout: every node that
 attaches to a hub is joining, so everything here runs only in `experimental-join` builds.
@@ -19,10 +19,13 @@ clients, and control sessions between the host and each client. Every topology p
   (P9-003), `execute_nap_plan` with `NapTopologyOperator` (P9-004), `HubLossTracker` and
   `execute_confirmed_hub_loss_recovery_with_backoff` (P9-005), `TopologyRebuildGate` (P9-006),
   `SegmentIpv4Allocator` (P8-002) and `desired_node_routes` (P8-004) are pure and tested.
-- **G2. Selection produces disconnected stars.** `select_nap_hubs` takes clients only from the
-  unserved set and removes each chosen hub from it, so a hub is never a client of another hub.
-  The result is a forest of separate stars with no link between them, and routing between them is
-  impossible. P9-002's acceptance covered assignments, not connectivity.
+- **G2. Selection does not join the stars on purpose.** `select_nap_hubs` picks hubs one at a
+  time and gives each the best unserved clients. A hub-capable node can be taken as a client of
+  an earlier star and then still be chosen as a hub, which joins two stars by accident and
+  without router approval. Otherwise the result is a forest of separate stars, and routing
+  between them is impossible. P9-002's acceptance covered assignments, not connectivity.
+  *(Corrected 2026-12-14: the first draft said a hub is never a client; the T1 tests showed the
+  incidental case.)*
 - **G3. The inputs are richer than the wire.** `TopologyCandidate` needs, per neighbour, a path
   cost, a quality and a stability flag. `HelloFacts` carries capabilities, one node-wide
   `link_quality`, an optional segment and a bare list of `direct_neighbors` NodeIds. Nothing
@@ -85,7 +88,8 @@ Hubs with no candidate edge between them stay in separate **partitions**. Partit
 reported and never bridged by guesswork. `NapSelection` gains an `uplinks` field, and
 `diff_nap_topology` and `execute_nap_plan` accept a node that is both a hub and the client of one
 uplink. A client still attaches to exactly one hub (the single-attachment policy stays).
-Redundant links (a mesh rather than a tree) are out of scope for v1.
+Redundant links (a mesh rather than a tree) are out of scope for v1. The stage first removes
+the incidental hub-as-client links of G2, so only deliberate, router-approved uplinks join stars.
 
 ### D4. Each node executes only its own part
 
@@ -217,6 +221,24 @@ through hubs that carry a router approval. How that approval reaches every node 
    approval be (a) given on every node individually (strict, likely to leave partitions), or
    (b) given once by an approving host and carried network-wide like a vouch (recommended)?
 5. **Order:** build the pure stages T1 to T3 now, alongside P8-005 S1 to S3, or wait?
+
+## Maintainer answers (2026-12-14)
+
+"We'll go with your recommendations. Build the pure stages."
+
+1. **Decisions:** every node computes the plan from the same signed inputs and acts only on its
+   own links. No coordinator and no role directives.
+2. **Admission across hubs:** an unexpired, bounded vouch chain from the approving host admits a
+   client; a local revocation overrides any vouch.
+3. **Schema v4 timing:** answered later the same day ("We'll go with your recommendations"):
+   build T4 in software now, but keep it switched off. It runs only in `experimental-join`
+   builds, and real uplinks are not enabled until multi-client hardware evidence exists. One rig
+   pair passing on 2026-12-11 is not treated as enough proof. T5 comes before T4.
+4. **Router approval for uplinks:** given once by an approving host and carried network-wide
+   like a vouch.
+5. **Order:** build the pure stages T1 to T3 now. Under P8-005, S1 (the signed record) and S2
+   (the graph builder) are built as part of T2 and T3. The wire keeps rejecting the new records
+   until T5.
 
 ## Out of scope
 

@@ -121,6 +121,19 @@ impl LocalControlTlsIdentity {
         &self.certificate
     }
 
+    /// Sign a topology record message (P8-005 D3) with this node's control key, as ECDSA P-256
+    /// with SHA-256. The private key never leaves this type.
+    pub(super) fn sign_record_message(&self, message: &[u8]) -> Result<Vec<u8>, ControlTlsError> {
+        let key = rustls::crypto::ring::default_provider()
+            .key_provider
+            .load_private_key(self.private_key.clone_key())
+            .map_err(|_| ControlTlsError::InvalidKey)?;
+        key.choose_scheme(&[rustls::SignatureScheme::ECDSA_NISTP256_SHA256])
+            .ok_or(ControlTlsError::InvalidKey)?
+            .sign(message)
+            .map_err(|_| ControlTlsError::InvalidKey)
+    }
+
     /// Build a client configuration that trusts exactly one already-enrolled
     /// peer certificate and always presents this node's own certificate.
     pub fn client_config(

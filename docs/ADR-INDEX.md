@@ -18,6 +18,7 @@ These record maintainer-accepted designs for a single task rather than cross-cut
 | --- | --- | --- | --- |
 | P6-004 | Production join wiring (one confirmed host, typed fingerprint, commit-time pinning). | [P6-004-JOIN-ORCHESTRATION.md](P6-004-JOIN-ORCHESTRATION.md) | Answers accepted 2026-11-07; implemented in software behind the closed join gate; not hardware-qualified. |
 | P6-009 | Client role, restart reconciliation and observation-based leave. | [P6-009-CLIENT-RECONCILIATION.md](P6-009-CLIENT-RECONCILIATION.md) | Accepted 2026-11-09; implemented in software; not hardware-qualified. |
+| P9-004 | Multi-hub topology: every node plans from signed inputs and changes only its own links; stars joined by router-approved uplinks; admission across hubs by vouch chains. | [P9-004-MULTI-HUB-TOPOLOGY-DESIGN.md](P9-004-MULTI-HUB-TOPOLOGY-DESIGN.md) | Accepted 2026-12-14; pure stages T1 to T3 built; nothing runs in the daemon; schema v4 (T4) to be built switched off until multi-client hardware evidence exists. |
 | P8-005 | Origin-signed link-state topology distribution. | [P8-005-TOPOLOGY-DISTRIBUTION.md](P8-005-TOPOLOGY-DISTRIBUTION.md) | Accepted as direction 2026-11-12; implementation deferred. |
 | CR-F5 | Package-removal cleanup of owned networking. | [CR-F5-REMOVAL-CLEANUP.md](CR-F5-REMOVAL-CLEANUP.md) | Accepted 2026-11-13; implemented in software and isolated dpkg tests; installed-system qualification open. |
 
