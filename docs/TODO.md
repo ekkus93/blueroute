@@ -2502,6 +2502,23 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
   - no private-bus BlueZ stand-in test of `tick_host_actuator`;
   - no hardware test.
 
+**Re-plan (2026-12-14):** a client cannot move until a second hub can exist. Today only the network's creator hosts, there is one segment per network, and every client takes `.2`. Remaining order, agreed with the maintainer:
+1. T6e1, per-hub addressing (pure).
+2. T6e2, the second-hub runtime: a member starts and stops hosting its own segment while keeping its uplink, and the operator gains host and unhost steps. Behind the switches, without waiting for single-star hardware acceptance.
+3. T6d3c, client re-targeting.
+4. T6d3e, the stand-in BlueZ test.
+5. T6d3d, the NAP admission ledger.
+6. T7.
+
+**T6e1, per-hub addressing (software, 2026-12-14, pure):** `blueroute_core::hub_addressing` (design D8).
+- `choose_hub_segment` gives a hub other than the bootstrap host the allocator's deterministic choice for its `segment_id`. It avoids the bootstrap segment, other hubs' announced segments and the host's own routes.
+- `hub_must_yield` settles overlapping announcements the same way on every node:
+  - a hub yields to the bootstrap segment, or to an overlapping hub with a smaller NodeId;
+  - two hubs on the bootstrap segment means one is faulty or lying (the T17 bar), and the smaller NodeId keeps it.
+- `hub_address` is `.1`. `client_address` derives a client's address from its NodeId, probing past earlier claimants of the same star, so every node computes the same address. A client that collides with nobody keeps its address as others come and go.
+- Tests: avoidance and determinism, overlap settlement, distinct addresses inside the segment including a forced collision, and refusals.
+- Sabotage checked: removing the probing, and letting a hub keep a segment that overlaps the bootstrap, each fail the tests.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation
