@@ -958,6 +958,119 @@ mod tests {
         server_thread.join().unwrap();
     }
 
+    /// The joining side's reader over the real outbound entry point: after mutual TLS and Hello,
+    /// a host that sends a message type outside the control message set (here `route_update`)
+    /// ends the session; the joiner never dispatches it (P14-004).
+    #[test]
+    fn a_joiner_rejects_an_unsupported_message_from_the_authenticated_host() {
+        let client = LocalControlTlsIdentity::generate(node(1)).unwrap();
+        let server = LocalControlTlsIdentity::generate(node(2)).unwrap();
+        let client_pin =
+            PinnedControlTlsPeer::new(network(), client.node(), client.fingerprint()).unwrap();
+        let server_pin =
+            PinnedControlTlsPeer::new(network(), server.node(), server.fingerprint()).unwrap();
+        let server_fingerprint = server.fingerprint();
+        let (client_socket, server_socket) = socket_pair();
+        // A valid frame batched with a bad one is rejected whole, so the host sends the
+        // unsupported message only after the joiner has read the Heartbeat.
+        let (heartbeat_read, wait_for_read) = std::sync::mpsc::channel::<()>();
+        let host = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let (mut stream, certificate) = accept_pinned_control_tls(
+                server_socket,
+                &server,
+                network(),
+                &[client_pin],
+                deadline,
+            )
+            .unwrap();
+            let authenticated = stream
+                .exchange_authenticated_hello(
+                    network(),
+                    &server,
+                    &certificate,
+                    setup().facts,
+                    deadline,
+                )
+                .unwrap();
+            let mut envelope = blueroute_protocol::control::ControlEnvelope {
+                version: blueroute_protocol::control::CONTROL_VERSION,
+                network: network(),
+                sender: server.node(),
+                session_id: *authenticated.session_id(),
+                sequence: 3,
+                message: ControlMessage::Heartbeat,
+            };
+            // A valid Heartbeat first, so the rejection below is about the message type alone.
+            stream
+                .write_all(&blueroute_protocol::control::encode_control_frame(&envelope).unwrap())
+                .unwrap();
+            stream.flush().unwrap();
+            wait_for_read.recv().unwrap();
+            envelope.sequence = 4;
+            let mut value = serde_json::to_value(&envelope).unwrap();
+            value["message"] = serde_json::json!({"type": "route_update"});
+            let payload = serde_json::to_vec(&value).unwrap();
+            stream
+                .write_all(&u32::try_from(payload.len()).unwrap().to_be_bytes())
+                .unwrap();
+            stream.write_all(&payload).unwrap();
+            stream.flush().unwrap();
+            stream
+        });
+
+        let dir = TestDirectory::new();
+        let trust = joiner_trust(&dir.0, &server_pin, server_fingerprint);
+        let registry = Arc::new(Mutex::new(ControlSessionRegistry::new()));
+        let mut session = connect_registered_control_session(
+            client_socket,
+            &client,
+            server_pin,
+            &trust,
+            setup(),
+            Arc::clone(&registry),
+        )
+        .unwrap();
+        let key = PeerSessionKey {
+            network: network(),
+            peer: server_pin.node(),
+        };
+        let mut heartbeats = 0;
+        let mut rejected = None;
+        // Real elapsed time after the Active stage's start, as the joiner's supervision loop
+        // uses: a read can wait up to its budget, so a synthetic counter could fall behind.
+        let admitted = Instant::now();
+        while admitted.elapsed() < Duration::from_secs(5) {
+            let now_ms = 10 + u64::try_from(admitted.elapsed().as_millis()).unwrap();
+            match session.receive_next_with_budget_at(now_ms, Duration::from_millis(20)) {
+                Ok(ControlSessionRead::Idle) => {}
+                Ok(ControlSessionRead::Frames(frames)) => {
+                    assert!(
+                        frames
+                            .iter()
+                            .all(|frame| matches!(frame.message, ControlMessage::Heartbeat))
+                    );
+                    // Signal once, when the Heartbeat has arrived; a read can return no frames.
+                    if heartbeats == 0 && !frames.is_empty() {
+                        heartbeat_read.send(()).unwrap();
+                    }
+                    heartbeats += frames.len();
+                }
+                Ok(ControlSessionRead::Closed) => panic!("closed before the unsupported message"),
+                Err(error) => {
+                    rejected = Some(error);
+                    break;
+                }
+            }
+        }
+        assert_eq!(heartbeats, 1);
+        assert!(matches!(rejected, Some(ControlSessionError::Ingress(_))));
+        assert!(session.is_terminal());
+        assert!(registry.lock().unwrap().get(key).is_none());
+        assert!(session.receive_next_at(10_000).is_err());
+        drop(host.join().unwrap());
+    }
+
     #[test]
     fn replayed_heartbeat_over_mutual_tls_retires_registered_session() {
         let client = LocalControlTlsIdentity::generate(node(1)).unwrap();
