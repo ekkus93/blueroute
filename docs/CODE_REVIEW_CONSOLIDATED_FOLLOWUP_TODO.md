@@ -185,7 +185,7 @@ checking a marker. Current lifecycle/security regressions remain green.
 - [x] **CCF-VALIDATE-01** Run pinned Rust formatting, locked workspace check, strict all-target
   Clippy, workspace tests and experimental-join Clippy/tests. Confirm default builds and package
   commands do not enable experimental join or sharing.
-- [ ] **CCF-VALIDATE-02** Run every current/new private-broker suite, socket tooling and pinned
+- [x] **CCF-VALIDATE-02** Run every current/new private-broker suite, socket tooling and pinned
   frontend install/format/lint/type/test/build checks. Record actual counts, ignored tests and
   any environment correction rather than converting an unexecuted check into a pass.
 - [ ] **CCF-VALIDATE-03** Build/inspect both Debian packages, embedded frontend and extracted
@@ -309,7 +309,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
 | CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)); closure contract aligned across the C-02 design, SPEC summary, threat model, TODO and remediation notes and the user guide, with dated amendments; the 11 consolidated status differences, the BR-04 boxes and the handed-on stale wording applied (CCR-R3-05, [journal](#ccr-r3-05-closure-contract-and-summaries-aligned-2026-12-13)); comparison evidence and the baseline/candidate map stored, and a kept documentation check (`tools/doc-check`) run by `cargo test --workspace` (CCR-R3-06, [journal](#ccr-r3-06-stored-evidence-and-a-repeatable-documentation-check-2026-12-13)); earlier C-02, C-03 and CCR-CLOSEOUT acceptance re-evaluated, with current verdicts and owners and the earlier records kept (CCR-R3-07, [journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) | Document checks; `blueroute-doc-check` (9 unit tests with failing cases, repository test: 164 files, 0 findings) | No new observation; existing installed and rig records compared | None for CCR-R3. Criteria it found open are owned elsewhere: CCF-INTEGRATION-01/02, CCF-CLOSEOUT, BR-05 with P5-007, P17-003 and P11-002 ([journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) |
 | CCF-INTEGRATION | Authorized leave over a private broker into a real client with early and later faults; defect found and fixed: outcome U was shown as Healthy with nothing pending (CCF-INTEGRATION-01, 2026-12-13, [journal](#ccf-integration-01-leave-faults-over-a-private-broker-2026-12-13)); earlier readers' restore and removal over every durable state, with the file formats fixed byte for byte (CCF-INTEGRATION-02, [journal](#ccf-integration-02-earlier-readers-file-formats-and-removal-2026-12-13)); restored-defect checks for CCR-R1, CCR-R2 and the original C-01/C-02 defects, with the retained guarantees rechecked and two gaps closed by new tests (CCF-INTEGRATION-03, [journal](#ccf-integration-03-restored-defects-and-retained-guarantees-2026-12-13)); every ignored test tied to a CI line by the repository check, with isolation, older revisions and commands documented (CCF-INTEGRATION-04, [journal](#ccf-integration-04-ci-invocations-and-the-ignored-test-check-2026-12-13)) | `ccf_integration_early_and_late_leave_faults_over_dbus_into_a_real_client` and `an_unconfirmed_commit_that_landed_is_shown_as_closing_until_the_tick_finishes_it` both fail without the fix; the removal matrix and golden-byte tests fail on a weakened proof rule and a changed format; 18 restored defects, each failing its regressions for the original cause; the ignored-test check fails on a stale CI name, a missing private bus, a removed step and a suite run without `--ignored` | Software only; private bus in CI; simulated older readers, no installed downgrade; parent accepted on software evidence | None for this parent; candidate qualification and installed downgrade are CCF-VALIDATE |
-| CCF-VALIDATE | Candidate `35ee188` (CCF-VALIDATE-01, 2026-12-13, [journal](#ccf-validate-01-rust-checks-and-the-default-feature-set-2026-12-13)) | Pending | Rust checks with and without `experimental-join` passed: 1180 workspace tests and 538 daemon tests with the feature, none failed; no default or package build enables join, and sharing stays rejected (CCF-VALIDATE-01) | CCF-VALIDATE-02 through -04 and parent acceptance |
+| CCF-VALIDATE | Candidate `35ee188` (CCF-VALIDATE-01, 2026-12-13, [journal](#ccf-validate-01-rust-checks-and-the-default-feature-set-2026-12-13)); private-broker suites, socket tooling and frontend on the same code (CCF-VALIDATE-02, [journal](#ccf-validate-02-private-broker-suites-socket-tooling-and-frontend-2026-12-13)) | Pending | Rust checks with and without `experimental-join` passed: 1180 workspace tests and 538 daemon tests with the feature, none failed; no default or package build enables join, and sharing stays rejected (CCF-VALIDATE-01); all 28 CI private-broker commands passed, accounting for all 131 ignored tests, with the 7 socket tests and the pinned frontend sequence (53 tests) (CCF-VALIDATE-02) | CCF-VALIDATE-03, -04 and parent acceptance |
 | CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
 
 For each journal entry record date, full source SHA/dirty state, finding/task/requirement IDs,
@@ -1734,3 +1734,77 @@ validation, which this entry records; adding them to CI is left to the maintaine
 
 **Limits.** These are software checks on this machine. Package builds and the installed
 lifecycle are CCF-VALIDATE-03; CI evidence for the exact source is CCF-VALIDATE-04.
+
+### CCF-VALIDATE-02: private-broker suites, socket tooling and frontend (2026-12-13)
+
+**Candidate.** `b5d206f5d75b174613bfd548e9a6fb60ccd8bf54`, a clean tree before and after.
+Since `35ee188` (CCF-VALIDATE-01) only this document changed, so the code is the same. Node
+26.13.0, npm 11.20.0, Python 3.13.5. Requirement CF-VERIFY-02.
+
+**Private-broker suites.** CI now has 28 private-broker commands, one more than the 27 at the
+reviewed baseline (CCF-INTEGRATION-01's step). They were taken from
+`.github/workflows/ci.yml` as written, and each ran under its own `dbus-run-session`. All 28
+exited 0. Counts are cargo's top-level results; each command below is shown without its
+`dbus-run-session -- cargo test` prefix and `--locked`.
+
+| # | Command | Passed | Failed | Time |
+| --- | --- | --- | --- | --- |
+| 1 | `-p blueroute-daemon --test dbus_service dbus_service_round_trip_and_event -- --ignored --exact` | 1 | 0 | 20 s |
+| 2 | `-p blueroute-daemon --test authorization authorization_is_read_only_by_default_and_polkit_gates_mutations -- --ignored --exact` | 1 | 0 | 2 s |
+| 3 | `-p blueroute-client --test dbus_client client_queries_events_reconnects_and_fails_closed_on_incompatibility -- --ignored --exact` | 1 | 0 | 3 s |
+| 4 | `-p blueroute-client --test owner_race -- --ignored` | 6 | 0 | 3 s |
+| 5 | `-p blueroute-client --test event_owner_race -- --ignored` | 6 | 0 | 3 s |
+| 6 | `-p blueroute-client --test ownership_period -- --ignored` | 12 | 0 | 3 s |
+| 7 | `-p blueroute-client --test queue_saturation -- --ignored` | 18 | 0 | 4 s |
+| 8 | `-p blueroute-client --test reconnect_deadline -- --ignored` | 12 | 0 | 5 s |
+| 9 | `-p blueroute-daemon --test state_events -- --ignored` | 8 | 0 | 12 s |
+| 10 | `-p blueroute-daemon --test publisher_progress -- --ignored` | 6 | 0 | 12 s |
+| 11 | `-p blueroute-client --test owner_watch -- --ignored` | 3 | 0 | 2 s |
+| 12 | `-p blueroute-client --test watcher -- --ignored` | 9 | 0 | 6 s |
+| 13 | `-p blueroute-desktop --test watch_integration -- --ignored` | 2 | 0 | 5 s |
+| 14 | `-p blueroute-desktop --test watch_handover -- --ignored` | 6 | 0 | 6 s |
+| 15 | `-p blueroute-tui -- --ignored tui_watcher` | 4 | 0 | 10 s |
+| 16 | `-p blueroute-linux --test networkmanager_backend -- --ignored` | 13 | 0 | 15 s |
+| 17 | `-p blueroute-linux --test sleep_watch -- --ignored` | 1 | 0 | 2 s |
+| 18 | `-p blueroute-linux --test nm_changes -- --ignored` | 1 | 0 | 6 s |
+| 19 | `-p blueroute-linux --test bluez_link_changes -- --ignored` | 1 | 0 | 1 s |
+| 20 | `-p blueroute-linux --test host_changes -- --ignored` | 1 | 0 | 5 s |
+| 21 | `-p blueroute-linux --test advertisement_lifecycle -- --ignored` | 9 | 0 | 2 s |
+| 22 | `-p blueroute-linux --lib -- --ignored --exact pan::tests::removed_adapter_bus::a_nap_on_a_removed_adapter_is_forgotten_without_asking_bluez` | 1 | 0 | 9 s |
+| 23 | `-p blueroute-daemon --lib -- --ignored --exact single_star::repair_bus_tests::repair_entry_point_recovers_the_advertisement_over_a_private_bus` | 1 | 0 | 19 s |
+| 24 | `-p blueroute-daemon --lib -- --ignored --exact join_network::refused_join_bus_tests::a_refused_join_does_not_block_the_next_over_a_private_bus` | 1 | 0 | 0 s |
+| 25 | `-p blueroute-daemon --lib -- --ignored --exact closure_tests::failed_and_committed_host_leaves_reach_front_ends_over_dbus_as_the_client_sees_them` | 1 | 0 | 3 s |
+| 26 | `-p blueroute-daemon --lib -- --ignored --exact closure_tests::ccf_integration_early_and_late_leave_faults_over_dbus_into_a_real_client` | 1 | 0 | 13 s |
+| 27 | `-p blueroute --test cli_exit_contract cli_exit_statuses_propagate_typed_broker_failures -- --ignored --exact` | 1 | 0 | 2 s |
+| 28 | `-p blueroute-desktop --test bridge_end_to_end desktop_bridge_end_to_end_over_a_private_bus -- --ignored --exact` | 1 | 0 | 2 s |
+
+The top-level passes add up to 128. Accounting for all 131 ignored tests:
+- **104** ran directly as tests.
+- **26 scenarios ran in child processes.** Each parent re-runs its own binary with the private
+  bus as the system bus and asserts the child's pass count:
+  - `networkmanager_backend` 12, `advertisement_lifecycle` 8, `watch_handover` 3;
+  - `watch_integration`, `repair_bus_tests` and `refused_join_bus_tests` 1 each.
+
+  In whole-file runs, 24 of them also appear as top-level passes that return at once outside a
+  child. Those 24 are not counted twice as executions.
+- **1** is CI's deliberate-failure probe: `deliberate_ci_failure_probe` failed as expected (exit
+  101, `1 failed`), the check CI uses to show a failing test is detected.
+
+**Socket tooling.** `python3 -m unittest discover -s scripts -p 'test_p6_006_*.py' -v`: 7
+tests, OK.
+
+**Frontend** (in `apps/desktop`). Every step exited 0:
+- `npm ci` (107 packages added, 0 vulnerabilities);
+- `npm run format:check`;
+- `npm run lint`;
+- `npm run typecheck`;
+- `npm test`: 4 files, 53 tests passed;
+- `npm run build`.
+
+**Concurrency.** The socket and frontend checks ran at the same time as the private-broker
+suites. They use no Cargo and no D-Bus, so they share no state with them, and the build output
+(`ui/dist`) is git-ignored. No suite needed a retry or an environment correction.
+
+**Limits.** Every service is a stand-in on a private bus: BlueZ, NetworkManager, logind and
+PolicyKit. No installed package, rig or adapter was involved. Packages are CCF-VALIDATE-03, and
+CI evidence for the exact source is CCF-VALIDATE-04.
