@@ -457,9 +457,9 @@ mod tests {
     #[test]
     fn only_nap_sessions_on_the_bridge_ports_are_ended_and_observed_gone() {
         let fake = Fake {
-            ports: vec!["enx5076af6f41f3".to_owned()],
+            ports: vec!["enx020000000001".to_owned()],
             sessions: Mutex::new(vec![
-                session("enx5076af6f41f3", CLIENT, BNEP_ROLE_NAP),
+                session("enx020000000001", CLIENT, BNEP_ROLE_NAP),
                 // This computer's own PANU link elsewhere: not a port of the bridge.
                 session("bnep1", OTHER, 0x1115),
             ]),
@@ -487,8 +487,8 @@ mod tests {
     #[test]
     fn a_session_with_another_role_on_a_bridge_port_is_left_alone() {
         let fake = Fake {
-            ports: vec!["enx5076af6f41f3".to_owned()],
-            sessions: Mutex::new(vec![session("enx5076af6f41f3", CLIENT, 0x1117)]),
+            ports: vec!["enx020000000001".to_owned()],
+            sessions: Mutex::new(vec![session("enx020000000001", CLIENT, 0x1117)]),
             ..Fake::default()
         };
         assert!(run(&fake).unwrap().is_empty());
@@ -498,7 +498,7 @@ mod tests {
     #[test]
     fn a_bridge_without_ports_touches_no_session() {
         let fake = Fake {
-            sessions: Mutex::new(vec![session("enx5076af6f41f3", CLIENT, BNEP_ROLE_NAP)]),
+            sessions: Mutex::new(vec![session("enx020000000001", CLIENT, BNEP_ROLE_NAP)]),
             ..Fake::default()
         };
         assert!(run(&fake).unwrap().is_empty());
@@ -508,8 +508,8 @@ mod tests {
     #[test]
     fn a_session_that_survives_the_disconnect_fails() {
         let fake = Fake {
-            ports: vec!["enx5076af6f41f3".to_owned()],
-            sessions: Mutex::new(vec![session("enx5076af6f41f3", CLIENT, BNEP_ROLE_NAP)]),
+            ports: vec!["enx020000000001".to_owned()],
+            sessions: Mutex::new(vec![session("enx020000000001", CLIENT, BNEP_ROLE_NAP)]),
             stuck: true,
             ..Fake::default()
         };
@@ -607,6 +607,6 @@ mod tests {
         let mut raw = [0u8; 16];
         raw[..5].copy_from_slice(b"bnep0");
         assert_eq!(c_name(&raw), "bnep0");
-        assert_eq!(c_name(b"enx5076af6f41f3\0"), "enx5076af6f41f3");
+        assert_eq!(c_name(b"enx020000000001\0"), "enx020000000001");
     }
 }

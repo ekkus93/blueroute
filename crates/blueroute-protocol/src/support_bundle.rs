@@ -294,7 +294,7 @@ mod tests {
                 },
                 "interfaces": [
                     {"name": "brb-93ec2e76", "addresses": ["10.201.118.1/24"]},
-                    {"name": "enx5076af6f41f3", "addresses": ["10.201.118.2/24"]}
+                    {"name": "enx020000000001", "addresses": ["10.201.118.2/24"]}
                 ],
                 "authenticated_control_peers": [PEER],
                 "recent_errors": [{"operation": "join",
@@ -326,7 +326,7 @@ mod tests {
             "93ec2e76",
             "98:5F:41:11:AB:74",
             "98_5F_41_11_AB_74",
-            "5076af6f41f3",
+            "020000000001",
             "Alex's lab",
             "home-pc",
         ] {
