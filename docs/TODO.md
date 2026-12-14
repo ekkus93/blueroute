@@ -2384,6 +2384,8 @@ A/B clients -> hub 1 -> hub 2 -> C/D clients
 
 - Injected failure leaves daemon able to recover to valid state.
 
+**Design proposed (2026-12-14):** [P9-004-MULTI-HUB-TOPOLOGY-DESIGN.md](P9-004-MULTI-HUB-TOPOLOGY-DESIGN.md) covers running a multi-hub topology in the daemon. Every node computes the same plan from origin-signed inputs and changes only its own links; the stars are joined by a spanning tree of uplinks (today's selection leaves them disconnected); clients are admitted across hubs through vouched membership. It is staged T0 to T7, with five open questions for the maintainer. No code until it is accepted.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation
