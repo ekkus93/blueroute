@@ -24,6 +24,7 @@ mod topology_executor;
 mod topology_loss;
 mod topology_plan;
 mod topology_policy;
+mod topology_rebuild;
 mod topology_recovery;
 mod topology_recovery_flow;
 mod topology_stability;
@@ -65,6 +66,9 @@ pub use topology_plan::{NapLink, NapPlanDiff, NapPlanStep, diff_nap_topology};
 pub use topology_policy::{
     CandidateLink, NapAssignment, NapSelection, TopologyCandidate, TopologyPolicyInputs,
     select_nap_hubs,
+};
+pub use topology_rebuild::{
+    TopologyRebuildGate, TopologyRebuildPolicy, UNSERVED_NODE_COST, nap_selection_cost,
 };
 pub use topology_recovery::{HubLossRecoveryPlan, plan_hub_loss_recovery};
 pub use topology_recovery_flow::{

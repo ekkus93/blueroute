@@ -2401,13 +2401,15 @@ A/B clients -> hub 1 -> hub 2 -> C/D clients
 
 ## P9-006 — Add topology anti-flap policy
 
-- [ ] hysteresis/stability thresholds.
-- [ ] failure backoff.
-- [ ] prefer known-good links.
+- [x] hysteresis/stability thresholds. *(Software, 2026-12-14: `TopologyRebuildGate`, cost-improvement threshold, minimum dwell, proposal persistence.)*
+- [x] failure backoff. *(Software, 2026-12-14: doubling from the base delay to the maximum after each failed rebuild.)*
+- [x] prefer known-good links. *(Software, 2026-12-14: `select_nap_hubs` keeps a working hub at equal coverage, and the gate keeps the running plan unless it breaks or a proposal is clearly and persistently better.)*
 
 **Acceptance**
 
-- Noisy metrics do not trigger continuous rebuild.
+- Noisy metrics do not trigger continuous rebuild. *(Met in software 2026-12-14; see below. Physical topology churn is not tested.)*
+
+**SOFTWARE COMPLETE / DAEMON INTEGRATION AND HARDWARE DEFERRED (2026-12-14):** `crates/blueroute-core/src/topology_rebuild.rs` adds `nap_selection_cost` (cost of a plan on current observations, `None` once it cannot be realized) and `TopologyRebuildGate`, which decides whether a fresh `select_nap_hubs` proposal may replace the running plan: hysteresis on cost, minimum dwell, a persistence wait for the same proposal, immediate replacement of a broken plan, and doubling failure backoff (SPEC 14.5). The acceptance test samples jittery metrics once a second for an hour (each link's cost ±8, quality 40–80). More than 1,000 samples propose a different plan, yet the default gate allows no rebuild. Hysteresis alone and persistence alone each also hold the plan, while a gate with neither rebuilds over 100 times. Further tests: a lasting improvement is applied once after dwell and persistence and then held under wobble; two alternating better proposals never settle; a broken plan is replaced at once and failures back off 1, 2, 4, 8, 8 s; coverage outweighs cost; unrealizable proposals and backwards clocks are refused. The daemon does not yet run a multi-hub topology (P9-004/P9-005), so the gate has no live caller. Wiring it in belongs with that work, and hardware churn is untested.
 
 **P9-006 known-good hub continuity regression (software-only, 2026-10-22 UTC):** `select_nap_hubs` now prefers an already-working hub over an unproven replacement when both cover the same number of clients; explicit adapter-unusable evidence still forces replacement selection. The deterministic test covers both the continuity and failover cases, without enabling unauthenticated peer claims, bypassing the independent stability gate, or representing actual BlueZ operations. Implemented at `b7b13b957759c74bd66f00636f04fbbb2bba5ed3`, [exact-head CI 39808573904](https://github.com/ekkus93/blueroute/actions/runs/39808573904) **passed** (format, Clippy, Rust tests and integration). Full daemon lifecycle integration and physical hub-loss acceptance remain OPEN; do not mark P9-006 or P9-005 complete.
 

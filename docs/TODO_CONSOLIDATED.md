@@ -463,7 +463,7 @@ task and acceptance procedures when implementing or closing it.
 | [P9-003](TODO.md#p9-003--implement-topology-plan-diff) · Implement topology plan diff | Verified | Diff desired and active topology into ordered changes with working-path preservation where feasible. |
 | [P9-004](TODO.md#p9-004--implement-topology-executor) · Implement topology executor | Partial | Fake executor covers link/route change ordering and partial failure. Wire actual daemon link orchestration with safe retry/rollback. |
 | [P9-005](TODO.md#p9-005--implement-hub-loss-reformation) · Implement hub-loss reformation | Partial | Confirmed-loss state and replanning primitives exist. Qualify actual hub replacement, reconnection and route convergence. |
-| [P9-006](TODO.md#p9-006--add-topology-anti-flap-policy) · Add topology anti-flap policy | Partial | Model thresholds, failure backoff and stable-link preference. Apply and qualify under real topology churn. |
+| [P9-006](TODO.md#p9-006--add-topology-anti-flap-policy) · Add topology anti-flap policy | Partial | Rebuild gate with hysteresis, dwell, proposal persistence and failure backoff; noisy metrics cause no rebuild in tests (2026-12-14). Wire into the daemon with P9-004/P9-005 and qualify under real topology churn. |
 
 ### P10 — CLI
 

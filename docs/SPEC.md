@@ -582,6 +582,16 @@ A device model name is never a topology-policy input by itself.
 
 BlueRoute should favor a healthy existing topology over constant optimization. Hub loss or range loss should trigger bounded reformation where alternate physical links exist.
 
+Anti-flap rule (P9-006): a freshly selected NAP plan replaces the running one only through the per-network rebuild gate (`TopologyRebuildGate` in `blueroute-core`):
+
+- a plan is realizable only if every hub can host with a usable adapter and stays within its ceiling, every client can join with a usable adapter, every link has an observed edge in both directions and no node appears twice; its cost is the sum of each link's worse path cost plus a fixed cost per unserved candidate larger than any path-cost difference;
+- while the running plan is realizable, a different proposal must cost at least the configured improvement less, the running plan must have been in place for the minimum dwell, and the same proposal must persist for the configured time; a proposal that changes or falls below the threshold restarts that wait;
+- an unrealizable running plan is replaced without dwell or persistence; an unrealizable proposal is never applied;
+- after a failed rebuild, the next attempt waits the base delay, doubling per consecutive failure up to the maximum; a successful rebuild clears the history;
+- a clock that goes backwards is refused.
+
+Until the multi-hub topology executor (P9-004, P9-005) runs in the daemon, the gate is a tested policy with no live caller; the running single star is not rebuilt.
+
 ## 15. Addressing
 
 ### 15.1 IPv4 first
