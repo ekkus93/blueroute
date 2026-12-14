@@ -99,6 +99,26 @@ impl LocalNapOperator {
         self.adopted.as_ref()
     }
 
+    /// The hub this node may connect to as a client (T6c): the one its adopted plan attaches it
+    /// to. `None` before any adoption, so a client never dials a hub on a proposal alone.
+    pub fn assigned_hub(&self) -> Result<Option<NodeId>, CoreError> {
+        match &self.adopted {
+            Some(plan) => Ok(local_nap_part(plan, self.node)?.attached_to),
+            None => Ok(None),
+        }
+    }
+
+    /// The clients this node's NAP may accept (T6c, D5): the ones its adopted plan assigns
+    /// here, plus those `active` shows still linked while their release waits. Before any
+    /// adoption, exactly the clients already linked: nothing new is admitted on a proposal.
+    pub fn admissible_clients(&self, active: &LocalNapPart) -> Result<BTreeSet<NodeId>, CoreError> {
+        let mut allowed = active.hosted.clone();
+        if let Some(plan) = &self.adopted {
+            allowed.extend(local_nap_part(plan, self.node)?.hosted);
+        }
+        Ok(allowed)
+    }
+
     /// Decide this tick's steps. Refused while earlier steps are unreported.
     pub fn tick(&mut self, tick: &OperatorTick<'_>) -> Result<OperatorDecision, CoreError> {
         if self.outstanding.is_some() {
@@ -312,6 +332,8 @@ mod tests {
         let better = plan(&[(1, &[4]), (2, &[3])]);
         let local = part(&[], Some(1));
         let first = run.tick(&better, &active, &local, false, 20_000);
+        // T6c: no hub to dial before adoption.
+        assert_eq!(run.operator.assigned_hub().unwrap(), None);
         assert!(matches!(first.gate, TopologyChangeDecision::DeferUntil(_)));
         assert!(first.steps.is_empty());
         let early = run.tick(&better, &active, &local, false, 20_000 + 44_999);
@@ -336,6 +358,7 @@ mod tests {
                 .is_err()
         );
         run.operator.report(true, 66_000).unwrap();
+        assert_eq!(run.operator.assigned_hub().unwrap(), Some(node(2)));
         // Once observed on hub 2, the adopted plan holds and nothing more is done.
         let settled = run.tick(&better, &better, &part(&[], Some(2)), false, 70_000);
         assert!(settled.steps.is_empty());
@@ -355,6 +378,16 @@ mod tests {
         assert_eq!(adopted.gate, TopologyChangeDecision::Apply);
         assert!(adopted.steps.is_empty());
         assert_eq!(adopted.waiting_release, BTreeSet::from([node(3)]));
+        // T6c: while 3's release waits it may stay; nobody unassigned is admitted.
+        assert_eq!(
+            run.operator.admissible_clients(&hosting).unwrap(),
+            BTreeSet::from([node(3), node(4)])
+        );
+        assert_eq!(
+            run.operator.admissible_clients(&part(&[4], None)).unwrap(),
+            BTreeSet::from([node(4)])
+        );
+        assert_eq!(run.operator.assigned_hub().unwrap(), None);
         // Within the wait and with 3 not yet seen on hub 2: still kept.
         let kept = run.tick(
             &better,
@@ -389,8 +422,14 @@ mod tests {
                 .steps
                 .is_empty()
         );
+        // T6c: a proposal alone admits nobody.
+        assert!(run.operator.admissible_clients(&idle).unwrap().is_empty());
         let adopted = run.tick(&better, &active, &idle, false, 65_000);
         assert_eq!(adopted.steps, vec![LocalNapStep::Admit(node(3))]);
+        assert_eq!(
+            run.operator.admissible_clients(&idle).unwrap(),
+            BTreeSet::from([node(3)])
+        );
     }
 
     /// A failure drops the adopted plan; the next attempt waits out the failure backoff, then
@@ -410,6 +449,8 @@ mod tests {
         );
         run.operator.report(false, 65_000).unwrap();
         assert_eq!(run.operator.adopted(), None);
+        // After a failure the client may dial no hub until a plan is adopted again.
+        assert_eq!(run.operator.assigned_hub().unwrap(), None);
         let backing_off = run.tick(&better, &active, &local, false, 65_500);
         assert!(backing_off.steps.is_empty());
         assert!(matches!(

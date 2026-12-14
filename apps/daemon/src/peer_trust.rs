@@ -233,6 +233,28 @@ impl DurablePeerTrustOperations {
         Ok(admitted)
     }
 
+    /// The key to expect when dialling `node` (P9-004 T6c, the outbound side of a vouch): its
+    /// direct approval and pin, or, with vouched admission, the key a chain from this node's own
+    /// approvals vouches for. A member this node revoked, or holds any other record of without
+    /// a current approval and pin, is refused, as is an unknown one. The TLS layer must still
+    /// prove possession of the returned key, and every frame rechecks it.
+    pub fn control_pin_for(
+        &self,
+        network: NetworkId,
+        node: NodeId,
+    ) -> Result<PinnedControlTlsPeer, CoreError> {
+        require_nonzero_peer_identity(node)?;
+        self.admitted_control_pins(network)?
+            .into_iter()
+            .find(|pinned| pinned.node() == node)
+            .ok_or_else(|| {
+                CoreError::new(
+                    ErrorKind::AuthenticationFailed,
+                    "no approved or vouched key for this peer; refusing to dial it",
+                )
+            })
+    }
+
     fn lock_state(&self) -> Result<PeerTrustStateGuard<'_>, CoreError> {
         let thread_guard = self.state_lock.lock().map_err(|_| {
             CoreError::new(
@@ -934,6 +956,28 @@ mod tests {
                     .collect::<Vec<_>>()
             };
             assert_eq!(listed(&trust), vec![(pinned, key), (vouched, key)]);
+            // T6c: the key to dial is the pinned one, or the vouched one; never an unknown peer.
+            assert_eq!(
+                trust
+                    .control_pin_for(network, pinned)
+                    .unwrap()
+                    .fingerprint(),
+                key
+            );
+            assert_eq!(
+                trust
+                    .control_pin_for(network, vouched)
+                    .unwrap()
+                    .fingerprint(),
+                key
+            );
+            let stranger = NodeId::from_bytes([0x77; 16]);
+            assert!(trust.control_pin_for(network, stranger).is_err());
+            assert!(
+                trust
+                    .control_pin_for(network, NodeId::from_bytes([0; 16]))
+                    .is_err()
+            );
             // Only the direct approvals are the roots of vouch chains.
             assert_eq!(trust.approved_control_pins(network).unwrap().len(), 1);
             let other_network = NetworkId::from_bytes([0x76; 16]);
@@ -950,6 +994,7 @@ mod tests {
                     .is_err()
             );
             assert_eq!(listed(&plain), vec![(pinned, key)]);
+            assert!(plain.control_pin_for(network, vouched).is_err());
 
             // ForgetPeer on a member known only by vouch: revoked durably.
             trust.forget_peer(vouched).await.unwrap();
@@ -959,6 +1004,7 @@ mod tests {
                     .is_err()
             );
             assert_eq!(listed(&trust), vec![(pinned, key)]);
+            assert!(trust.control_pin_for(network, vouched).is_err());
             let restarted = build().with_vouched_admission(source);
             assert!(
                 restarted
