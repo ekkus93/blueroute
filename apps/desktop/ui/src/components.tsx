@@ -2,7 +2,15 @@
 // buttons, fields and dialogs, plus cards, chips, notices, lists and a snackbar drawn with the
 // Material color roles. States look and read the same everywhere. Meaning never relies on color
 // alone: chips and notices carry an icon and text, and icons are hidden from screen readers.
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
@@ -201,12 +209,13 @@ export function Dialog({
   const ref = useRef<HTMLElement & { close?: () => Promise<void> }>(null);
   const busyRef = useRef(busy);
   const closedRef = useRef(onClosed);
-  useEffect(() => {
+  // Layout effects, so the dialog is never in the page without its listeners (see ThemeChoice).
+  useLayoutEffect(() => {
     busyRef.current = busy;
     closedRef.current = onClosed;
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = ref.current;
     if (element === null) return;
     const closed = () => closedRef.current();

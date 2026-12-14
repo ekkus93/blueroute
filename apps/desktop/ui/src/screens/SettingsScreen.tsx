@@ -1,6 +1,6 @@
 // Settings (P12-009): this computer's name, the app's appearance, the networks this computer
 // remembers, and the client limit (a policy setting, never a measured Bluetooth limit).
-import React, { useEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { LIMIT_SOURCE_TEXT } from "../text";
 import { Button, Card, EmptyState, ListItem, StatusBadge } from "../components";
 import { Icon } from "../icons";
@@ -141,10 +141,12 @@ function ThemeChoice({
 }) {
   const ref = useRef<HTMLElement>(null);
   const selected = useRef(onSelect);
-  useEffect(() => {
+  // Layout effects run as the radio is committed, so it never appears without its listener and a
+  // first change cannot be lost (a passive effect can run later than that).
+  useLayoutEffect(() => {
     selected.current = onSelect;
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = ref.current;
     if (element === null) return;
     const changed = () => selected.current();
