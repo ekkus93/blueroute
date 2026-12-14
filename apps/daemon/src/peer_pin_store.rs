@@ -214,68 +214,109 @@ impl PeerPinStore {
     }
 }
 
+/// One file of (network, member) pairs beside the pins: revocations or router approvals.
+struct PairFile {
+    name: &'static str,
+    header: &'static str,
+    what: &'static str,
+}
+
+const REVOCATIONS: PairFile = PairFile {
+    name: REVOCATION_FILE_NAME,
+    header: REVOCATION_HEADER,
+    what: "member revocation",
+};
+
+/// Members this node approved as routers (P9-004 T6a): hubs that may carry an uplink.
+const ROUTER_APPROVALS: PairFile = PairFile {
+    name: "router-approvals-v1",
+    header: "BLUEROUTE_ROUTER_APPROVALS_V1",
+    what: "router approval",
+};
+
+type Pairs = std::collections::BTreeSet<(NetworkId, NodeId)>;
+
 impl PeerPinStore {
     /// The revoked (network, member) pairs; a missing file is none.
-    pub fn load_revocations(
-        &self,
-    ) -> Result<std::collections::BTreeSet<(NetworkId, NodeId)>, CoreError> {
-        let mut revoked = std::collections::BTreeSet::new();
-        let Some(bytes) = self.secrets.load(REVOCATION_FILE_NAME)? else {
-            return Ok(revoked);
+    pub fn load_revocations(&self) -> Result<Pairs, CoreError> {
+        self.load_pairs(&REVOCATIONS)
+    }
+
+    /// Replace the revocations. More than the bound is refused, never trimmed: dropping one
+    /// would let a vouch admit a member this node revoked.
+    pub fn save_revocations(&self, revoked: &Pairs) -> Result<(), CoreError> {
+        self.save_pairs(&REVOCATIONS, revoked)
+    }
+
+    /// The (network, member) pairs approved as routers; a missing file is none.
+    pub fn load_router_approvals(&self) -> Result<Pairs, CoreError> {
+        self.load_pairs(&ROUTER_APPROVALS)
+    }
+
+    pub fn save_router_approvals(&self, approved: &Pairs) -> Result<(), CoreError> {
+        self.save_pairs(&ROUTER_APPROVALS, approved)
+    }
+
+    fn load_pairs(&self, file: &PairFile) -> Result<Pairs, CoreError> {
+        let mut pairs = Pairs::new();
+        let Some(bytes) = self.secrets.load(file.name)? else {
+            return Ok(pairs);
+        };
+        let refuse = |problem: &str| {
+            CoreError::new(
+                ErrorKind::PersistenceError,
+                format!("{} file: {problem}", file.what),
+            )
         };
         if bytes.expose().len() > MAX_REVOCATION_BYTES {
-            return Err(invalid("member revocation file exceeds size limit"));
+            return Err(refuse("exceeds size limit"));
         }
-        let document = std::str::from_utf8(bytes.expose())
-            .map_err(|_| invalid("member revocation file is not valid UTF-8"))?;
+        let document =
+            std::str::from_utf8(bytes.expose()).map_err(|_| refuse("not valid UTF-8"))?;
         let mut lines = document.lines();
-        if lines.next() != Some(REVOCATION_HEADER) {
-            return Err(invalid(
-                "missing or unsupported member revocation format version",
-            ));
+        if lines.next() != Some(file.header) {
+            return Err(refuse("missing or unsupported format version"));
         }
         for line in lines {
-            if revoked.len() >= MAX_REVOCATIONS {
-                return Err(invalid("too many member revocations"));
+            if pairs.len() >= MAX_REVOCATIONS {
+                return Err(refuse("too many records"));
             }
             let mut fields = line.split('\t');
             let network: NetworkId = fields
                 .next()
                 .and_then(|field| field.parse().ok())
-                .ok_or_else(|| invalid("invalid revocation network identity"))?;
+                .ok_or_else(|| refuse("invalid network identity"))?;
             let node: NodeId = fields
                 .next()
                 .and_then(|field| field.parse().ok())
-                .ok_or_else(|| invalid("invalid revocation node identity"))?;
+                .ok_or_else(|| refuse("invalid node identity"))?;
             if fields.next().is_some() {
-                return Err(invalid("unexpected member revocation fields"));
+                return Err(refuse("unexpected record fields"));
             }
             if network == NetworkId::from_bytes([0; 16]) || node == NodeId::from_bytes([0; 16]) {
-                return Err(invalid("all-zero revocation identity"));
+                return Err(refuse("all-zero identity"));
             }
-            if !revoked.insert((network, node)) {
-                return Err(invalid("duplicate member revocation"));
+            if !pairs.insert((network, node)) {
+                return Err(refuse("duplicate record"));
             }
         }
-        Ok(revoked)
+        Ok(pairs)
     }
 
-    /// Replace the revocations. More than the bound is refused, never trimmed: dropping one
-    /// would let a vouch admit a member this node revoked.
-    pub fn save_revocations(
-        &self,
-        revoked: &std::collections::BTreeSet<(NetworkId, NodeId)>,
-    ) -> Result<(), CoreError> {
-        if revoked.len() > MAX_REVOCATIONS {
-            return Err(invalid("too many member revocations"));
+    fn save_pairs(&self, file: &PairFile, pairs: &Pairs) -> Result<(), CoreError> {
+        if pairs.len() > MAX_REVOCATIONS {
+            return Err(CoreError::new(
+                ErrorKind::PersistenceError,
+                format!("{} file: too many records", file.what),
+            ));
         }
-        let mut text = String::from(REVOCATION_HEADER);
+        let mut text = String::from(file.header);
         text.push('\n');
-        for (network, node) in revoked {
+        for (network, node) in pairs {
             text.push_str(&format!("{network}\t{node}\n"));
         }
         self.secrets
-            .save(REVOCATION_FILE_NAME, &Secret::new(text.into_bytes()))
+            .save(file.name, &Secret::new(text.into_bytes()))
     }
 }
 
@@ -406,6 +447,13 @@ mod tests {
             })
             .collect();
         assert!(store.save_revocations(&too_many).is_err());
+        // Router approvals are a separate file with the same rules.
+        let approved = std::collections::BTreeSet::from([(n(1), node(4))]);
+        store.save_router_approvals(&approved).unwrap();
+        assert_eq!(store.load_router_approvals().unwrap(), approved);
+        fs::write(&path, format!("{REVOCATION_HEADER}\n").as_bytes()).unwrap();
+        assert!(store.load_revocations().unwrap().is_empty());
+        assert_eq!(store.load_router_approvals().unwrap(), approved);
     }
 
     #[test]

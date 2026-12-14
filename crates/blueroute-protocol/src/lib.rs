@@ -36,7 +36,7 @@ pub struct ApiVersion {
 impl ApiVersion {
     pub const CURRENT: Self = Self {
         major: 1,
-        minor: 12,
+        minor: 13,
     };
 
     pub const fn new(major: u16, minor: u16) -> Self {
@@ -306,6 +306,10 @@ pub struct DiagnosticProposedTopology {
     pub links: Vec<DiagnosticPlannedLink>,
     /// The planned hub-to-hub uplinks (`hub` is the parent). Empty until a router is approved.
     pub uplinks: Vec<DiagnosticPlannedLink>,
+    /// API 1.13: the reporting members this node holds a router approval for, its own or
+    /// carried by a vouch chain. Only these may carry an uplink.
+    #[serde(default)]
+    pub routers: Vec<NodeId>,
     /// Reporting nodes the plan cannot serve.
     pub unserved: Vec<NodeId>,
     /// Served nodes grouped by connectivity; more than one group means parts of the network the
@@ -351,6 +355,10 @@ impl DiagnosticProposedTopology {
         lines.push(format!(
             "links (client -> hub): {}",
             list(&self.links, link)
+        ));
+        lines.push(format!(
+            "routers: {}",
+            list(&self.routers, ToString::to_string)
         ));
         lines.push(if self.uplinks.is_empty() {
             "uplinks: none (no router approved)".to_owned()
@@ -430,6 +438,15 @@ pub enum Command {
     EnrollPeerKey {
         node: NodeId,
         fingerprint: String,
+    },
+    /// API 1.13 (P9-004 T6a): approve `node`, a member this node approved and pinned itself, as
+    /// a router (a hub that may carry an uplink between stars), or withdraw that approval. It is
+    /// carried network-wide as the router flag of this host's vouch for the member. Only
+    /// `experimental-join` builds with topology records accept it; others refuse it with
+    /// `CapabilityUnavailable`.
+    SetRouterApproval {
+        node: NodeId,
+        approved: bool,
     },
     /// Read-only: what the joined-client reconnector is doing, if this node is a joined client.
     GetClientLink,
@@ -638,6 +655,7 @@ mod tests {
                 })
                 .collect(),
             uplinks: Vec::new(),
+            routers: Vec::new(),
             unserved: Vec::new(),
             partitions: vec![ids.clone()],
             plan_error: None,
@@ -761,6 +779,10 @@ mod tests {
             Command::EnrollPeerKey {
                 node: NodeId::from_bytes([8; 16]),
                 fingerprint: "09".repeat(32),
+            },
+            Command::SetRouterApproval {
+                node: NodeId::from_bytes([8; 16]),
+                approved: true,
             },
             Command::GetClientLink,
             Command::RetryClientReconnect,

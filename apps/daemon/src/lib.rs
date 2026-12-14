@@ -567,6 +567,14 @@ impl DaemonService {
                     .map_err(core_error_to_dbus)?;
                 Self::encode_response(&Response::Ack)
             }
+            Command::SetRouterApproval { node, approved } => {
+                self.ensure_not_local_node(node)?;
+                self.peer_trust_operations()?
+                    .set_router_approval(node, approved)
+                    .await
+                    .map_err(core_error_to_dbus)?;
+                Self::encode_response(&Response::Ack)
+            }
             Command::RecordJoinHost {
                 network,
                 node,
@@ -1569,6 +1577,8 @@ mod local_node_tests {
             uplink: None,
             peers: std::collections::BTreeMap::new(),
             approved: std::collections::BTreeMap::new(),
+            routers: Default::default(),
+            revoked: Default::default(),
         };
         crate::topology_exchange::refresh_if_sending(peers.topology(), &local, &identity);
         let proposed = service

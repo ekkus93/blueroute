@@ -671,6 +671,7 @@ mod tests {
             hubs: vec![hub],
             links: Vec::new(),
             uplinks: Vec::new(),
+            routers: Vec::new(),
             unserved: Vec::new(),
             partitions: vec![vec![hub]],
             plan_error: None,

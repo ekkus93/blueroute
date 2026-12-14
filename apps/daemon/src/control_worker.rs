@@ -900,6 +900,8 @@ fn run_worker(
                         .map(|session| (session.peer(), session.peer_key()))
                         .collect(),
                     approved,
+                    routers: trust.router_approvals(network).unwrap_or_default(),
+                    revoked: trust.revocations(network).unwrap_or_default(),
                 };
                 crate::topology_exchange::refresh_if_sending(peers.topology(), &topology, &local);
             }
@@ -2659,6 +2661,8 @@ mod tests {
             uplink: Some(host_node),
             peers: [(host_node, session.peer_key())].into(),
             approved: [(host_node, session.peer_key())].into(),
+            routers: Default::default(),
+            revoked: Default::default(),
         };
         exchange
             .refresh(&local, &signer, crate::unix_time_ms())
@@ -2780,6 +2784,8 @@ mod tests {
                         uplink: None,
                         peers: [(client.node(), client.fingerprint())].into(),
                         approved: [(client.node(), client.fingerprint())].into(),
+                        routers: Default::default(),
+                        revoked: Default::default(),
                     },
                     &crate::control_tls::ControlRecordSigner::new(&hub1).unwrap(),
                     now,
@@ -2798,6 +2804,8 @@ mod tests {
                     uplink: Some(hub1.node()),
                     peers: [(hub1.node(), hub1.fingerprint())].into(),
                     approved: [(hub1.node(), hub1.fingerprint())].into(),
+                    routers: Default::default(),
+                    revoked: Default::default(),
                 },
                 &crate::control_tls::ControlRecordSigner::new(&hub2).unwrap(),
                 now,

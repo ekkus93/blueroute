@@ -71,6 +71,11 @@ pub struct LocalTopology {
     /// roots of vouch chains, and the only members a host vouches for. A member admitted by a
     /// vouch is a session peer but never one of these.
     pub approved: BTreeMap<NodeId, SpkiSha256>,
+    /// Of `approved`, the members this node approved as routers (P9-004 T6a). Carried as the
+    /// router flag of this host's vouch for each.
+    pub routers: BTreeSet<NodeId>,
+    /// The members this node revoked: never admitted or counted as routers through any vouch.
+    pub revoked: BTreeSet<NodeId>,
 }
 
 #[derive(Debug, Default)]
@@ -81,8 +86,10 @@ struct State {
     vouches: VouchStore,
     signed_reports: BTreeMap<NodeId, (SignedLinkState, u64)>,
     signed_vouches: BTreeMap<(NodeId, NodeId), (SignedMemberVouch, u64)>,
-    /// This node's session peers and their verified keys: its local approvals for vouch chains.
+    /// This node's own approvals, with their pinned keys and router flags: the vouch-chain roots.
     approvals: BTreeMap<NodeId, LocalApproval>,
+    /// This node's revocations, as of its last refresh.
+    revoked: BTreeSet<NodeId>,
     last_sequence: u64,
     refreshed_at_ms: Option<u64>,
     /// Per sending peer: the start of its current window and the frames counted in it.
@@ -156,11 +163,12 @@ impl TopologyExchange {
                     *peer,
                     LocalApproval {
                         key: *key.as_bytes(),
-                        router: false,
+                        router: local.routers.contains(peer),
                     },
                 )
             })
             .collect();
+        state.revoked = local.revoked.clone();
         let refresh_ms = RECORD_REFRESH.as_millis() as u64;
         if state
             .refreshed_at_ms
@@ -236,7 +244,7 @@ impl TopologyExchange {
                     member_key: key.to_canonical_hex(),
                     sequence,
                     expires_in_seconds: RECORD_LIFETIME_SECONDS,
-                    router: false,
+                    router: local.routers.contains(member),
                     withdrawn: false,
                 };
                 let record = sign_record(body, signer)?;
@@ -318,12 +326,10 @@ impl TopologyExchange {
             if signer == from {
                 return Some(from_key);
             }
-            let admission = state.vouches.admission(
-                signer,
-                &state.approvals,
-                &std::collections::BTreeSet::new(),
-                now_ms,
-            )?;
+            let admission =
+                state
+                    .vouches
+                    .admission(signer, &state.approvals, &state.revoked, now_ms)?;
             SpkiSha256::from_verified_certificate_digest(admission.key).ok()
         };
         let expires_at = now_ms + u64::from(RECORD_LIFETIME_SECONDS) * 1_000;
@@ -375,8 +381,9 @@ impl TopologyExchange {
     }
 
     /// The plan this node computes from the verified records it holds (P9-004 T5c), for
-    /// diagnostics. `None` when it holds none. No router is approved yet, so no uplink is planned
-    /// and separate stars show as separate partitions.
+    /// diagnostics. `None` when it holds none. Uplinks are planned only through routers: members
+    /// whose admission here, by this node's own approval or a vouch chain from it, carries the
+    /// router flag (T6a).
     pub fn proposed(&self, now_ms: u64) -> Option<DiagnosticProposedTopology> {
         let mut state = self.lock()?;
         Self::expire(&mut state, now_ms);
@@ -398,6 +405,20 @@ impl TopologyExchange {
             digest.update((body.len() as u64).to_be_bytes());
             digest.update(&body);
         }
+        // Router approvals are inputs too: the plan depends on them.
+        let routers: BTreeSet<NodeId> = reports
+            .iter()
+            .map(|report| report.origin)
+            .filter(|origin| {
+                state
+                    .vouches
+                    .router_approved(*origin, &state.approvals, &state.revoked, now_ms)
+            })
+            .collect();
+        digest.update(b"routers\0");
+        for router in &routers {
+            digest.update(router.as_bytes());
+        }
         let inputs_digest = digest
             .finalize()
             .iter()
@@ -408,8 +429,9 @@ impl TopologyExchange {
             hub: link.hub,
             client: link.client,
         };
-        let plan = build_policy_inputs(&reports)
-            .and_then(|inputs| connect_nap_stars(&inputs, &BTreeSet::new()));
+        let plan =
+            build_policy_inputs(&reports).and_then(|inputs| connect_nap_stars(&inputs, &routers));
+        let routers: Vec<NodeId> = routers.into_iter().collect();
         Some(match plan {
             Ok(plan) => DiagnosticProposedTopology {
                 inputs_digest,
@@ -427,6 +449,7 @@ impl TopologyExchange {
                     })
                     .collect(),
                 uplinks: plan.uplinks.iter().map(link).collect(),
+                routers,
                 unserved: plan.selection.unserved.into_iter().collect(),
                 partitions: plan
                     .partitions
@@ -441,6 +464,7 @@ impl TopologyExchange {
                 hubs: Vec::new(),
                 links: Vec::new(),
                 uplinks: Vec::new(),
+                routers,
                 unserved: Vec::new(),
                 partitions: Vec::new(),
                 plan_error: Some(error.message().to_owned()),
@@ -491,6 +515,7 @@ impl TopologyExchange {
             return BTreeMap::new();
         }
         Self::expire(&mut state, now_ms);
+        let revoked: BTreeSet<NodeId> = revoked.union(&state.revoked).copied().collect();
         state
             .vouches
             .members()
@@ -500,7 +525,7 @@ impl TopologyExchange {
                 let admission =
                     state
                         .vouches
-                        .admission(member, &state.approvals, revoked, now_ms)?;
+                        .admission(member, &state.approvals, &revoked, now_ms)?;
                 // Chain zero is this node's own approval, which the direct path handles.
                 if admission.chain == 0 {
                     return None;
@@ -646,6 +671,8 @@ mod tests {
                 uplink: uplink.map(Node::id),
                 peers: peers.iter().map(|peer| (peer.id(), peer.key())).collect(),
                 approved: peers.iter().map(|peer| (peer.id(), peer.key())).collect(),
+                routers: Default::default(),
+                revoked: Default::default(),
             };
             let signer = ControlRecordSigner::new(&self.identity).unwrap();
             self.exchange.refresh(&local, &signer, now).unwrap();
@@ -797,6 +824,8 @@ mod tests {
             uplink: Some(hub1.id()),
             peers: [(hub1.id(), hub1.key()), (client.id(), client.key())].into(),
             approved: [(hub1.id(), hub1.key())].into(),
+            routers: Default::default(),
+            revoked: Default::default(),
         };
         let signer = ControlRecordSigner::new(&hub2.identity).unwrap();
         hub2.exchange.refresh(&local, &signer, now).unwrap();
@@ -825,6 +854,84 @@ mod tests {
                 .vouched_members_at(network(), &BTreeSet::new(), now + 20_100)
                 .is_empty()
         );
+    }
+
+    /// P9-004 T6a: two hubs, each with a client, that approved each other as routers. Each
+    /// computes the same plan, joined by one uplink, with the same digest. When one withdraws its
+    /// approval, the next refresh carries that, and both plans split into two partitions.
+    #[test]
+    fn mutual_router_approval_joins_two_stars_and_withdrawal_splits_them() {
+        let (hub1, hub2, a, b) = (Node::new(1), Node::new(2), Node::new(3), Node::new(4));
+        let router_caps = || NodeCapabilities {
+            routing: Some(Sourced::new(true, CapabilitySource::Configured)),
+            ..caps(true)
+        };
+        let local = |node: &Node, peers: &[&Node], routers: &[&Node]| LocalTopology {
+            network: network(),
+            node: node.id(),
+            capabilities: router_caps(),
+            hosted: Some(prefix()),
+            uplink: None,
+            peers: peers.iter().map(|peer| (peer.id(), peer.key())).collect(),
+            approved: peers.iter().map(|peer| (peer.id(), peer.key())).collect(),
+            routers: routers.iter().map(|router| router.id()).collect(),
+            revoked: BTreeSet::new(),
+        };
+        let exchange_all = |now: u64, hub1_routers: &[&Node]| {
+            let sign = |node: &Node, local: &LocalTopology| {
+                let signer = ControlRecordSigner::new(&node.identity).unwrap();
+                node.exchange.refresh(local, &signer, now).unwrap();
+            };
+            sign(&hub1, &local(&hub1, &[&hub2, &a], hub1_routers));
+            sign(&hub2, &local(&hub2, &[&hub1, &b], &[&hub1]));
+            a.refresh(false, Some(&hub1), &[&hub1], now);
+            b.refresh(false, Some(&hub2), &[&hub2], now);
+            a.offer(&hub1, now + 1);
+            b.offer(&hub2, now + 1);
+            // Twice across the uplink session, so relayed records settle both ways.
+            for step in [2, 3] {
+                hub1.offer(&hub2, now + step);
+                hub2.offer(&hub1, now + step);
+            }
+            hub1.offer(&a, now + 4);
+            hub2.offer(&b, now + 4);
+        };
+        exchange_all(1_000, &[&hub2]);
+        let plans: Vec<_> = [&hub1, &hub2, &a, &b]
+            .iter()
+            .map(|node| node.exchange.proposed(1_100).unwrap())
+            .collect();
+        assert_eq!(plans[0], plans[1]);
+        let plan = &plans[0];
+        assert_eq!(plan.plan_error, None);
+        assert_eq!(plan.routers, vec![hub1.id(), hub2.id()]);
+        assert_eq!(plan.uplinks.len(), 1, "{plan:?}");
+        assert_eq!(plan.partitions.len(), 1, "{plan:?}");
+        assert!(plan.unserved.is_empty());
+        // Client A approved only hub 1. It confirms hub 2 as a router (hub 1 approved it), but
+        // not hub 1: that flag comes from hub 2, which A admits only through hub 1, and a member
+        // can never be made a router through itself. A client acts only on its own link, which
+        // is the same in every view; the hubs, which would carry the uplink, agree.
+        assert_eq!(plans[2].routers, vec![hub2.id()]);
+        assert!(plans[2].uplinks.is_empty());
+        assert_eq!(
+            plans[2]
+                .links
+                .iter()
+                .find(|link| link.client == a.id())
+                .unwrap()
+                .hub,
+            hub1.id()
+        );
+
+        // Hub 1 withdraws hub 2's router approval: no uplink, two partitions, a new digest.
+        exchange_all(21_000, &[]);
+        let split = hub2.exchange.proposed(21_100).unwrap();
+        assert_eq!(split.routers, vec![hub1.id()]);
+        assert!(split.uplinks.is_empty());
+        assert_eq!(split.partitions.len(), 2);
+        assert_ne!(split.inputs_digest, plan.inputs_digest);
+        assert_eq!(split, hub1.exchange.proposed(21_100).unwrap());
     }
 
     #[test]

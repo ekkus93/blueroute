@@ -176,6 +176,25 @@ pub(super) fn run(args: &[String]) -> i32 {
             Response::Ack => Ok(mutation_ack(json, "Peer key enrolled")),
             _ => Err("daemon returned an unexpected enrollment response".into()),
         }),
+        Operation::SetRouterApproval {
+            node,
+            approved,
+            json,
+        } => futures_lite::future::block_on(
+            client.request(&Command::SetRouterApproval { node, approved }),
+        )
+        .map_err(CliFailure::from)
+        .and_then(|response| match response {
+            Response::Ack => Ok(mutation_ack(
+                json,
+                if approved {
+                    "Router approved"
+                } else {
+                    "Router approval withdrawn"
+                },
+            )),
+            _ => Err("daemon returned an unexpected router approval response".into()),
+        }),
         Operation::SetJoinHost {
             network,
             node,

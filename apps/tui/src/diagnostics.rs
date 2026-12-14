@@ -462,6 +462,7 @@ mod tests {
             hubs: vec![hub],
             links: vec![blueroute_protocol::DiagnosticPlannedLink { hub, client }],
             uplinks: Vec::new(),
+            routers: Vec::new(),
             unserved: Vec::new(),
             partitions: vec![vec![hub, client]],
             plan_error: None,

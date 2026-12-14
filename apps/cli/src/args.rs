@@ -109,6 +109,15 @@ enum PeerCommand {
     Forget {
         node: String,
     },
+    /// Experimental (multi-hub, `experimental-join` builds only): approve a member whose key
+    /// you pinned as a router, a hub that may link two stars. Carried to the whole network.
+    ApproveRouter {
+        node: String,
+    },
+    /// Experimental: withdraw a router approval.
+    RevokeRouter {
+        node: String,
+    },
     /// Record the one host you confirmed out of band (compare its fingerprint on the host with
     /// `blueroute peer local-key`). This does not join a network or grant membership.
     SetJoinHost {
@@ -179,6 +188,11 @@ pub(super) enum Operation {
     },
     ForgetPeer {
         node: NodeId,
+        json: bool,
+    },
+    SetRouterApproval {
+        node: NodeId,
+        approved: bool,
         json: bool,
     },
     SetJoinHost {
@@ -374,6 +388,20 @@ pub(super) fn parse(args: &[String]) -> Result<Operation, String> {
             node: parse_node_id(&node).map_err(str::to_owned)?,
             json,
         },
+        Some(CliCommand::Peer {
+            command: PeerCommand::ApproveRouter { node },
+        }) => Operation::SetRouterApproval {
+            node: parse_node_id(&node).map_err(str::to_owned)?,
+            approved: true,
+            json,
+        },
+        Some(CliCommand::Peer {
+            command: PeerCommand::RevokeRouter { node },
+        }) => Operation::SetRouterApproval {
+            node: parse_node_id(&node).map_err(str::to_owned)?,
+            approved: false,
+            json,
+        },
         Some(CliCommand::Discover {
             command: DiscoverCommand::Start,
         }) => Operation::StartDiscovery { json },
@@ -488,6 +516,28 @@ mod tests {
                 json: false,
             })
         );
+        assert_eq!(
+            parse(&args(&["peer", "approve-router", &host_node.to_string()])),
+            Ok(Operation::SetRouterApproval {
+                node: host_node,
+                approved: true,
+                json: false,
+            })
+        );
+        assert_eq!(
+            parse(&args(&[
+                "--json",
+                "peer",
+                "revoke-router",
+                &host_node.to_string()
+            ])),
+            Ok(Operation::SetRouterApproval {
+                node: host_node,
+                approved: false,
+                json: true,
+            })
+        );
+        assert!(parse(&args(&["peer", "approve-router", "not-a-node"])).is_err());
         assert!(
             parse(&args(&[
                 "peer",

@@ -386,6 +386,46 @@ impl VouchStore {
     /// and never vouches. Among admitting chains the shortest wins, then the one that grants
     /// router approval, then the smallest voucher. Two chains naming different keys for the member
     /// refuse it: the vouches disagree, and admission fails closed.
+    /// Whether `member` is a router (P9-004 answer 4: an approving host's router approval is
+    /// carried network-wide). Its own admission must hold, and either carry the router flag
+    /// (this node's own approval, or the vouch that admitted it) or some other unexpired vouch
+    /// for the same key must carry it, from a voucher admitted within the chain bound and not
+    /// only through the member itself.
+    pub fn router_approved(
+        &self,
+        member: NodeId,
+        local: &BTreeMap<NodeId, LocalApproval>,
+        revoked: &BTreeSet<NodeId>,
+        now_ms: u64,
+    ) -> bool {
+        let Some(admitted) = self.admission(member, local, revoked, now_ms) else {
+            return false;
+        };
+        if admitted.router {
+            return true;
+        }
+        self.vouches.values().any(|vouch| {
+            vouch.member == member
+                && vouch.router
+                && !vouch.withdrawn
+                && vouch.expires_at_ms > now_ms
+                && vouch.member_key == admitted.key
+                && self
+                    .admission_within(
+                        vouch.voucher,
+                        local,
+                        revoked,
+                        now_ms,
+                        MAX_VOUCH_CHAIN - 1,
+                        // A voucher admitted only through the member cannot make it a router:
+                        // otherwise a member could vouch for a second key it holds and have
+                        // that key approve it.
+                        &mut vec![member],
+                    )
+                    .is_some_and(|voucher| voucher.key == vouch.voucher_key)
+        })
+    }
+
     /// Every member some held vouch names (current, expired-but-unswept or withdrawn): the
     /// candidates to try [`Self::admission`] on.
     pub fn members(&self) -> BTreeSet<NodeId> {
@@ -788,5 +828,53 @@ mod tests {
         let none = BTreeSet::new();
         assert!(store.admission(node(2), &local, &none, 0).unwrap().router);
         assert!(!store.admission(node(3), &local, &none, 0).unwrap().router);
+    }
+
+    /// P9-004 answer 4: a router approval is carried network-wide. A member this node approved
+    /// itself (without the flag) is still a router when an admitted voucher's vouch for the same
+    /// key carries it; a revoked or wrong-key voucher, a withdrawn vouch or a different member
+    /// key does not make it one.
+    #[test]
+    fn a_router_flag_from_any_admitted_voucher_counts() {
+        let none = BTreeSet::new();
+        // This node approved 1 and 2 itself, neither as a router. 2 approves 1 as a router.
+        let local = BTreeMap::from([(node(1), approval(1, false)), (node(2), approval(2, false))]);
+        let mut store = VouchStore::default();
+        assert!(!store.router_approved(node(1), &local, &none, 0));
+        let mut flag = vouch(2, 1, 1);
+        flag.router = true;
+        store.accept(flag.clone(), 0).unwrap();
+        assert!(store.router_approved(node(1), &local, &none, 0));
+        assert!(!store.router_approved(node(2), &local, &none, 0));
+        // Revoking the voucher, or the member, ends it.
+        assert!(!store.router_approved(node(1), &local, &BTreeSet::from([node(2)]), 0));
+        assert!(!store.router_approved(node(1), &local, &BTreeSet::from([node(1)]), 0));
+        // A vouch for another key than the one this node admitted does not count.
+        let mut other = VouchStore::default();
+        let mut wrong_key = flag.clone();
+        wrong_key.member_key = [9; 32];
+        other.accept(wrong_key, 0).unwrap();
+        assert!(!other.router_approved(node(1), &local, &none, 0));
+        // Nor does a vouch from a voucher this node does not admit.
+        let mut stranger = VouchStore::default();
+        let mut from_stranger = vouch(7, 1, 1);
+        from_stranger.router = true;
+        stranger.accept(from_stranger, 0).unwrap();
+        assert!(!stranger.router_approved(node(1), &local, &none, 0));
+        // Self-promotion: 1 vouches for a key 8 it holds, and 8 approves 1 as a router. 8 is
+        // admitted only through 1, so it cannot make 1 a router.
+        let mut promoted = VouchStore::default();
+        promoted.accept(vouch(1, 8, 1), 0).unwrap();
+        let mut by_own_key = vouch(8, 1, 1);
+        by_own_key.router = true;
+        promoted.accept(by_own_key, 0).unwrap();
+        assert!(promoted.admission(node(8), &local, &none, 0).is_some());
+        assert!(!promoted.router_approved(node(1), &local, &none, 0));
+        // A withdrawal replaces the flag.
+        let mut withdrawn = flag;
+        withdrawn.sequence = 2;
+        withdrawn.withdrawn = true;
+        store.accept(withdrawn, 1).unwrap();
+        assert!(!store.router_approved(node(1), &local, &none, 1));
     }
 }

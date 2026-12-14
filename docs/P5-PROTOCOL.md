@@ -9,7 +9,7 @@ The v1 local service uses:
 - service: `org.blueroute.Service1`
 - object: `/org/blueroute/Service1`
 - interface: `org.blueroute.Service1`
-- current semantic API version: `1.12`
+- current semantic API version: `1.13`
 
 Major versions are incompatible. Minor versions are additive. A client may use a server with the same major version when the client's minor version is less than or equal to the server's minor version. P5-005 is responsible for enforcing this negotiation before normal commands are sent.
 
@@ -85,6 +85,18 @@ from the same facts), the record origins (`reporting`), the chosen `hubs`, the p
 could be computed. It is a proposal only: nothing acts on it. No router is approved yet, so
 `uplinks` is empty and separate stars show as separate partitions. The field is absent when no
 verified record is held. An older client ignores it. A 1.11 server rejects a 1.12 client at
+version negotiation.
+
+API 1.13 adds `SetRouterApproval { node, approved }` behind `org.blueroute.modify` (P9-004 T6a,
+CLI `blueroute peer approve-router` and `peer revoke-router`). It approves a member this node
+approved and pinned itself as a router, a hub that may carry an uplink between stars, or
+withdraws the approval. The approval is carried network-wide as the router flag of this host's
+vouch for the member. Only `experimental-join` builds started with topology records accept it;
+every other build refuses it with `CapabilityUnavailable`. A member that is not approved and
+pinned here is refused with `AuthenticationFailed`, and `ForgetPeer` clears a router approval
+together with the member. It also adds `routers` to `proposed_topology`: the reporting members
+this node holds a router approval for. A member never becomes a router only through a voucher
+it admitted itself. An older client ignores the field. A 1.12 server rejects a 1.13 client at
 version negotiation.
 
 ## Payload encoding

@@ -188,6 +188,9 @@ fn cli_exit_statuses_propagate_typed_broker_failures() -> Result<(), Box<dyn std
                 Some("enroll_peer_key") => Err(fdo::Error::AccessDenied(
                     "mock PolicyKit authorization denied".into(),
                 )),
+                Some("set_router_approval") => Err(fdo::Error::AccessDenied(
+                    "mock PolicyKit authorization denied".into(),
+                )),
                 Some("retry_client_reconnect") => Err(fdo::Error::AccessDenied(
                     "mock PolicyKit authorization denied".into(),
                 )),
@@ -226,6 +229,7 @@ fn cli_exit_statuses_propagate_typed_broker_failures() -> Result<(), Box<dyn std
             (vec!["network", "list"], 1),
             (vec!["network", "reconnect"], 4),
             (vec!["peer", "enroll", peer.as_str(), key.as_str()], 4),
+            (vec!["peer", "approve-router", peer.as_str()], 4),
             (vec!["network", "leave"], 6),
             (vec!["peer", "forget", peer.as_str()], 1),
             (vec!["discover", "start"], 1),

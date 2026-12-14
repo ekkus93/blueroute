@@ -2405,6 +2405,20 @@ A/B clients -> hub 1 -> hub 2 -> C/D clients
 
 Not yet: a client accepting a hub it did not pin because of a vouch (the outbound side), which T6 needs.
 
+**T6 split (2026-12-14):** T6a router approval; T6b the per-node operator (pure, D4/D5 with the rebuild gate); T6c the outbound side of vouches and plan-scoped hub admission; T6d the executor on real backends behind its own switch, tested against stand-ins. T7 is routes, forwarding and hardware. Router approval comes first because D3 and D9 allow uplinks only through approved routers, and none could exist before.
+
+**T6a, router approval (software, 2026-12-14, API 1.13, switched off):**
+- `SetRouterApproval { node, approved }` is PolicyKit-gated (CLI `peer approve-router` / `peer revoke-router`). It is accepted only in `experimental-join` builds with topology records, and refused elsewhere with `CapabilityUnavailable`.
+- It applies only to a member this node approved and pinned itself. Approvals are stored in `router-approvals-v1` beside the key pins, and ForgetPeer clears them.
+- The host signs the approval as the router flag on its vouch for the member. Planning passes `connect_nap_stars` the members whose admission carries a router approval (`VouchStore::router_approved`): this node's own, or an admitted voucher's flag for the same key. A voucher admitted only through the member never counts (the self-promotion test). Routers are part of the inputs digest and appear as `routers` in `proposed_topology`.
+- Relayed records are now checked against this node's revocations too.
+- Tests:
+  - two hubs that approved each other as routers compute the same plan, joined by one uplink, and split into two partitions when either withdraws;
+  - a client confirms only the routers its own host approved;
+  - the trust layer refuses approval without the feature or a pin, honours withdrawal, and ForgetPeer clears it;
+  - CLI parsing and the exit-status contract;
+  - the authorization and D-Bus service integration tests still pass.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

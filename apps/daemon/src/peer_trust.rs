@@ -39,6 +39,19 @@ pub trait PeerTrustOperations: Send + Sync {
             ))
         })
     }
+
+    /// Approve (or withdraw) `node` as a router (P9-004 T6a). Off unless vouched admission is.
+    fn set_router_approval(&self, node: NodeId, approved: bool) -> PeerTrustFuture<'_, ()> {
+        let _ = (node, approved);
+        Box::pin(async { Err(router_approval_unavailable()) })
+    }
+}
+
+fn router_approval_unavailable() -> CoreError {
+    CoreError::new(
+        ErrorKind::CapabilityUnavailable,
+        "router approval needs an experimental-join build with topology records enabled",
+    )
 }
 
 pub struct DurablePeerTrustOperations {
@@ -114,6 +127,39 @@ impl DurablePeerTrustOperations {
         self.record_revocations = true;
         self.vouched = Some(vouched);
         self
+    }
+
+    /// The members of `network` this node approved as routers, among those it still approves
+    /// and pins itself (P9-004 T6a).
+    pub fn router_approvals(
+        &self,
+        network: NetworkId,
+    ) -> Result<std::collections::BTreeSet<NodeId>, CoreError> {
+        let approved: std::collections::BTreeSet<NodeId> = self
+            .approved_control_pins(network)?
+            .iter()
+            .map(PinnedControlTlsPeer::node)
+            .collect();
+        let Some(store) = &self.pin_store else {
+            return Ok(std::collections::BTreeSet::new());
+        };
+        let _guard = self.lock_state()?;
+        Ok(store
+            .load_router_approvals()?
+            .into_iter()
+            .filter_map(|(router_network, node)| {
+                (router_network == network && approved.contains(&node)).then_some(node)
+            })
+            .collect())
+    }
+
+    /// The members this node revoked in `network`, for the topology exchange (P9-004 T6a).
+    pub fn revocations(
+        &self,
+        network: NetworkId,
+    ) -> Result<std::collections::BTreeSet<NodeId>, CoreError> {
+        let _guard = self.lock_state()?;
+        self.revoked_in(network)
     }
 
     /// The members this node revoked in `network`.
@@ -503,6 +549,44 @@ impl PeerTrustOperations for DurablePeerTrustOperations {
         })
     }
 
+    fn set_router_approval(&self, node: NodeId, approved: bool) -> PeerTrustFuture<'_, ()> {
+        Box::pin(async move {
+            require_nonzero_peer_identity(node)?;
+            if self.vouched.is_none() {
+                return Err(router_approval_unavailable());
+            }
+            let pin_store = self
+                .pin_store
+                .as_ref()
+                .ok_or_else(router_approval_unavailable)?;
+            let _guard = self.lock_state()?;
+            let network = current_network(&self.store.load()?)?.ok_or_else(no_current_network)?;
+            let mut routers = pin_store.load_router_approvals()?;
+            let changed = if approved {
+                // Only a member this node approved and pinned itself: a router approval is
+                // carried on this host's own vouch, which covers only its own approvals.
+                self.require_peer_approved(network, node)?;
+                if !pin_store
+                    .load()?
+                    .entries()
+                    .any(|(pin_network, pinned, _)| pin_network == network && pinned == node)
+                {
+                    return Err(CoreError::new(
+                        ErrorKind::AuthenticationFailed,
+                        "a router must be a member whose key this node pinned itself",
+                    ));
+                }
+                routers.insert((network, node))
+            } else {
+                routers.remove(&(network, node))
+            };
+            if changed {
+                pin_store.save_router_approvals(&routers)?;
+            }
+            Ok(())
+        })
+    }
+
     fn forget_peer(&self, node: NodeId) -> PeerTrustFuture<'_, ()> {
         Box::pin(async move {
             require_nonzero_peer_identity(node)?;
@@ -523,6 +607,11 @@ impl PeerTrustOperations for DurablePeerTrustOperations {
                 let mut revoked = pin_store.load_revocations()?;
                 if revoked.insert((network, node)) {
                     pin_store.save_revocations(&revoked)?;
+                }
+                // A forgotten member is no longer a router either.
+                let mut routers = pin_store.load_router_approvals()?;
+                if routers.remove(&(network, node)) {
+                    pin_store.save_router_approvals(&routers)?;
                 }
             }
             // Remove the durable cryptographic pin FIRST, so a failure or
@@ -893,6 +982,63 @@ mod tests {
                     .load_revocations()
                     .unwrap(),
                 std::collections::BTreeSet::from([(network, pinned)])
+            );
+        });
+    }
+
+    /// P9-004 T6a: router approval is refused without vouched admission, and with it only for a
+    /// member this node approved and pinned itself. It can be withdrawn, and ForgetPeer clears
+    /// it with the member.
+    #[test]
+    fn router_approval_needs_the_feature_and_a_pinned_member() {
+        futures_lite::future::block_on(async {
+            let (_temp, root, store) = temp_store("p9-router");
+            let network = NetworkId::from_bytes([0x81; 16]);
+            let pinned = NodeId::from_bytes([0x82; 16]);
+            let trusted_only = NodeId::from_bytes([0x83; 16]);
+            let key = SpkiSha256::from_verified_certificate_digest([0x84; 32]).unwrap();
+            seed_current_network(&store, network);
+            let build = || {
+                DurablePeerTrustOperations::with_peer_pin_store(
+                    NetworkMembershipStore::new(root.join("memberships-v1")),
+                    PeerPinStore::new(root.join("peer-keys")),
+                )
+            };
+            let plain = build();
+            plain.enroll_peer_key(pinned, key).await.unwrap();
+            assert_eq!(
+                plain
+                    .set_router_approval(pinned, true)
+                    .await
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::CapabilityUnavailable
+            );
+            let trust = build()
+                .with_vouched_admission(Arc::new(FixedVouches(std::collections::BTreeMap::new())));
+            trust.trust_peer(trusted_only).await.unwrap();
+            assert!(trust.set_router_approval(trusted_only, true).await.is_err());
+            assert!(
+                trust
+                    .set_router_approval(NodeId::from_bytes([0x85; 16]), true)
+                    .await
+                    .is_err()
+            );
+            trust.set_router_approval(pinned, true).await.unwrap();
+            assert_eq!(
+                trust.router_approvals(network).unwrap(),
+                std::collections::BTreeSet::from([pinned])
+            );
+            trust.set_router_approval(pinned, false).await.unwrap();
+            assert!(trust.router_approvals(network).unwrap().is_empty());
+            trust.set_router_approval(pinned, true).await.unwrap();
+            trust.forget_peer(pinned).await.unwrap();
+            assert!(trust.router_approvals(network).unwrap().is_empty());
+            assert!(
+                PeerPinStore::new(root.join("peer-keys"))
+                    .load_router_approvals()
+                    .unwrap()
+                    .is_empty()
             );
         });
     }
