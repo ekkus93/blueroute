@@ -112,11 +112,13 @@ fn bold(text: impl Into<String>) -> Span<'static> {
     Span::styled(text.into(), Style::new().add_modifier(Modifier::BOLD))
 }
 
-fn device_count(count: u32) -> String {
-    if count == 1 {
-        "1 device".to_owned()
-    } else {
-        format!("{count} devices")
+/// The network's member count, or "not reported" when the daemon gave none: never a guessed zero
+/// (P11-002).
+fn device_count(count: Option<u32>) -> String {
+    match count {
+        Some(1) => "1 device".to_owned(),
+        Some(count) => format!("{count} devices"),
+        None => "devices not reported".to_owned(),
     }
 }
 
@@ -532,29 +534,29 @@ fn device_row(node: &NodeSummary) -> Item {
 
 fn network_page(builder: &mut Builder<'_>, snapshot: &Snapshot) {
     let health = snapshot.status.health;
-    let Some(network) = snapshot.current_network().cloned().or_else(|| {
-        // In a network whose record could not be read: still show it, by ID.
-        snapshot
-            .status
-            .current_network
-            .map(|id| blueroute_protocol::NetworkSummary {
-                id,
-                name: blueroute_core::DisplayName::new(format!("Network {id}"))
-                    .unwrap_or_else(|_| blueroute_core::DisplayName::new("Network").unwrap()),
-                member_count: 0,
+    let Some((name, member_count)) = snapshot
+        .current_network()
+        .map(|network| (network.name.clone(), Some(network.member_count)))
+        .or_else(|| {
+            // In a network whose record could not be read: still show it, by ID, with no count.
+            snapshot.status.current_network.map(|id| {
+                let name = blueroute_core::DisplayName::new(format!("Network {id}"))
+                    .unwrap_or_else(|_| blueroute_core::DisplayName::new("Network").unwrap());
+                (name, None)
             })
-    }) else {
+        })
+    else {
         return not_in_network(builder, snapshot);
     };
 
     let mut chips = badge(health_text(health), health_color(health));
     chips.push(Span::raw("   "));
-    chips.extend(badge(device_count(network.member_count), MUTED));
+    chips.extend(badge(device_count(member_count), MUTED));
     builder.card(
         "Your network",
         vec![
             Item::Text(vec![Span::styled(
-                safe_field(network.name.as_str()),
+                safe_field(name.as_str()),
                 Style::new().add_modifier(Modifier::BOLD).fg(Color::White),
             )]),
             Item::Text(chips),
@@ -969,6 +971,17 @@ mod tests {
                 Target::SeeAllDevices,
             ]
         );
+    }
+
+    #[test]
+    fn a_network_whose_record_cannot_be_read_shows_no_guessed_device_count() {
+        let mut snapshot = hosting();
+        snapshot.networks.clear();
+        let page = build_page(Screen::Network, &ready_view(snapshot), Some(&Target::Leave));
+        let text = plain(&page.lines);
+        assert!(text.contains("● devices not reported"), "{text}");
+        assert!(!text.contains("0 devices"), "{text}");
+        assert!(text.contains("[ Leave this network ]"), "{text}");
     }
 
     #[test]

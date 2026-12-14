@@ -100,7 +100,7 @@ Tasks: 155. Consolidated status agrees for 144 and differs for 11.
 
 | Task | Line | Source state | Text | Finding |
 | --- | --- | --- | --- | --- |
-| [P11-002](#p11-002) | `TODO.md:2591` | [x] | device count (on a host, "Connected devices: N" counts authenticated control sessions f... | Ticked text says 'Connected devices: N' from authenticated sessions, 'not reported' otherwise; current pages.rs shows 'N devices' from NetworkSummary.member_count (durable members, single_star.rs list_networks) and 0 when the record is unreadable |
+| [P11-002](#p11-002) | `TODO.md:2591` | [x] | device count (on a host, "Connected devices: N" counts authenticated control sessions f... | Ticked text says 'Connected devices: N' from authenticated sessions, 'not reported' otherwise; current pages.rs shows 'N devices' from NetworkSummary.member_count (durable members, single_star.rs list_networks) and 0 when the record is unreadable. *Later (2026-12-13): the guessed zero is fixed: an unreadable record now shows "devices not reported" (`apps/tui/src/pages.rs`, with a regression test). The count is the network's member count, as on the desktop.* |
 
 ## Comparison
 
@@ -1438,7 +1438,7 @@ Implement overview/status screen · `TODO.md:2587` · status line: none · conso
 | --- | --- | --- | --- | --- | --- | --- |
 | 2589 | checkbox | 0 | [x] | node/network (version-gated local daemon status). | Met | Network page shows network name and status from version-checked client (apps/tui/src/pages.rs network_page) |
 | 2590 | checkbox | 0 | [x] | overall health (explicitly labeled local-only). | Met | Coloured health badge; 'has not reported its health yet' fallback (pages.rs:154) |
-| 2591 | checkbox | 0 | [x] | device count (on a host, "Connected devices: N" counts authenticated control sessions f... | Contradicted | Ticked text says 'Connected devices: N' from authenticated sessions, 'not reported' otherwise; current pages.rs shows 'N devices' from NetworkSummary.member_count (durable members, single_star.rs list_networks) and 0 when the record is unreadable |
+| 2591 | checkbox | 0 | [x] | device count (on a host, "Connected devices: N" counts authenticated control sessions f... | Contradicted | Ticked text says 'Connected devices: N' from authenticated sessions, 'not reported' otherwise; current pages.rs shows 'N devices' from NetworkSummary.member_count (durable members, single_star.rs list_networks) and 0 when the record is unreadable. *Later (2026-12-13): the guessed zero is fixed: an unreadable record now shows "devices not reported" (`apps/tui/src/pages.rs`, with a regression test). The count is the network's member count, as on the desktop.* |
 | 2592 | checkbox | 0 | [x] | concise capability warnings (local adapter/host/client reported/unknown). | Met | Readiness list from shared platform_check and capability sources in pages.rs/diagnostics.rs |
 | 2593 | checkbox | 0 | [x] | Internet placeholder hidden until implemented (the overview no longer mentions Internet... | Met | No Internet sharing text; asserted in apps/tui/src/diagnostics.rs:294 |
 | 2597 | acceptance | 0 | — | Friendly default wording. | Met | Plain wording matching desktop (TODO.md:2606); renderer tests; maintainer-driven rewrite 2026-12-11 |

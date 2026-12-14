@@ -2598,7 +2598,7 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 
 - [x] node/network (version-gated local daemon status).
 - [x] overall health (explicitly labeled local-only).
-- [x] device count (on a host, "Connected devices: N" counts authenticated control sessions from API 1.4 diagnostics; "not reported" otherwise, never a guessed zero; 2026-11-12).
+- [x] device count (on a host, "Connected devices: N" counts authenticated control sessions from API 1.4 diagnostics; "not reported" otherwise, never a guessed zero; 2026-11-12). *(2026-12-13: since the 2026-12-11 rebuild to match the desktop, the TUI shows "N devices", the network's member count (this computer and the approved members), not authenticated sessions. When the network record cannot be read it shows "devices not reported"; it showed a guessed 0 until this fix, which has a regression test.)*
 - [x] concise capability warnings (local adapter/host/client reported/unknown).
 - [x] Internet placeholder hidden until implemented (the overview no longer mentions Internet sharing at all; a test asserts it; 2026-11-12).
 

@@ -1106,7 +1106,7 @@ from authenticated control sessions, and "not reported", never a guessed zero, o
 rebuilt TUI shows "N devices" from `NetworkSummary.member_count`, which counts durable member
 records (`single_star.rs` `list_networks`). When the network record cannot be read, it shows 0
 (`apps/tui/src/pages.rs`, the fallback summary). The box stays as it is; the gap is owned by
-P11-002. Restoring "not reported" is a front-end change outside this backlog.
+P11-002. Restoring "not reported" is a front-end change outside this backlog. *Later (2026-12-13): the guessed zero is fixed: an unreadable record now shows "devices not reported" (`apps/tui/src/pages.rs`, with a regression test). The count is the network's member count, as on the desktop.*
 
 **Status differences** (applied to the consolidated summary in CCR-R3-05):
 
@@ -1248,7 +1248,7 @@ text (CCR-R2-02/03).
 - The BR-05 boxes. The ADR and support summaries of December join evidence, and the installed
   authorization cases, are still open (CCR-R3-04 section 6).
 - The P11-002 contradiction. It is a front-end change outside this backlog, and its owner is
-  P11-002.
+  P11-002. *Later (2026-12-13): fixed at the maintainer's request.*
 
 **Checks.** The local link and anchor check, Markdown table cell counts, and the privacy grep over
 the diff and over all of `docs/` passed.
