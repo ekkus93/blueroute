@@ -42,7 +42,7 @@ or acceptance item.
 | CCR-R2 | Public outcomes accurately distinguish closure and notification | CCF-BASE; final transaction outcome vocabulary | [x] |
 | CCR-R3 | Current registers and complete comparison evidence agree | CCF-BASE; final CCR-R1/R2 behavior for closeout | [x] |
 | CCF-INTEGRATION | Actual service/store/client/older-reader boundaries verified | Relevant CCR-R1/R2 implementation | [x] |
-| CCF-VALIDATE | Exact candidate software and isolated package qualification | CCR-R1/R2, CCF-INTEGRATION and current docs | [ ] |
+| CCF-VALIDATE | Exact candidate software and isolated package qualification | CCR-R1/R2, CCF-INTEGRATION and current docs | [-] |
 | CCF-CLOSEOUT | Findings, requirements and original gates reconciled | All applicable work and scoped evidence | [ ] |
 
 Start with CCF-BASE. CCR-R1 begins with its transaction/state table; do not treat a reordered
@@ -182,7 +182,7 @@ checking a marker. Current lifecycle/security regressions remain green.
 
 ## CCF-VALIDATE — Qualify the combined implementation candidate
 
-- [ ] **CCF-VALIDATE-01** Run pinned Rust formatting, locked workspace check, strict all-target
+- [x] **CCF-VALIDATE-01** Run pinned Rust formatting, locked workspace check, strict all-target
   Clippy, workspace tests and experimental-join Clippy/tests. Confirm default builds and package
   commands do not enable experimental join or sharing.
 - [ ] **CCF-VALIDATE-02** Run every current/new private-broker suite, socket tooling and pinned
@@ -309,7 +309,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
 | CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)); closure contract aligned across the C-02 design, SPEC summary, threat model, TODO and remediation notes and the user guide, with dated amendments; the 11 consolidated status differences, the BR-04 boxes and the handed-on stale wording applied (CCR-R3-05, [journal](#ccr-r3-05-closure-contract-and-summaries-aligned-2026-12-13)); comparison evidence and the baseline/candidate map stored, and a kept documentation check (`tools/doc-check`) run by `cargo test --workspace` (CCR-R3-06, [journal](#ccr-r3-06-stored-evidence-and-a-repeatable-documentation-check-2026-12-13)); earlier C-02, C-03 and CCR-CLOSEOUT acceptance re-evaluated, with current verdicts and owners and the earlier records kept (CCR-R3-07, [journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) | Document checks; `blueroute-doc-check` (9 unit tests with failing cases, repository test: 164 files, 0 findings) | No new observation; existing installed and rig records compared | None for CCR-R3. Criteria it found open are owned elsewhere: CCF-INTEGRATION-01/02, CCF-CLOSEOUT, BR-05 with P5-007, P17-003 and P11-002 ([journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) |
 | CCF-INTEGRATION | Authorized leave over a private broker into a real client with early and later faults; defect found and fixed: outcome U was shown as Healthy with nothing pending (CCF-INTEGRATION-01, 2026-12-13, [journal](#ccf-integration-01-leave-faults-over-a-private-broker-2026-12-13)); earlier readers' restore and removal over every durable state, with the file formats fixed byte for byte (CCF-INTEGRATION-02, [journal](#ccf-integration-02-earlier-readers-file-formats-and-removal-2026-12-13)); restored-defect checks for CCR-R1, CCR-R2 and the original C-01/C-02 defects, with the retained guarantees rechecked and two gaps closed by new tests (CCF-INTEGRATION-03, [journal](#ccf-integration-03-restored-defects-and-retained-guarantees-2026-12-13)); every ignored test tied to a CI line by the repository check, with isolation, older revisions and commands documented (CCF-INTEGRATION-04, [journal](#ccf-integration-04-ci-invocations-and-the-ignored-test-check-2026-12-13)) | `ccf_integration_early_and_late_leave_faults_over_dbus_into_a_real_client` and `an_unconfirmed_commit_that_landed_is_shown_as_closing_until_the_tick_finishes_it` both fail without the fix; the removal matrix and golden-byte tests fail on a weakened proof rule and a changed format; 18 restored defects, each failing its regressions for the original cause; the ignored-test check fails on a stale CI name, a missing private bus, a removed step and a suite run without `--ignored` | Software only; private bus in CI; simulated older readers, no installed downgrade; parent accepted on software evidence | None for this parent; candidate qualification and installed downgrade are CCF-VALIDATE |
-| CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
+| CCF-VALIDATE | Candidate `35ee188` (CCF-VALIDATE-01, 2026-12-13, [journal](#ccf-validate-01-rust-checks-and-the-default-feature-set-2026-12-13)) | Pending | Rust checks with and without `experimental-join` passed: 1180 workspace tests and 538 daemon tests with the feature, none failed; no default or package build enables join, and sharing stays rejected (CCF-VALIDATE-01) | CCF-VALIDATE-02 through -04 and parent acceptance |
 | CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
 
 For each journal entry record date, full source SHA/dirty state, finding/task/requirement IDs,
@@ -1677,3 +1677,60 @@ Candidate validation and the installed and physical gates remain with CCF-VALIDA
 
 **Checks.** The local suite of 33 steps passed: formatting, locked check, strict clippy, workspace
 tests with the new rule and its unit tests, and every private-bus suite in `CLAUDE.md`.
+
+### CCF-VALIDATE-01: Rust checks and the default feature set (2026-12-13)
+
+**Candidate.** `35ee188ab0505dc838332fb3accd90ac5c3a8fee`, a clean tree before and after (only the
+local agent files that are never committed are untracked). Rust 1.95.0
+(`rustc 1.95.0 (59807616e 2026-04-14)`, `cargo 1.95.0 (f2d3ce0bd 2026-03-21)`) from
+`rust-toolchain.toml`. Requirement CF-VERIFY-02.
+
+**Results.**
+
+| Command | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Passed |
+| `cargo check --workspace --locked` | Passed; rerun after `cargo clean` of all 10 workspace packages, all 10 checked again, no warning |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed; rerun the same way from clean, all 10 packages, no warning |
+| `cargo clippy -p blueroute-daemon --all-targets --features experimental-join --locked -- -D warnings` | Passed; rerun from clean, no warning |
+| `cargo test --workspace --locked` | Passed: 75 test binaries and doc-test runs, 1180 passed, 0 failed, 131 ignored (the private-broker tests, which are CCF-VALIDATE-02) |
+| `cargo test -p blueroute-daemon --features experimental-join --locked` | Passed: 21 runs, 538 passed, 0 failed, 22 ignored |
+
+The first check and clippy runs reused Cargo's results for the same source and took about a
+second each. That is why they were repeated from a clean build of the workspace packages; the
+reruns took 13, 25 and 23 seconds and recompiled every workspace package.
+
+**Experimental join is never on by default.**
+- It is one Cargo feature, `experimental-join` in `apps/daemon/Cargo.toml`. That table declares
+  no `default`, which `join_network::tests::default_builds_cannot_open_the_join_gate` asserts
+  and which passed in the default run. Under the feature that test is compiled out, as expected.
+- Cargo's per-unit feature report (`cargo check --message-format=json`) shows no workspace unit
+  built with `experimental-join` for any of:
+  - the default workspace (14 units);
+  - the core package build command, `-p blueroute-daemon -p blueroute -p blueroute-tui`;
+  - the desktop package build command, `-p blueroute-desktop-app --features custom-protocol`,
+    whose only feature is `custom-protocol`, the embedded frontend.
+- Positive control: with `--features experimental-join`, both the daemon library and its binary
+  report the feature.
+- `build-package.sh` passes no other feature. `.github/workflows/ci.yml` never names
+  `experimental-join`.
+- Feature resolution does not depend on the profile, so this holds for the package's
+  `--release` builds.
+- An experimental build also says so in its diagnostics version (`+experimental-join`) and logs
+  `experimental_join_enabled` at start.
+
+**Internet sharing stays off.** It has no Cargo feature. It is rejected at three layers, each
+held by a test:
+- Configuration refuses `sharing_enabled`:
+  `config::tests::internet_sharing_cannot_be_enabled_before_gateway_phase`.
+- The daemon answers the reserved `SetInternetSharing` command with `NotSupported`, after its
+  PolicyKit check: the `authorization` private-bus test, run in CCF-VALIDATE-02.
+- The desktop bridge never offers it: `frontend_wire_shapes_are_stable_and_expose_no_internet_sharing`.
+  The platform check reports it disabled.
+
+**Gap.** CI does not run the `experimental-join` clippy or tests, so the feature build is
+checked only when someone runs these commands, as here. CF-VERIFY-02 requires them for candidate
+validation, which this entry records; adding them to CI is left to the maintainer.
+
+**Limits.** These are software checks on this machine. Package builds and the installed
+lifecycle are CCF-VALIDATE-03; CI evidence for the exact source is CCF-VALIDATE-04.
