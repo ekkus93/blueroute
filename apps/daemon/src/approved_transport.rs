@@ -189,7 +189,9 @@ pub fn accept_registered_from_durable_approval<'a>(
     setup: ApprovedControlSetup,
     registry: Arc<Mutex<ControlSessionRegistry>>,
 ) -> Result<RegisteredControlSession<'a>, RegisteredControlSetupError> {
-    let allowed = match trust.approved_control_pins(setup.network) {
+    // With vouched admission (P9-004 T4b, `experimental-join` only) this also lists members
+    // vouched for through a chain from this node's approvals; otherwise exactly the approvals.
+    let allowed = match trust.admitted_control_pins(setup.network) {
         Ok(allowed) => allowed,
         Err(error) => {
             return Err(RegisteredControlSetupError::Control(deny(&socket, error)));

@@ -110,7 +110,8 @@ pub use outbound_control::{
 pub use peer_locator::{BluezPeerLocator, PeerLocator, select_single_peer};
 pub use peer_pin_store::PeerPinStore;
 pub use peer_trust::{
-    DurablePeerTrustOperations, PeerTrustFuture, PeerTrustOperations, pair_and_trust_bluetooth_peer,
+    DurablePeerTrustOperations, PeerTrustFuture, PeerTrustOperations, VouchedAdmissions,
+    pair_and_trust_bluetooth_peer,
 };
 pub use pending_join::{PendingJoinHost, PendingJoinOperations, PendingJoinStore};
 pub use pinned_ingress::{PinnedIngressError, PinnedSessionIngress, VerifiedTlsIdentity};
@@ -1567,6 +1568,7 @@ mod local_node_tests {
             hosted: None,
             uplink: None,
             peers: std::collections::BTreeMap::new(),
+            approved: std::collections::BTreeMap::new(),
         };
         crate::topology_exchange::refresh_if_sending(peers.topology(), &local, &identity);
         let proposed = service

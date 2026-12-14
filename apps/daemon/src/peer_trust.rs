@@ -10,6 +10,18 @@ use blueroute_protocol::peer_pin::SpkiSha256;
 use crate::peer_pin_store::PeerPinFileLock;
 use crate::{PeerPinStore, PendingJoinOperations, PinnedControlTlsPeer, current_network};
 
+/// Members admitted through a vouch chain (P9-004 D6): the topology exchange, in a build with
+/// vouched admission. A chain must end at a member this node approved itself, and no member or
+/// voucher in it may be revoked.
+pub trait VouchedAdmissions: Send + Sync {
+    /// Each member vouched into `network` (not one this node approved itself) and its key.
+    fn vouched_members(
+        &self,
+        network: NetworkId,
+        revoked: &std::collections::BTreeSet<NodeId>,
+    ) -> std::collections::BTreeMap<NodeId, SpkiSha256>;
+}
+
 pub type PeerTrustFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, CoreError>> + Send + 'a>>;
 
 pub trait PeerTrustOperations: Send + Sync {
@@ -34,6 +46,10 @@ pub struct DurablePeerTrustOperations {
     pin_store: Option<PeerPinStore>,
     // Joiner-side fallback (P6-004 option A), used only while this node is in no network.
     pending_join: Option<Arc<PendingJoinOperations>>,
+    // P9-004 T4b, `experimental-join` builds only: ForgetPeer records a durable revocation, and
+    // a member with no local record may be admitted by a vouch chain.
+    record_revocations: bool,
+    vouched: Option<Arc<dyn VouchedAdmissions>>,
     // Serialize read/modify/write state transitions within the one D-Bus
     // daemon. This does not protect against unauthorized external file edits
     // or independently running daemon processes.
@@ -56,6 +72,8 @@ impl DurablePeerTrustOperations {
             store,
             pin_store: None,
             pending_join: None,
+            record_revocations: false,
+            vouched: None,
             state_lock: Mutex::new(()),
         }
     }
@@ -67,6 +85,8 @@ impl DurablePeerTrustOperations {
             store,
             pin_store: Some(pins),
             pending_join: None,
+            record_revocations: false,
+            vouched: None,
             state_lock: Mutex::new(()),
         }
     }
@@ -78,6 +98,93 @@ impl DurablePeerTrustOperations {
     pub fn with_pending_join(mut self, pending_join: Arc<PendingJoinOperations>) -> Self {
         self.pending_join = Some(pending_join);
         self
+    }
+
+    /// Record a durable revocation on every ForgetPeer (P9-004 T4b), so a vouch from elsewhere
+    /// can never admit a member this node revoked. Only `experimental-join` builds call this.
+    pub fn with_member_revocations(mut self) -> Self {
+        self.record_revocations = true;
+        self
+    }
+
+    /// Admit a member this node has no record of when a vouch chain from its own approvals
+    /// covers the exact key TLS verified (P9-004 D6). Needs [`Self::with_member_revocations`],
+    /// so a local revocation always overrides. Only `experimental-join` builds call this.
+    pub fn with_vouched_admission(mut self, vouched: Arc<dyn VouchedAdmissions>) -> Self {
+        self.record_revocations = true;
+        self.vouched = Some(vouched);
+        self
+    }
+
+    /// The members this node revoked in `network`.
+    fn revoked_in(
+        &self,
+        network: NetworkId,
+    ) -> Result<std::collections::BTreeSet<NodeId>, CoreError> {
+        let Some(store) = &self.pin_store else {
+            return Ok(std::collections::BTreeSet::new());
+        };
+        Ok(store
+            .load_revocations()?
+            .into_iter()
+            .filter_map(|(revoked_network, node)| (revoked_network == network).then_some(node))
+            .collect())
+    }
+
+    /// The vouched members of `network` this node may admit: none it holds any record of (an
+    /// approval, a pin or a revocation), so a local decision always wins over a vouch.
+    fn vouched_admissible(
+        &self,
+        network: NetworkId,
+    ) -> Result<std::collections::BTreeMap<NodeId, SpkiSha256>, CoreError> {
+        let Some(vouched) = &self.vouched else {
+            return Ok(std::collections::BTreeMap::new());
+        };
+        let registry = self.store.load()?;
+        if current_network(&registry)? != Some(network) {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        let Some(membership) = registry.network(&network) else {
+            return Ok(std::collections::BTreeMap::new());
+        };
+        let pins = match &self.pin_store {
+            Some(store) => store.load()?,
+            None => return Ok(std::collections::BTreeMap::new()),
+        };
+        let revoked = self.revoked_in(network)?;
+        let mut members = vouched.vouched_members(network, &revoked);
+        members.retain(|node, _| {
+            *node != NodeId::from_bytes([0; 16])
+                && !revoked.contains(node)
+                && !membership.is_peer_known(node)
+                && !pins
+                    .entries()
+                    .any(|(pin_network, pinned, _)| pin_network == network && pinned == *node)
+        });
+        Ok(members)
+    }
+
+    /// The inbound TLS allowlist with vouched admission: [`Self::approved_control_pins`] plus
+    /// every admissible vouched member. Without vouched admission, exactly the approved pins.
+    pub fn admitted_control_pins(
+        &self,
+        network: NetworkId,
+    ) -> Result<Vec<PinnedControlTlsPeer>, CoreError> {
+        let mut admitted = self.approved_control_pins(network)?;
+        if self.vouched.is_none() {
+            return Ok(admitted);
+        }
+        let _guard = self.lock_state()?;
+        for (node, key) in self.vouched_admissible(network)? {
+            let pinned = PinnedControlTlsPeer::new(network, node, key).map_err(|_| {
+                CoreError::new(
+                    ErrorKind::AuthenticationFailed,
+                    "invalid vouched TLS peer key",
+                )
+            })?;
+            admitted.push(pinned);
+        }
+        Ok(admitted)
     }
 
     fn lock_state(&self) -> Result<PeerTrustStateGuard<'_>, CoreError> {
@@ -217,22 +324,35 @@ impl DurablePeerTrustOperations {
             pending.require_host_pin(network, node, verified_spki_sha256)?;
             return Ok(operation());
         }
-        self.require_peer_approved(network, node)?;
-        let store = self.pin_store.as_ref().ok_or_else(|| {
-            CoreError::new(
-                ErrorKind::AuthenticationFailed,
-                "no durable peer key pin store is configured for authenticated control",
-            )
-        })?;
-        let pins = store.load()?;
-        pins.authorize(network, node, true, verified_spki_sha256)
-            .map_err(|error| {
-                CoreError::with_diagnostic(
+        let direct = self.require_peer_approved(network, node).and_then(|()| {
+            let store = self.pin_store.as_ref().ok_or_else(|| {
+                CoreError::new(
                     ErrorKind::AuthenticationFailed,
-                    "peer has no matching explicitly enrolled BlueRoute cryptographic identity",
-                    error.to_string(),
+                    "no durable peer key pin store is configured for authenticated control",
                 )
             })?;
+            let pins = store.load()?;
+            pins.authorize(network, node, true, verified_spki_sha256)
+                .map_err(|error| {
+                    CoreError::with_diagnostic(
+                        ErrorKind::AuthenticationFailed,
+                        "peer has no matching explicitly enrolled BlueRoute cryptographic identity",
+                        error.to_string(),
+                    )
+                })
+        });
+        if let Err(direct) = direct {
+            // P9-004 D6: a member this node has no record of, vouched for with exactly this key
+            // through a chain from this node's own approvals. Off unless enabled.
+            let vouched = self.vouched.is_some()
+                && self
+                    .vouched_admissible(network)?
+                    .get(&node)
+                    .is_some_and(|key| *key == verified_spki_sha256);
+            if !vouched {
+                return Err(direct);
+            }
+        }
         Ok(operation())
     }
 
@@ -339,6 +459,13 @@ impl DurablePeerTrustOperations {
             }
             store.save(&pins)?;
         }
+        // An explicit re-enrollment lifts this node's earlier revocation of the member.
+        if self.record_revocations {
+            let mut revoked = store.load_revocations()?;
+            if revoked.remove(&(network, node)) {
+                store.save_revocations(&revoked)?;
+            }
+        }
         Ok(changed)
     }
 }
@@ -388,6 +515,16 @@ impl PeerTrustOperations for DurablePeerTrustOperations {
                     "current BlueRoute network is missing from durable membership state",
                 )
             })?;
+            // P9-004 T4b: record the revocation before anything is removed, so no failure
+            // part-way leaves a forgotten member admissible by a vouch from elsewhere.
+            if self.record_revocations
+                && let Some(pin_store) = &self.pin_store
+            {
+                let mut revoked = pin_store.load_revocations()?;
+                if revoked.insert((network, node)) {
+                    pin_store.save_revocations(&revoked)?;
+                }
+            }
             // Remove the durable cryptographic pin FIRST, so a failure or
             // crash during the following membership write cannot leave a
             // trusted old key after a completed revocation attempt.
@@ -637,6 +774,146 @@ mod tests {
             // Forget removes both the trust and the pin.
             trust.forget_peer(node).await.unwrap();
             assert!(check(key).is_err());
+        });
+    }
+
+    /// A vouched-member source for tests: a fixed list, filtered by the revocations it is given.
+    struct FixedVouches(std::collections::BTreeMap<NodeId, SpkiSha256>);
+
+    impl VouchedAdmissions for FixedVouches {
+        fn vouched_members(
+            &self,
+            _network: NetworkId,
+            revoked: &std::collections::BTreeSet<NodeId>,
+        ) -> std::collections::BTreeMap<NodeId, SpkiSha256> {
+            self.0
+                .iter()
+                .filter(|(node, _)| !revoked.contains(node))
+                .map(|(node, key)| (*node, *key))
+                .collect()
+        }
+    }
+
+    /// P9-004 T4b: a member this node has no record of is admitted by a vouch for exactly the key
+    /// TLS verified, and listed for the inbound allowlist. ForgetPeer revokes it durably, so the
+    /// same vouch no longer admits it, even after a restart; an explicit enrollment lifts the
+    /// revocation. A member with a local pin, another network and a build without vouched
+    /// admission all ignore the vouch.
+    #[test]
+    fn vouched_admission_and_a_durable_local_revocation_that_overrides_it() {
+        futures_lite::future::block_on(async {
+            let (_temp, root, store) = temp_store("p9-vouched");
+            let network = NetworkId::from_bytes([0x71; 16]);
+            let vouched = NodeId::from_bytes([0x72; 16]);
+            let pinned = NodeId::from_bytes([0x73; 16]);
+            let key = SpkiSha256::from_verified_certificate_digest([0x74; 32]).unwrap();
+            let other_key = SpkiSha256::from_verified_certificate_digest([0x75; 32]).unwrap();
+            seed_current_network(&store, network);
+            let source = Arc::new(FixedVouches([(vouched, key), (pinned, other_key)].into()));
+            let build = || {
+                DurablePeerTrustOperations::with_peer_pin_store(
+                    NetworkMembershipStore::new(root.join("memberships-v1")),
+                    PeerPinStore::new(root.join("peer-keys")),
+                )
+            };
+            let trust = build().with_vouched_admission(source.clone());
+            // `pinned` is approved locally with `key`; a vouch for another key changes nothing.
+            trust.enroll_peer_key(pinned, key).await.unwrap();
+
+            trust
+                .require_approved_pinned_tls_peer(network, vouched, key)
+                .unwrap();
+            assert!(
+                trust
+                    .require_approved_pinned_tls_peer(network, vouched, other_key)
+                    .is_err()
+            );
+            assert!(
+                trust
+                    .require_approved_pinned_tls_peer(network, pinned, other_key)
+                    .is_err()
+            );
+            trust
+                .require_approved_pinned_tls_peer(network, pinned, key)
+                .unwrap();
+            let listed = |trust: &DurablePeerTrustOperations| {
+                trust
+                    .admitted_control_pins(network)
+                    .unwrap()
+                    .iter()
+                    .map(|pin| (pin.node(), pin.fingerprint()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(listed(&trust), vec![(pinned, key), (vouched, key)]);
+            // Only the direct approvals are the roots of vouch chains.
+            assert_eq!(trust.approved_control_pins(network).unwrap().len(), 1);
+            let other_network = NetworkId::from_bytes([0x76; 16]);
+            assert!(
+                trust
+                    .require_approved_pinned_tls_peer(other_network, vouched, key)
+                    .is_err()
+            );
+            // Without vouched admission the same vouch admits nobody.
+            let plain = build();
+            assert!(
+                plain
+                    .require_approved_pinned_tls_peer(network, vouched, key)
+                    .is_err()
+            );
+            assert_eq!(listed(&plain), vec![(pinned, key)]);
+
+            // ForgetPeer on a member known only by vouch: revoked durably.
+            trust.forget_peer(vouched).await.unwrap();
+            assert!(
+                trust
+                    .require_approved_pinned_tls_peer(network, vouched, key)
+                    .is_err()
+            );
+            assert_eq!(listed(&trust), vec![(pinned, key)]);
+            let restarted = build().with_vouched_admission(source);
+            assert!(
+                restarted
+                    .require_approved_pinned_tls_peer(network, vouched, key)
+                    .is_err()
+            );
+            // Forgetting the locally approved member revokes it too; its vouch cannot return it.
+            restarted.forget_peer(pinned).await.unwrap();
+            assert!(
+                restarted
+                    .require_approved_pinned_tls_peer(network, pinned, other_key)
+                    .is_err()
+            );
+            // An explicit enrollment lifts the revocation (and admits directly).
+            restarted.enroll_peer_key(vouched, key).await.unwrap();
+            restarted
+                .require_approved_pinned_tls_peer(network, vouched, key)
+                .unwrap();
+            assert_eq!(
+                PeerPinStore::new(root.join("peer-keys"))
+                    .load_revocations()
+                    .unwrap(),
+                std::collections::BTreeSet::from([(network, pinned)])
+            );
+        });
+    }
+
+    /// Without member revocations (every build but `experimental-join`), ForgetPeer writes no
+    /// revocation file.
+    #[test]
+    fn forget_writes_no_revocation_unless_enabled() {
+        futures_lite::future::block_on(async {
+            let (_temp, root, store) = temp_store("p9-no-revocation");
+            let network = NetworkId::from_bytes([0x77; 16]);
+            let node = NodeId::from_bytes([0x78; 16]);
+            let key = SpkiSha256::from_verified_certificate_digest([0x79; 32]).unwrap();
+            seed_current_network(&store, network);
+            let trust = DurablePeerTrustOperations::with_peer_pin_store(
+                NetworkMembershipStore::new(root.join("memberships-v1")),
+                PeerPinStore::new(root.join("peer-keys")),
+            );
+            trust.enroll_peer_key(node, key).await.unwrap();
+            trust.forget_peer(node).await.unwrap();
+            assert!(!root.join("peer-keys").join("revoked-members-v1").exists());
         });
     }
 

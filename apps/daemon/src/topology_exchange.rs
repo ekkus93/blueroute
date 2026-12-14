@@ -67,6 +67,10 @@ pub struct LocalTopology {
     pub uplink: Option<NodeId>,
     /// Peers with a live mutually authenticated session, and the key TLS verified for each.
     pub peers: BTreeMap<NodeId, SpkiSha256>,
+    /// The members this node approved itself, with their pinned keys (P9-004 T4b): the only
+    /// roots of vouch chains, and the only members a host vouches for. A member admitted by a
+    /// vouch is a session peer but never one of these.
+    pub approved: BTreeMap<NodeId, SpkiSha256>,
 }
 
 #[derive(Debug, Default)]
@@ -145,7 +149,7 @@ impl TopologyExchange {
         let mut guard = self.lock().ok_or(RecordError::Signing)?;
         let state = Self::bind(&mut guard, local.network, local.node);
         state.approvals = local
-            .peers
+            .approved
             .iter()
             .map(|(peer, key)| {
                 (
@@ -218,7 +222,13 @@ impl TopologyExchange {
                 .insert(local.node, (record, expires_at));
         }
         if local.hosted.is_some() {
-            for (member, key) in &local.peers {
+            // D6: a host vouches only for members it approved itself, with the key it pinned
+            // and the live session proved; never for one admitted through someone else's vouch.
+            let approved_peers = local
+                .peers
+                .iter()
+                .filter(|(member, key)| local.approved.get(member) == Some(key));
+            for (member, key) in approved_peers {
                 let body = MemberVouchBody {
                     network: local.network,
                     voucher: local.node,
@@ -438,11 +448,67 @@ impl TopologyExchange {
         })
     }
 
+    /// Whether [`Self::refresh`] would re-sign now: lets a caller skip loading its approvals.
+    pub fn refresh_due(&self, now_ms: u64) -> bool {
+        let refresh_ms = RECORD_REFRESH.as_millis() as u64;
+        self.lock().is_some_and(|state| {
+            !state
+                .refreshed_at_ms
+                .is_some_and(|at| now_ms >= at && now_ms - at < refresh_ms)
+        })
+    }
+
     /// Forget everything (the node left its network).
     pub fn clear(&self) {
         if let Some(mut state) = self.lock() {
             *state = State::default();
         }
+    }
+}
+
+impl crate::peer_trust::VouchedAdmissions for TopologyExchange {
+    fn vouched_members(
+        &self,
+        network: NetworkId,
+        revoked: &BTreeSet<NodeId>,
+    ) -> BTreeMap<NodeId, SpkiSha256> {
+        self.vouched_members_at(network, revoked, crate::unix_time_ms())
+    }
+}
+
+impl TopologyExchange {
+    /// [`crate::peer_trust::VouchedAdmissions::vouched_members`] at `now_ms`.
+    fn vouched_members_at(
+        &self,
+        network: NetworkId,
+        revoked: &BTreeSet<NodeId>,
+        now_ms: u64,
+    ) -> BTreeMap<NodeId, SpkiSha256> {
+        let Some(mut state) = self.lock() else {
+            return BTreeMap::new();
+        };
+        if state.network != Some(network) {
+            return BTreeMap::new();
+        }
+        Self::expire(&mut state, now_ms);
+        state
+            .vouches
+            .members()
+            .into_iter()
+            .filter(|member| Some(*member) != state.node)
+            .filter_map(|member| {
+                let admission =
+                    state
+                        .vouches
+                        .admission(member, &state.approvals, revoked, now_ms)?;
+                // Chain zero is this node's own approval, which the direct path handles.
+                if admission.chain == 0 {
+                    return None;
+                }
+                let key = SpkiSha256::from_verified_certificate_digest(admission.key).ok()?;
+                Some((member, key))
+            })
+            .collect()
     }
 }
 
@@ -579,6 +645,7 @@ mod tests {
                 hosted: hosted.then(prefix),
                 uplink: uplink.map(Node::id),
                 peers: peers.iter().map(|peer| (peer.id(), peer.key())).collect(),
+                approved: peers.iter().map(|peer| (peer.id(), peer.key())).collect(),
             };
             let signer = ControlRecordSigner::new(&self.identity).unwrap();
             self.exchange.refresh(&local, &signer, now).unwrap();
@@ -690,6 +757,74 @@ mod tests {
         assert_ne!(changed.inputs_digest, plan.inputs_digest);
         assert_eq!(changed.unserved, vec![b.id()]);
         assert_eq!(changed, host.exchange.proposed(41_100).unwrap());
+    }
+
+    /// P9-004 T4b: hub 2 approved only hub 1; hub 1 approved client C. Hub 1's vouch admits C
+    /// at hub 2 with C's key. Revoking C, or the voucher, ends it. When C then joins hub 2, hub 2
+    /// never vouches for it: it approved C through a vouch, not itself.
+    #[test]
+    fn a_vouch_from_an_approved_hub_admits_its_client_and_is_never_passed_on_as_ours() {
+        let (hub1, hub2, client) = (Node::new(1), Node::new(2), Node::new(3));
+        hub1.refresh(true, None, &[&client, &hub2], 1_000);
+        hub2.refresh(true, Some(&hub1), &[&hub1], 1_000);
+        hub1.offer(&hub2, 1_100);
+        let now = 21_000;
+        let members = hub2
+            .exchange
+            .vouched_members_at(network(), &BTreeSet::new(), 1_200);
+        assert_eq!(members, BTreeMap::from([(client.id(), client.key())]));
+        assert!(
+            hub2.exchange
+                .vouched_members_at(network(), &BTreeSet::from([client.id()]), 1_200)
+                .is_empty()
+        );
+        assert!(
+            hub2.exchange
+                .vouched_members_at(network(), &BTreeSet::from([hub1.id()]), 1_200)
+                .is_empty()
+        );
+        assert!(
+            hub2.exchange
+                .vouched_members_at(NetworkId::from_bytes([0x43; 16]), &BTreeSet::new(), 1_200)
+                .is_empty()
+        );
+        // C attaches to hub 2, which approved hub 1 only: hub 2 signs no vouch for C.
+        let local = LocalTopology {
+            network: network(),
+            node: hub2.id(),
+            capabilities: caps(true),
+            hosted: Some(prefix()),
+            uplink: Some(hub1.id()),
+            peers: [(hub1.id(), hub1.key()), (client.id(), client.key())].into(),
+            approved: [(hub1.id(), hub1.key())].into(),
+        };
+        let signer = ControlRecordSigner::new(&hub2.identity).unwrap();
+        hub2.exchange.refresh(&local, &signer, now).unwrap();
+        let ours: Vec<NodeId> = hub2
+            .exchange
+            .outgoing_for(hub1.id(), now)
+            .iter()
+            .filter_map(|message| match message {
+                ControlMessage::MemberVouch { record } if record.body.voucher == hub2.id() => {
+                    Some(record.body.member)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ours, vec![hub1.id()]);
+        // A session peer is not a root: with no approvals, hub 1's vouch admits nobody.
+        let local = LocalTopology {
+            approved: BTreeMap::new(),
+            ..local
+        };
+        hub2.exchange
+            .refresh(&local, &signer, now + 20_000)
+            .unwrap();
+        assert!(
+            hub2.exchange
+                .vouched_members_at(network(), &BTreeSet::new(), now + 20_100)
+                .is_empty()
+        );
     }
 
     #[test]

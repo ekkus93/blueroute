@@ -174,6 +174,11 @@ impl AuthenticatedControlPeers {
         &self.1
     }
 
+    /// The exchange as the vouched-member source for peer trust (P9-004 T4b).
+    pub fn vouched_admissions(&self) -> Arc<dyn crate::VouchedAdmissions> {
+        self.1.clone()
+    }
+
     /// A host's authenticated clients, sorted and without duplicates. A poisoned lock reads as
     /// empty rather than stale.
     pub fn snapshot(&self) -> Vec<NodeId> {
@@ -864,8 +869,26 @@ fn run_worker(
                     .any(|session| session.session_id() == session_id)
             });
             // P9-004 T5b: re-sign this host's records (and its vouches for its clients) when due.
-            if !sessions.is_empty() {
+            // Its own approvals, the roots of vouch chains, are read only when a refresh is due.
+            let exchange = peers.topology();
+            if !sessions.is_empty()
+                && exchange.sending()
+                && exchange.refresh_due(crate::unix_time_ms())
+            {
                 let network = owner.network();
+                let approved = match trust.approved_control_pins(network) {
+                    Ok(pins) => pins
+                        .iter()
+                        .map(|pin| (pin.node(), pin.fingerprint()))
+                        .collect(),
+                    Err(error) => {
+                        eprintln!(
+                            "BlueRoute topology approvals unreadable: {:?}",
+                            error.kind()
+                        );
+                        BTreeMap::new()
+                    }
+                };
                 let topology = crate::topology_exchange::LocalTopology {
                     network,
                     node: local.node(),
@@ -876,6 +899,7 @@ fn run_worker(
                         .iter()
                         .map(|session| (session.peer(), session.peer_key()))
                         .collect(),
+                    approved,
                 };
                 crate::topology_exchange::refresh_if_sending(peers.topology(), &topology, &local);
             }
@@ -2634,6 +2658,7 @@ mod tests {
             hosted: None,
             uplink: Some(host_node),
             peers: [(host_node, session.peer_key())].into(),
+            approved: [(host_node, session.peer_key())].into(),
         };
         exchange
             .refresh(&local, &signer, crate::unix_time_ms())
@@ -2685,6 +2710,167 @@ mod tests {
 
         worker.shutdown().unwrap();
         drop(session);
+    }
+
+    /// P9-004 T4b over real mutual TLS with the running host worker and vouched admission on:
+    /// hub 2 approved only hub 1, and holds hub 1's signed vouch for client C, so C's pinned
+    /// TLS session is admitted although hub 2 never approved C. After a local ForgetPeer, C's
+    /// live session ends and a new one is refused, though the vouch is still held.
+    #[test]
+    fn running_worker_admits_a_vouched_client_until_it_is_revoked_locally() {
+        use crate::topology_exchange::{LocalTopology, TopologyExchange};
+        use crate::{PeerPinStore, PeerTrustOperations, PinnedControlTlsPeer};
+        use blueroute_core::NodeId;
+
+        let temp = tempfile::Builder::new()
+            .prefix("blueroute-worker-vouched-admission-")
+            .tempdir()
+            .unwrap();
+        let root = temp.path().join("state");
+        let host_path = root.join("host-membership");
+        let client_path = root.join("client-membership");
+        save_host_membership(&host_path);
+        save_host_membership(&client_path);
+        let network = NetworkId::from_bytes([7; 16]);
+        let hub2 = LocalControlTlsIdentity::generate(NodeId::from_bytes([8; 16])).unwrap();
+        let client = LocalControlTlsIdentity::generate(NodeId::from_bytes([9; 16])).unwrap();
+        let hub1 = LocalControlTlsIdentity::generate(NodeId::from_bytes([10; 16])).unwrap();
+        let hub2_pin = PinnedControlTlsPeer::new(network, hub2.node(), hub2.fingerprint()).unwrap();
+        let peers = AuthenticatedControlPeers::default();
+        peers.topology().enable_sending();
+        let host_trust = Arc::new(
+            DurablePeerTrustOperations::with_peer_pin_store(
+                NetworkMembershipStore::new(host_path.clone()),
+                PeerPinStore::new(root.join("host-pins")),
+            )
+            .with_vouched_admission(peers.vouched_admissions()),
+        );
+        let client_trust = DurablePeerTrustOperations::with_peer_pin_store(
+            NetworkMembershipStore::new(client_path),
+            PeerPinStore::new(root.join("client-pins")),
+        );
+        // Hub 2 approves hub 1 only; C pins hub 2 (as T6 will do from a vouch).
+        future::block_on(host_trust.enroll_peer_key(hub1.node(), hub1.fingerprint())).unwrap();
+        future::block_on(client_trust.trust_peer(hub2.node())).unwrap();
+        client_trust
+            .enroll_verified_key(network, hub2.node(), hub2.fingerprint(), hub2.fingerprint())
+            .unwrap();
+        assert!(
+            host_trust
+                .require_approved_pinned_tls_peer(network, client.node(), client.fingerprint())
+                .is_err(),
+            "no vouch is held yet"
+        );
+
+        // Hub 1 hosts C (approved there) and offers its records to hub 2 over their session.
+        let now = crate::unix_time_ms();
+        // Hub 1 hosts (a host vouches only while hosting) with C approved there.
+        let hub1_exchange = {
+            let hosting = TopologyExchange::default();
+            hosting
+                .refresh(
+                    &LocalTopology {
+                        network,
+                        node: hub1.node(),
+                        capabilities: NodeCapabilities::default(),
+                        hosted: Some(blueroute_core::IpPrefix {
+                            address: std::net::IpAddr::V4(std::net::Ipv4Addr::new(10, 44, 1, 0)),
+                            prefix_len: 24,
+                        }),
+                        uplink: None,
+                        peers: [(client.node(), client.fingerprint())].into(),
+                        approved: [(client.node(), client.fingerprint())].into(),
+                    },
+                    &crate::control_tls::ControlRecordSigner::new(&hub1).unwrap(),
+                    now,
+                )
+                .unwrap();
+            hosting
+        };
+        peers
+            .topology()
+            .refresh(
+                &LocalTopology {
+                    network,
+                    node: hub2.node(),
+                    capabilities: NodeCapabilities::default(),
+                    hosted: None,
+                    uplink: Some(hub1.node()),
+                    peers: [(hub1.node(), hub1.fingerprint())].into(),
+                    approved: [(hub1.node(), hub1.fingerprint())].into(),
+                },
+                &crate::control_tls::ControlRecordSigner::new(&hub2).unwrap(),
+                now,
+            )
+            .unwrap();
+        for message in hub1_exchange.outgoing_for(hub2.node(), now) {
+            peers
+                .topology()
+                .receive(&message, hub1.node(), hub1.fingerprint(), now);
+        }
+        host_trust
+            .require_approved_pinned_tls_peer(network, client.node(), client.fingerprint())
+            .expect("vouched by an approved hub");
+
+        let operations = Arc::new(HostedNapOperations::default());
+        let worker = spawn_daemon_control_worker_with_peers(
+            NetworkMembershipStore::new(host_path),
+            operations.clone(),
+            Arc::clone(&host_trust),
+            hub2,
+            worker_capabilities(),
+            peers.clone(),
+        )
+        .unwrap();
+        let ready_before = Instant::now() + Duration::from_secs(3);
+        let endpoint = loop {
+            if let Some(endpoint) = *operations.endpoint.lock().unwrap() {
+                break endpoint;
+            }
+            assert!(Instant::now() < ready_before, "guarded NAP did not bind");
+            thread::sleep(Duration::from_millis(5));
+        };
+        let registry = Arc::new(Mutex::new(ControlSessionRegistry::new()));
+        let connect = || {
+            crate::connect_registered_control_session(
+                std::net::TcpStream::connect(endpoint).unwrap(),
+                &client,
+                hub2_pin,
+                &client_trust,
+                control_setup(network, NodeCapabilities::default()),
+                Arc::clone(&registry),
+            )
+        };
+        let mut session = connect().expect("a vouched client is admitted");
+        session
+            .send_heartbeat_until(Instant::now() + Duration::from_secs(2))
+            .unwrap();
+        let admitted_before = Instant::now() + Duration::from_secs(3);
+        while !peers.snapshot().contains(&client.node()) {
+            assert!(
+                Instant::now() < admitted_before,
+                "the session was not listed"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        // A local ForgetPeer overrides the vouch: the live session ends, a new one is refused.
+        future::block_on(host_trust.forget_peer(client.node())).unwrap();
+        let removed_before = Instant::now() + Duration::from_secs(4);
+        while peers.snapshot().contains(&client.node()) {
+            assert!(
+                Instant::now() < removed_before,
+                "the revoked session stayed up"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        drop(session);
+        assert!(
+            connect().is_err(),
+            "a revoked client is refused despite the vouch"
+        );
+
+        worker.shutdown().unwrap();
     }
 
     #[test]

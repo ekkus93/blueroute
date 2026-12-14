@@ -50,9 +50,9 @@ fn configure_join_gate(
 
 /// Send topology records only in an `experimental-join` build with the switch set (P9-004 T5b):
 /// a peer from before T5a ends the session on one. Receiving is always on and changes nothing.
-fn configure_topology_records(peers: &AuthenticatedControlPeers) {
+fn configure_topology_records(peers: &AuthenticatedControlPeers) -> bool {
     if !blueroute_daemon::topology_records_requested() {
-        return;
+        return false;
     }
     peers.topology().enable_sending();
     eprintln!(
@@ -64,6 +64,33 @@ fn configure_topology_records(peers: &AuthenticatedControlPeers) {
             "detail": "sending signed topology records: hardware-test build; peers must run T5a",
         })
     );
+    true
+}
+
+/// P9-004 T4b, `experimental-join` builds only: ForgetPeer records a durable revocation, and with
+/// topology records on, a member this node has no record of may be admitted by a vouch chain
+/// from its own approvals. Every other build keeps exactly the direct approvals.
+fn configure_vouched_admission(
+    trust: DurablePeerTrustOperations,
+    peers: &AuthenticatedControlPeers,
+    topology_records: bool,
+) -> DurablePeerTrustOperations {
+    if !EXPERIMENTAL_JOIN {
+        return trust;
+    }
+    if !topology_records {
+        return trust.with_member_revocations();
+    }
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "component": "daemon_runtime",
+            "event": "vouched_admission_enabled",
+            "outcome": "warning",
+            "detail": "admitting members vouched for by approved hosts: hardware-test build",
+        })
+    );
+    trust.with_vouched_admission(peers.vouched_admissions())
 }
 
 /// The only argument the daemon accepts: the package-removal maintenance mode (CR-F5).
@@ -173,18 +200,20 @@ async fn run() -> Result<(), Box<dyn Error>> {
         NetworkMembershipStore::new(membership_path.clone()),
         PendingJoinStore::new(pending_join_directory(&state_directory)),
     ));
-    let peer_trust_operations = Arc::new(
+    let control_peers = AuthenticatedControlPeers::default();
+    let topology_records = configure_topology_records(&control_peers);
+    let peer_trust_operations = Arc::new(configure_vouched_admission(
         DurablePeerTrustOperations::with_peer_pin_store(
             NetworkMembershipStore::new(membership_path.clone()),
             peer_pin_store,
         )
         .with_pending_join(pending_join_operations.clone()),
-    );
+        &control_peers,
+        topology_records,
+    ));
     let client_records = Arc::new(ClientRecordStore::new(client_record_directory(
         &state_directory,
     )));
-    let control_peers = AuthenticatedControlPeers::default();
-    configure_topology_records(&control_peers);
     let join_network_operations = Arc::new(configure_join_gate(
         TransactionalJoinNetworkOperations::with_ipv4_pool(
             NetworkMembershipStore::new(membership_path.clone()),

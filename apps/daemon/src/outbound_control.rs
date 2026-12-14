@@ -569,6 +569,8 @@ pub fn run_registered_panu_supervision_until_stopped(
                 hosted: None,
                 uplink: Some(session.peer()),
                 peers: [(session.peer(), session.peer_key())].into(),
+                // The host is the one member a client pinned itself.
+                approved: [(session.peer(), session.peer_key())].into(),
             };
             crate::topology_exchange::refresh_if_sending(
                 topology.exchange,

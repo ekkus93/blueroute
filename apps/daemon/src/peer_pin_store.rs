@@ -18,6 +18,12 @@ const FILE_NAME: &str = "peer-key-pins-v1";
 const HEADER: &str = "BLUEROUTE_PEER_PINS_V1";
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_RECORDS: usize = 128;
+/// Members this node revoked (ForgetPeer) in a build with vouched admission (P9-004 D6): a local
+/// revocation must outlast a forgotten peer's records, so a vouch from elsewhere cannot admit it.
+const REVOCATION_FILE_NAME: &str = "revoked-members-v1";
+const REVOCATION_HEADER: &str = "BLUEROUTE_REVOKED_MEMBERS_V1";
+const MAX_REVOCATIONS: usize = 4096;
+const MAX_REVOCATION_BYTES: usize = 320 * 1024;
 // A persistent inode, never renamed or unlinked during ordinary operation.
 // The Linux O_NOFOLLOW flag prevents following a crafted lock-path symlink.
 // O_NOFOLLOW is 0o400000 on supported Linux targets (asm-generic fcntl).
@@ -208,6 +214,71 @@ impl PeerPinStore {
     }
 }
 
+impl PeerPinStore {
+    /// The revoked (network, member) pairs; a missing file is none.
+    pub fn load_revocations(
+        &self,
+    ) -> Result<std::collections::BTreeSet<(NetworkId, NodeId)>, CoreError> {
+        let mut revoked = std::collections::BTreeSet::new();
+        let Some(bytes) = self.secrets.load(REVOCATION_FILE_NAME)? else {
+            return Ok(revoked);
+        };
+        if bytes.expose().len() > MAX_REVOCATION_BYTES {
+            return Err(invalid("member revocation file exceeds size limit"));
+        }
+        let document = std::str::from_utf8(bytes.expose())
+            .map_err(|_| invalid("member revocation file is not valid UTF-8"))?;
+        let mut lines = document.lines();
+        if lines.next() != Some(REVOCATION_HEADER) {
+            return Err(invalid(
+                "missing or unsupported member revocation format version",
+            ));
+        }
+        for line in lines {
+            if revoked.len() >= MAX_REVOCATIONS {
+                return Err(invalid("too many member revocations"));
+            }
+            let mut fields = line.split('\t');
+            let network: NetworkId = fields
+                .next()
+                .and_then(|field| field.parse().ok())
+                .ok_or_else(|| invalid("invalid revocation network identity"))?;
+            let node: NodeId = fields
+                .next()
+                .and_then(|field| field.parse().ok())
+                .ok_or_else(|| invalid("invalid revocation node identity"))?;
+            if fields.next().is_some() {
+                return Err(invalid("unexpected member revocation fields"));
+            }
+            if network == NetworkId::from_bytes([0; 16]) || node == NodeId::from_bytes([0; 16]) {
+                return Err(invalid("all-zero revocation identity"));
+            }
+            if !revoked.insert((network, node)) {
+                return Err(invalid("duplicate member revocation"));
+            }
+        }
+        Ok(revoked)
+    }
+
+    /// Replace the revocations. More than the bound is refused, never trimmed: dropping one
+    /// would let a vouch admit a member this node revoked.
+    pub fn save_revocations(
+        &self,
+        revoked: &std::collections::BTreeSet<(NetworkId, NodeId)>,
+    ) -> Result<(), CoreError> {
+        if revoked.len() > MAX_REVOCATIONS {
+            return Err(invalid("too many member revocations"));
+        }
+        let mut text = String::from(REVOCATION_HEADER);
+        text.push('\n');
+        for (network, node) in revoked {
+            text.push_str(&format!("{network}\t{node}\n"));
+        }
+        self.secrets
+            .save(REVOCATION_FILE_NAME, &Secret::new(text.into_bytes()))
+    }
+}
+
 fn invalid(message: &'static str) -> CoreError {
     CoreError::new(ErrorKind::PersistenceError, message)
 }
@@ -288,6 +359,53 @@ mod tests {
                 .kind(),
             ErrorKind::InvalidState
         );
+    }
+
+    /// P9-004 T4b: revocations round-trip privately beside the pins, and a malformed, duplicate
+    /// or over-long file is refused rather than read as fewer revocations.
+    #[test]
+    fn member_revocations_round_trip_and_fail_closed() {
+        let tmp = Temp::new();
+        let store = tmp.store();
+        assert!(store.load_revocations().unwrap().is_empty());
+        let revoked = std::collections::BTreeSet::from([(n(1), node(2)), (n(1), node(3))]);
+        store.save_revocations(&revoked).unwrap();
+        assert_eq!(
+            PeerPinStore::new(tmp.0.join("secret-state"))
+                .load_revocations()
+                .unwrap(),
+            revoked
+        );
+        let path = tmp.0.join("secret-state").join(REVOCATION_FILE_NAME);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // The pins file is untouched by revocations.
+        assert!(store.load().unwrap().is_empty());
+        let line = format!("{}\t{}", n(1), node(2));
+        for body in [
+            format!("BLUEROUTE_REVOKED_MEMBERS_V2\n{line}\n"),
+            format!("{REVOCATION_HEADER}\n{line}\n{line}\n"),
+            format!("{REVOCATION_HEADER}\n{line}\textra\n"),
+            format!("{REVOCATION_HEADER}\n{}\t{}\n", n(1), "00".repeat(16)),
+            format!("{REVOCATION_HEADER}\nnot-an-id\n"),
+        ] {
+            fs::write(&path, body.as_bytes()).unwrap();
+            assert_eq!(
+                store.load_revocations().unwrap_err().kind(),
+                ErrorKind::PersistenceError,
+                "{body:?}"
+            );
+        }
+        let too_many: std::collections::BTreeSet<_> = (0..=MAX_REVOCATIONS)
+            .map(|index| {
+                let mut bytes = [1_u8; 16];
+                bytes[..8].copy_from_slice(&(index as u64).to_be_bytes());
+                (n(1), NodeId::from_bytes(bytes))
+            })
+            .collect();
+        assert!(store.save_revocations(&too_many).is_err());
     }
 
     #[test]

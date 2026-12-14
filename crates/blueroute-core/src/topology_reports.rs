@@ -386,6 +386,12 @@ impl VouchStore {
     /// and never vouches. Among admitting chains the shortest wins, then the one that grants
     /// router approval, then the smallest voucher. Two chains naming different keys for the member
     /// refuse it: the vouches disagree, and admission fails closed.
+    /// Every member some held vouch names (current, expired-but-unswept or withdrawn): the
+    /// candidates to try [`Self::admission`] on.
+    pub fn members(&self) -> BTreeSet<NodeId> {
+        self.vouches.keys().map(|(_, member)| *member).collect()
+    }
+
     pub fn admission(
         &self,
         member: NodeId,
