@@ -174,6 +174,11 @@ impl AuthenticatedControlPeers {
         &self.1
     }
 
+    /// The exchange itself, shared (P9-004 T6d3b: the actuator's radio directory).
+    pub fn topology_shared(&self) -> Arc<crate::topology_exchange::TopologyExchange> {
+        self.1.clone()
+    }
+
     /// The exchange as the vouched-member source for peer trust (P9-004 T4b).
     pub fn vouched_admissions(&self) -> Arc<dyn crate::VouchedAdmissions> {
         self.1.clone()
@@ -722,6 +727,9 @@ fn run_worker(
         let mut pending: Vec<PendingHandshake> = Vec::new();
         let mut generation: u64 = 0;
         let mut next_id: u64 = 0;
+        // P9-004 T6d3b: the host's topology actuator, only when acting is switched on.
+        let acting = crate::acting_requested();
+        let mut actuator: Option<crate::topology_actuator::HostActuator> = None;
         while !stop.load(Ordering::Acquire) {
             // P7-006: a host leave asked to tell every client first, while the PAN is still up.
             // Best effort: a client that cannot be reached is dropped like any other session.
@@ -904,7 +912,30 @@ fn run_worker(
                     revoked: trust.revocations(network).unwrap_or_default(),
                     radio: None,
                 };
+                // T6d3b: with acting on, sign this host's adapter address in as a radio hint and
+                // run its actuator after the refresh. Without it, the record carries no address.
+                let radio = acting
+                    .then(|| operations.hosting_radio())
+                    .flatten()
+                    .filter(|radio| radio.network == network);
+                let topology = crate::topology_exchange::LocalTopology {
+                    radio: radio.as_ref().and_then(|radio| {
+                        future::block_on(radio.bluez.adapter_address(&radio.adapter)).ok()
+                    }),
+                    ..topology
+                };
                 crate::topology_exchange::refresh_if_sending(peers.topology(), &topology, &local);
+                if let Some(radio) = radio {
+                    crate::topology_actuator::tick_host_actuator(
+                        &mut actuator,
+                        radio,
+                        peers.topology_shared(),
+                        local.node(),
+                        crate::unix_time_ms(),
+                    );
+                } else {
+                    actuator = None;
+                }
             }
             // Validate durable NAP ownership before any authenticated peer I/O.
             // A retired listener must close its sessions before the worker can
@@ -2708,6 +2739,8 @@ mod tests {
         let reports = exchange.current_reports(crate::unix_time_ms());
         let host_report = reports.iter().find(|r| r.origin == host_node).unwrap();
         assert!(host_report.candidates.contains_key(&client.node()));
+        // T6d3b: with acting off (as here), the host's record carries no radio address.
+        assert!(exchange.radio_directory(crate::unix_time_ms()).is_empty());
         // The session is still up, and nothing durable changed.
         session
             .send_heartbeat_until(Instant::now() + Duration::from_secs(2))

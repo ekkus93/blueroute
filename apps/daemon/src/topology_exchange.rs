@@ -98,6 +98,18 @@ struct State {
     windows: BTreeMap<NodeId, (u64, u32)>,
 }
 
+/// What the topology actuator acts on, from the verified records (T6d3b).
+#[derive(Clone, Debug)]
+pub struct PlanningView {
+    pub inputs: blueroute_core::TopologyPolicyInputs,
+    pub proposed: blueroute_core::NapSelection,
+    /// The stars the records show now: each hosting member with the members reporting it as
+    /// their uplink.
+    pub active: blueroute_core::NapSelection,
+    /// Each member's reported uplink.
+    pub uplinks: BTreeMap<NodeId, NodeId>,
+}
+
 /// One network's record exchange, shared by the host worker, the joiner and diagnostics.
 #[derive(Debug, Default)]
 pub struct TopologyExchange {
@@ -406,6 +418,64 @@ impl TopologyExchange {
             .collect()
     }
 
+    /// The reporting members this node holds a router approval for (T6a).
+    fn routers(state: &State, reports: &[MemberReport], now_ms: u64) -> BTreeSet<NodeId> {
+        reports
+            .iter()
+            .map(|report| report.origin)
+            .filter(|origin| {
+                state
+                    .vouches
+                    .router_approved(*origin, &state.approvals, &state.revoked, now_ms)
+            })
+            .collect()
+    }
+
+    /// What the topology actuator acts on (T6d3b): the planning inputs, the proposed connected
+    /// selection, the links the records show as up now, and each member's reported uplink.
+    /// `None` without records or when no plan can be made from them.
+    pub fn planning_view(&self, now_ms: u64) -> Option<PlanningView> {
+        let mut state = self.lock()?;
+        Self::expire(&mut state, now_ms);
+        let reports: Vec<MemberReport> = state.reports.current(now_ms).cloned().collect();
+        if reports.is_empty() {
+            return None;
+        }
+        let routers = Self::routers(&state, &reports, now_ms);
+        drop(state);
+        let inputs = build_policy_inputs(&reports).ok()?;
+        let proposed = connect_nap_stars(&inputs, &routers).ok()?.selection;
+        let uplinks: BTreeMap<NodeId, NodeId> = reports
+            .iter()
+            .filter_map(|report| Some((report.origin, report.uplink?)))
+            .collect();
+        let hubs: BTreeSet<NodeId> = reports
+            .iter()
+            .filter(|report| report.hosted_segment.is_some())
+            .map(|report| report.origin)
+            .collect();
+        let active = blueroute_core::NapSelection {
+            stars: hubs
+                .iter()
+                .map(|hub| blueroute_core::NapAssignment {
+                    hub: *hub,
+                    clients: uplinks
+                        .iter()
+                        .filter(|(_, uplink)| *uplink == hub)
+                        .map(|(client, _)| *client)
+                        .collect(),
+                })
+                .collect(),
+            unserved: BTreeSet::new(),
+        };
+        Some(PlanningView {
+            inputs,
+            proposed,
+            active,
+            uplinks,
+        })
+    }
+
     /// The current reports, this node's own included, for planning and diagnostics (T5c).
     pub fn current_reports(&self, now_ms: u64) -> Vec<MemberReport> {
         self.lock()
@@ -439,15 +509,7 @@ impl TopologyExchange {
             digest.update(&body);
         }
         // Router approvals are inputs too: the plan depends on them.
-        let routers: BTreeSet<NodeId> = reports
-            .iter()
-            .map(|report| report.origin)
-            .filter(|origin| {
-                state
-                    .vouches
-                    .router_approved(*origin, &state.approvals, &state.revoked, now_ms)
-            })
-            .collect();
+        let routers = Self::routers(&state, &reports, now_ms);
         digest.update(b"routers\0");
         for router in &routers {
             digest.update(router.as_bytes());
@@ -720,6 +782,37 @@ mod tests {
                 .map(|message| to.exchange.receive(message, self.id(), self.key(), now))
                 .collect()
         }
+    }
+
+    /// P9-004 T6d3b: the actuator's view. The records show the host with both clients attached
+    /// (the active star), each client's uplink, and a proposal over the same members.
+    #[test]
+    fn the_planning_view_shows_the_active_star_and_each_uplink() {
+        let (host, a, b) = (Node::new(1), Node::new(2), Node::new(3));
+        assert!(host.exchange.planning_view(1_000).is_none());
+        host.refresh(true, None, &[&a, &b], 1_000);
+        a.refresh(false, Some(&host), &[&host], 1_000);
+        b.refresh(false, Some(&host), &[&host], 1_000);
+        a.offer(&host, 1_100);
+        b.offer(&host, 1_100);
+        let view = host.exchange.planning_view(1_200).unwrap();
+        assert_eq!(view.active.stars.len(), 1);
+        assert_eq!(view.active.stars[0].hub, host.id());
+        assert_eq!(view.active.stars[0].clients, vec![a.id(), b.id()]);
+        assert_eq!(
+            view.uplinks,
+            BTreeMap::from([(a.id(), host.id()), (b.id(), host.id())])
+        );
+        let proposed: BTreeSet<NodeId> = view
+            .proposed
+            .stars
+            .iter()
+            .flat_map(|star| std::iter::once(star.hub).chain(star.clients.iter().copied()))
+            .collect();
+        assert_eq!(proposed, BTreeSet::from([host.id(), a.id(), b.id()]));
+        // Gone with the records.
+        let lifetime = u64::from(RECORD_LIFETIME_SECONDS) * 1_000;
+        assert!(host.exchange.planning_view(1_200 + lifetime).is_none());
     }
 
     /// P9-004 T6d2: a hub's signed radio address reaches a member through a relay, and is gone

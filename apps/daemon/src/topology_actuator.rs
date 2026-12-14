@@ -239,6 +239,102 @@ impl<L: RadioLinks> LocalNapBackend for RadioNapBackend<L> {
     }
 }
 
+/// The rebuild policy a hub acts with (hardware-test defaults, T6d3b): proposal persistence at
+/// the agreement minimum, two minutes' dwell between changes, and failure backoff from 30 s up
+/// to 10 minutes.
+pub const ACTING_POLICY: blueroute_core::TopologyRebuildPolicy =
+    blueroute_core::TopologyRebuildPolicy {
+        stability: blueroute_core::TopologyStabilityPolicy {
+            min_dwell_ms: 120_000,
+            min_cost_improvement: 20,
+            retry_base_ms: 30_000,
+            retry_max_ms: 600_000,
+        },
+        min_proposal_persistence_ms: blueroute_core::MIN_AGREEMENT_PERSISTENCE_MS,
+    };
+
+/// A running host's actuator over its own radio, for the network it was built for.
+pub struct HostActuator {
+    network: blueroute_core::NetworkId,
+    inner: TopologyActuator<RadioNapBackend<blueroute_linux::LinuxRadioLinks>>,
+}
+
+fn adapter_name(adapter: &blueroute_linux::AdapterHandle) -> &str {
+    adapter.as_str().rsplit('/').next().unwrap_or_default()
+}
+
+/// One actuator tick on a running host (T6d3b), called by the control worker after a record
+/// refresh. Builds the actuator for this network's radio on first use or after the network
+/// changed; a failure to build or tick is logged and retried on the next refresh.
+pub fn tick_host_actuator(
+    slot: &mut Option<HostActuator>,
+    radio: crate::HostingRadio,
+    exchange: std::sync::Arc<crate::topology_exchange::TopologyExchange>,
+    node: NodeId,
+    now_ms: u64,
+) {
+    let report = |event: &str, error: &CoreError| {
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                "component": "topology_actuator",
+                "event": event,
+                "outcome": "failed",
+                "failure_class": format!("{:?}", error.kind()),
+            })
+        );
+    };
+    if slot
+        .as_ref()
+        .is_none_or(|host| host.network != radio.network)
+    {
+        let built = blueroute_linux::LinuxRadioLinks::new(
+            radio.bluez.clone(),
+            adapter_name(&radio.adapter),
+            radio.bridge.clone(),
+        )
+        .and_then(|links| {
+            let directory_source = exchange.clone();
+            let directory: RadioDirectory =
+                Box::new(move || directory_source.radio_directory(crate::unix_time_ms()));
+            let operator = LocalNapOperator::new(node, ACTING_POLICY, now_ms)?;
+            Ok(TopologyActuator::new(
+                operator,
+                RadioNapBackend::new(links, directory),
+            ))
+        });
+        match built {
+            Ok(inner) => {
+                *slot = Some(HostActuator {
+                    network: radio.network,
+                    inner,
+                });
+            }
+            Err(error) => {
+                *slot = None;
+                report("build", &error);
+                return;
+            }
+        }
+    }
+    let Some(host) = slot.as_mut() else {
+        return;
+    };
+    let Some(view) = exchange.planning_view(now_ms) else {
+        return;
+    };
+    let moved_up = |client: NodeId| view.uplinks.get(&client).is_some_and(|hub| *hub != node);
+    if let Err(error) = host.inner.tick(
+        &view.inputs,
+        &view.proposed,
+        &view.active,
+        &moved_up,
+        now_ms,
+    ) {
+        report("tick", &error);
+    }
+}
+
 /// One node's operator and backend.
 pub struct TopologyActuator<B> {
     operator: LocalNapOperator,
@@ -848,6 +944,13 @@ mod tests {
         idle.tick(&inputs, &better, &active, &|_| false, 20_000)
             .unwrap();
         assert!(empty.reserve(node(9)).is_err());
+    }
+
+    #[test]
+    fn the_adapter_name_is_the_last_path_element() {
+        let adapter = blueroute_linux::AdapterHandle::new("/org/bluez/hci1").unwrap();
+        assert_eq!(adapter_name(&adapter), "hci1");
+        assert!(LocalNapOperator::new(node(1), ACTING_POLICY, 0).is_ok());
     }
 
     #[test]

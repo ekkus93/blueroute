@@ -255,6 +255,11 @@ impl BluezBackend {
     /// (RIG-02). Only for a peer whose NAP session the kernel proved was bridged into this
     /// network's bridge: BlueZ offers no per-session disconnect for NAP clients, so every other
     /// profile of that device drops too. A device that is gone or already disconnected is done.
+    /// The Bluetooth address of `adapter` (P9-004 T6d3b: this node's radio hint).
+    pub async fn adapter_address(&self, adapter: &AdapterHandle) -> Result<[u8; 6], CoreError> {
+        parse_bd_address(&adapter_address_text(&self.connection, adapter.as_str()).await?)
+    }
+
     pub async fn disconnect_device(&self, peer: &PeerHandle) -> Result<(), CoreError> {
         let proxy = crate::uncached_proxy(
             &self.connection,
@@ -1220,7 +1225,14 @@ async fn local_adapter_address_for_peer(
     connection: &Connection,
     peer: &PeerHandle,
 ) -> Result<String, CoreError> {
-    let adapter_path = peer_adapter_path(peer)?;
+    adapter_address_text(connection, peer_adapter_path(peer)?).await
+}
+
+/// BlueZ's `Address` of the adapter at `adapter_path`, as BlueZ writes it (`AA:BB:CC:DD:EE:FF`).
+async fn adapter_address_text(
+    connection: &Connection,
+    adapter_path: &str,
+) -> Result<String, CoreError> {
     let proxy = crate::uncached_proxy(connection, BLUEZ_SERVICE, adapter_path, ADAPTER_INTERFACE)
         .await
         .map_err(|error| {
@@ -1248,6 +1260,30 @@ pub fn peer_bd_address(peer: &PeerHandle) -> Result<[u8; 6], CoreError> {
     let (_, device) = peer.as_str().rsplit_once("/dev_").ok_or_else(invalid)?;
     let mut address = [0_u8; 6];
     let mut parts = device.split('_');
+    for byte in &mut address {
+        let part = parts.next().ok_or_else(invalid)?;
+        if part.len() != 2 {
+            return Err(invalid());
+        }
+        *byte = u8::from_str_radix(part, 16).map_err(|_| invalid())?;
+    }
+    if parts.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(address)
+}
+
+/// A Bluetooth address as BlueZ writes it: six colon-separated pairs of hex digits.
+pub fn parse_bd_address(text: &str) -> Result<[u8; 6], CoreError> {
+    let invalid = || {
+        CoreError::with_diagnostic(
+            ErrorKind::ProtocolError,
+            "BlueZ reported a malformed Bluetooth address",
+            text,
+        )
+    };
+    let mut address = [0_u8; 6];
+    let mut parts = text.split(':');
     for byte in &mut address {
         let part = parts.next().ok_or_else(invalid)?;
         if part.len() != 2 {
@@ -1835,6 +1871,23 @@ mod tests {
                 assert!(control.states.lock().unwrap().get(&adapter()).is_none());
                 assert_eq!(stand.unregisters.load(Ordering::SeqCst), 1);
             });
+        }
+    }
+
+    #[test]
+    fn bluez_addresses_parse_only_in_their_exact_form() {
+        assert_eq!(
+            parse_bd_address("0A:1b:2C:3d:4E:5f").unwrap(),
+            [0x0a, 0x1b, 0x2c, 0x3d, 0x4e, 0x5f]
+        );
+        for bad in [
+            "",
+            "0A:1B:2C:3D:4E",
+            "0A:1B:2C:3D:4E:5F:60",
+            "0A1B2C3D4E5F",
+            "0A:1B:2C:3D:4E:G0",
+        ] {
+            assert!(parse_bd_address(bad).is_err(), "{bad}");
         }
     }
 

@@ -96,6 +96,21 @@ pub trait NetworkOperations: Send + Sync {
     /// is never older than what status reports. Recording an observation must not touch
     /// networking.
     fn observe_capabilities(&self, _capabilities: &NodeCapabilities) {}
+
+    /// The running host's radio, for the topology actuator (P9-004 T6d3b). `None` when this
+    /// node hosts nothing or the runtime has no radio.
+    fn hosting_radio(&self) -> Option<HostingRadio> {
+        None
+    }
+}
+
+/// What the topology actuator needs of a running host's radio (P9-004 T6d3b).
+#[derive(Clone)]
+pub struct HostingRadio {
+    pub network: NetworkId,
+    pub adapter: AdapterHandle,
+    pub bridge: NetworkInterfaceHandle,
+    pub bluez: BluezBackend,
 }
 
 pub trait NetworkIdGenerator: Send + Sync {
@@ -127,6 +142,11 @@ impl NetworkIdGenerator for SystemNetworkIdGenerator {
 }
 
 pub trait StarHostRuntime: Send + Sync {
+    /// The running host's radio (P9-004 T6d3b); `None` when not hosting.
+    fn hosting_radio(&self) -> Option<HostingRadio> {
+        None
+    }
+
     /// A transition-safe, read-only snapshot of the active NAP control IP.
     fn observed_owned_control_endpoint(
         &self,
@@ -571,6 +591,17 @@ fn same_host_ownership(
 }
 
 impl StarHostRuntime for LinuxStarHostRuntime {
+    fn hosting_radio(&self) -> Option<HostingRadio> {
+        let active = self.active.lock().ok()?;
+        let host = active.as_ref()?;
+        Some(HostingRadio {
+            network: host.network,
+            adapter: host.adapter.clone(),
+            bridge: host.bridge.clone(),
+            bluez: host.bluez.clone(),
+        })
+    }
+
     fn bind_guarded_control_listener(
         &self,
         config: DaemonConfig,
@@ -1410,6 +1441,10 @@ where
     R: StarHostRuntime,
     G: NetworkIdGenerator,
 {
+    fn hosting_radio(&self) -> Option<HostingRadio> {
+        self.runtime.hosting_radio()
+    }
+
     fn observe_capabilities(&self, capabilities: &NodeCapabilities) {
         // A poisoned slot keeps refusing in `current_capabilities`; never fail open here.
         if let Ok(mut slot) = self.capabilities.lock() {
