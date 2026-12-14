@@ -1658,7 +1658,7 @@ Desktop accessibility pass · `TODO.md:2819` · status line: none · consolidate
 
 | Line | Kind | Depth | Source state | Text | Verdict | Evidence or gap |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2821 | checkbox | 0 | [x] | keyboard navigation (only native buttons, inputs and forms in document order; no custom... | Met (scoped) | Keyboard tests App.test.tsx:281,405. Text 'only native buttons...no custom widgets' is stale since 2026-12-11 Material redesign (@material/web elements); no live keyboard pass recorded |
+| 2821 | checkbox | 0 | [x] | keyboard navigation (only native buttons, inputs and forms in document order; no custom... | Met (scoped) | Keyboard tests App.test.tsx:281,405. Text 'only native buttons...no custom widgets' is stale since 2026-12-11 Material redesign (@material/web elements); no live keyboard pass recorded *Later (2026-12-13): the item was reworded to describe the Material 3 components.* |
 | 2822 | checkbox | 0 | [x] | focus states (`:focus-visible` outline on a dedicated focus token in both themes). | Met | :focus-visible rules in apps/desktop/ui/src/theme/app.css:162,573 |
 | 2823 | checkbox | 0 | [x] | semantic labels (labelled card regions, labelled forms and lists, alerts versus polite... | Met | Labelled cards/lists (e.g. SettingsScreen.tsx:103 aria-label), Notice alert vs status (components.tsx:77) |
 | 2824 | checkbox | 0 | [x] | contrast (2026-11-12: every text/background token pair computed at WCAG AA or better in... | Met (scoped) | Computed pairs recorded at AA (TODO.md:2706: min 4.90 light, 5.17 dark after redesign); no automated contrast check in the repo |

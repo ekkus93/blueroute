@@ -2828,7 +2828,7 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 
 ## P12-011 — Desktop accessibility pass
 
-- [x] keyboard navigation (only native buttons, inputs and forms in document order; no custom widgets or pointer-only actions *(2026-12-13, CCR-R3-05: true when written; the 2026-12-11 redesign uses Material web components, so this needs the open live keyboard pass)*; create and rename submit from the keyboard, tested).
+- [x] keyboard navigation. The app is built from Material 3 web components (`@material/web` 2.5.0: buttons, icon buttons, text field, radio, dialog, progress and ripple), which bring their own keyboard handling. Beside them are native `<button>`s in the navigation rail and one BlueRoute control, the selectable list row (`ListItem`, a `role="button"` row that opens on Enter or Space; tested). Create and rename are labelled forms that submit from the keyboard (tested). No action is pointer-only. The keyboard behaviour inside the Material components comes from the library and is still to be checked in the real Tauri window, with the screen reader, under the open acceptance below. *(Reworded 2026-12-13 at the maintainer's request. The 2026-11 text, "only native buttons, inputs and forms in document order; no custom widgets or pointer-only actions", described the app before the 2026-12-11 Material 3 redesign; CCR-R3-05 flagged it.)*
 - [x] focus states (`:focus-visible` outline on a dedicated focus token in both themes).
 - [x] semantic labels (labelled card regions, labelled forms and lists, alerts versus polite status, decorative icons hidden).
 - [x] contrast (2026-11-12: every text/background token pair computed at WCAG AA or better in light and dark; minimum 5.26:1).

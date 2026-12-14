@@ -1133,7 +1133,7 @@ adapter pair, dated 2026-12-13). The register now has 155 task rows, matching `T
 - The P1-001, P1-002 and P1-005 consolidated summaries list done work, or a condition that is not
   in the task.
 - P12-001 and P12-002 count "no" and "four" commands; there are now ten, each granted separately.
-- P12-011 says "no custom widgets"; the 2026-12-11 redesign uses Material components.
+- P12-011 says "no custom widgets"; the 2026-12-11 redesign uses Material components. *Later (2026-12-13): reworded at the maintainer's request to describe the Material 3 components and the one BlueRoute list row.*
 - P13-002's status line says no real `bluetoothd` restart was run; the 2026-12-11 note records
   one.
 - The BR-04 boxes in `TODO_CONSOLIDATED.md` are still unticked after the fix.
@@ -1240,7 +1240,7 @@ text (CCR-R2-02/03).
   CI job has run since 2026-11-12.
 - P1-001, P1-002 and P1-005: each consolidated summary says what is actually still open.
 - P12-001 and P12-002: "no" and "four" commands; there are now ten, each granted individually.
-- P12-011: "no custom widgets"; the redesign uses Material web components.
+- P12-011: "no custom widgets"; the redesign uses Material web components. *Later (2026-12-13): reworded at the maintainer's request to describe the Material 3 components and the one BlueRoute list row.*
 - P13-002: a real `bluetooth.service` restart on the rig host was repaired on 2026-12-11;
   second-device rediscovery is still unrecorded.
 
