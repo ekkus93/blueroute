@@ -147,9 +147,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     // Load and validate durable cryptographic peer pins before serving requests.
     // Legacy NodeId trust alone cannot authorize a control connection, and a
     // corrupt, unsupported or insecure pin store must prevent daemon startup.
-    // This does not enroll peers: the out-of-band user-verification ceremony
-    // and wiring mutual TLS into the peer transport are separate mandatory
-    // P7 prerequisites.
+    // Loading enrolls no one: operators enroll keys by typing the other side's
+    // fingerprint (`peer enroll`, `peer set-join-host`).
     let peer_pin_store = PeerPinStore::new(peer_pin_directory(&state_directory));
     peer_pin_store.load()?;
     let pending_join_operations = Arc::new(PendingJoinOperations::new(
