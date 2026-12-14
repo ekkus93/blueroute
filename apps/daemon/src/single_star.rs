@@ -17,8 +17,9 @@ use blueroute_core::{
 };
 use blueroute_linux::{
     ActiveIpv4Prefix, AdapterHandle, BluetoothBackend, BluezBackend, InterfaceAddress,
-    IpNetworkBackend, IpNetworkObservationBackend, NetworkAdvertisement, NetworkInterfaceHandle,
-    NetworkManagerBackend, NetworkMembershipStore, NetworkStateBackend, PanBackend,
+    IpNetworkBackend, IpNetworkObservationBackend, LinuxRoute, NetworkAdvertisement,
+    NetworkInterfaceHandle, NetworkManagerBackend, NetworkMembershipStore, NetworkStateBackend,
+    PanBackend, plan_linux_route_reconciliation,
 };
 use blueroute_protocol::{ClosingNetwork, DiagnosticInterface, NetworkSummary, UnresolvedLeave};
 
@@ -384,6 +385,56 @@ async fn reassert_bluetooth<B: HostBluetooth>(
         }
         Err(error) => (state, Err(error)),
     }
+}
+
+/// The route operations the running host check needs (P13-001), so it is tested without
+/// NetworkManager. `owned_routes` lists only routes on BlueRoute-owned profiles, of every network.
+trait HostRoutes: Sync {
+    fn owned_routes(&self) -> NetworkOperationFuture<'_, Vec<LinuxRoute>>;
+    fn remove_owned_route(&self, route: LinuxRoute) -> NetworkOperationFuture<'_, ()>;
+}
+
+impl HostRoutes for NetworkManagerBackend {
+    fn owned_routes(&self) -> NetworkOperationFuture<'_, Vec<LinuxRoute>> {
+        IpNetworkBackend::routes(self)
+    }
+
+    fn remove_owned_route(&self, route: LinuxRoute) -> NetworkOperationFuture<'_, ()> {
+        IpNetworkBackend::remove_route(self, route)
+    }
+}
+
+/// The routes a host wants for its network. A single star routes nothing: its clients share the
+/// bridge's subnet, which the address alone makes reachable. A routed topology (P8) adds its
+/// routes here.
+fn desired_host_routes(_network: NetworkId) -> Vec<LinuxRoute> {
+    Vec::new()
+}
+
+/// Compare the routes this network wants with the routes its owned profiles carry, and remove
+/// any it does not want, such as one left by an earlier build or added by hand to the owned
+/// profile. Routes owned by another network, and every route not on a BlueRoute-owned profile,
+/// are never touched; an owned route that shares a destination with one of them is refused, not
+/// guessed at. Returns whether anything was removed.
+async fn reconcile_host_routes<N: HostRoutes>(
+    backend: &N,
+    network: NetworkId,
+) -> Result<bool, CoreError> {
+    let observed = backend.owned_routes().await?;
+    let plan = plan_linux_route_reconciliation(network, &desired_host_routes(network), &observed)?;
+    // Adding a route needs the whole kernel table to rule out a foreign one at that destination
+    // (P8-005's executor); owned profiles alone cannot show that.
+    if !plan.upsert.is_empty() {
+        return Err(CoreError::new(
+            ErrorKind::InvalidState,
+            "the running host check cannot add routes",
+        ));
+    }
+    let changed = !plan.remove.is_empty();
+    for route in plan.remove {
+        backend.remove_owned_route(route).await?;
+    }
+    Ok(changed)
 }
 
 /// How long a host operation waits for another one to finish before failing (RIG-01).
@@ -802,6 +853,9 @@ impl StarHostRuntime for LinuxStarHostRuntime {
             )
             .await;
             let repaired_bluetooth = bluetooth.as_ref().is_ok_and(|changed| *changed);
+            // Routes are checked on every pass, whatever happened above: a route needs no
+            // restart to appear on the owned profile.
+            let routes = reconcile_host_routes(&active.network_backend, network).await;
             repaired.adapter = hosting.adapter;
             repaired.advertisement = hosting.advertisement;
             repaired.advertised = hosting.advertised;
@@ -821,7 +875,8 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                 }
             }
             bluetooth?;
-            Ok(repaired_anything)
+            let repaired_routes = routes?;
+            Ok(repaired_anything || repaired_routes)
         })
     }
 
@@ -4064,6 +4119,121 @@ mod tests {
                 .filter(|step| **step == "start nap")
                 .count();
             assert_eq!(nap_starts, 1);
+        }
+    }
+
+    /// P13-001: the running host check compares the routes the network wants (none, for a single
+    /// star) with the routes its owned profiles carry.
+    mod host_routes {
+        use super::*;
+
+        #[derive(Default)]
+        struct FakeRoutes {
+            routes: Mutex<Vec<LinuxRoute>>,
+            removed: Mutex<Vec<LinuxRoute>>,
+            fail_removal: bool,
+        }
+
+        impl HostRoutes for FakeRoutes {
+            fn owned_routes(&self) -> NetworkOperationFuture<'_, Vec<LinuxRoute>> {
+                Box::pin(async move { Ok(self.routes.lock().unwrap().clone()) })
+            }
+
+            fn remove_owned_route(&self, route: LinuxRoute) -> NetworkOperationFuture<'_, ()> {
+                Box::pin(async move {
+                    if self.fail_removal {
+                        return Err(CoreError::new(
+                            ErrorKind::NetworkBackendUnavailable,
+                            "injected removal",
+                        ));
+                    }
+                    self.routes.lock().unwrap().retain(|kept| *kept != route);
+                    self.removed.lock().unwrap().push(route);
+                    Ok(())
+                })
+            }
+        }
+
+        const OURS: [u8; 16] = [0x61; 16];
+        const OTHER: [u8; 16] = [0x62; 16];
+
+        fn route(owner: [u8; 16], destination: &str) -> LinuxRoute {
+            LinuxRoute {
+                destination: blueroute_core::IpPrefix::new(destination.parse().unwrap(), 24)
+                    .unwrap(),
+                via: Some("10.201.7.2".parse().unwrap()),
+                interface: NetworkInterfaceHandle::new("brb-94bd7e05").unwrap(),
+                metric: 100,
+                owner: NetworkId::from_bytes(owner),
+            }
+        }
+
+        fn check(backend: &FakeRoutes) -> Result<bool, CoreError> {
+            futures_lite::future::block_on(reconcile_host_routes(
+                backend,
+                NetworkId::from_bytes(OURS),
+            ))
+        }
+
+        #[test]
+        fn a_host_without_owned_routes_changes_nothing() {
+            let backend = FakeRoutes::default();
+            assert!(!check(&backend).unwrap());
+            assert!(backend.removed.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn a_stale_route_of_the_network_is_removed_once() {
+            let backend = FakeRoutes::default();
+            let stale = route(OURS, "10.202.0.0");
+            *backend.routes.lock().unwrap() = vec![stale.clone()];
+            assert!(check(&backend).unwrap(), "the removal is reported");
+            assert_eq!(*backend.removed.lock().unwrap(), [stale]);
+            assert!(!check(&backend).unwrap(), "settled");
+            assert_eq!(backend.removed.lock().unwrap().len(), 1);
+        }
+
+        #[test]
+        fn another_networks_routes_are_left_alone() {
+            let backend = FakeRoutes::default();
+            *backend.routes.lock().unwrap() = vec![route(OTHER, "10.203.0.0")];
+            assert!(!check(&backend).unwrap());
+            assert!(backend.removed.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn an_owned_route_sharing_a_destination_with_another_owner_is_refused() {
+            let backend = FakeRoutes::default();
+            *backend.routes.lock().unwrap() =
+                vec![route(OURS, "10.204.0.0"), route(OTHER, "10.204.0.0")];
+            assert_eq!(check(&backend).unwrap_err().kind(), ErrorKind::InvalidInput);
+            assert!(backend.removed.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn an_owned_route_that_cannot_be_read_safely_is_refused() {
+            let backend = FakeRoutes::default();
+            let mut invalid = route(OURS, "10.205.0.0");
+            invalid.metric = 0;
+            *backend.routes.lock().unwrap() = vec![invalid];
+            check(&backend).unwrap_err();
+            assert!(backend.removed.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn a_failed_removal_fails_the_check_and_is_retried() {
+            let mut backend = FakeRoutes {
+                fail_removal: true,
+                ..FakeRoutes::default()
+            };
+            *backend.routes.lock().unwrap() = vec![route(OURS, "10.206.0.0")];
+            assert_eq!(
+                check(&backend).unwrap_err().kind(),
+                ErrorKind::NetworkBackendUnavailable
+            );
+            backend.fail_removal = false;
+            assert!(check(&backend).unwrap());
+            assert!(backend.routes.lock().unwrap().is_empty());
         }
     }
 }

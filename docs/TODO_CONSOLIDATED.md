@@ -508,7 +508,7 @@ task and acceptance procedures when implementing or closing it.
 
 | Task | Status | Implementation and acceptance |
 | --- | --- | --- |
-| [P13-001](TODO.md#p13-001--central-desired-vs-observed-reconciliation-loop) · Central desired-vs-observed reconciliation loop | Partial | Observe host and client state at startup and during operation. BR-03 software and rig evidence recorded 2026-12-12 (C-01). Integrate live route changes once a routed graph exists. |
+| [P13-001](TODO.md#p13-001--central-desired-vs-observed-reconciliation-loop) · Central desired-vs-observed reconciliation loop | Partial | Observe host and client state at startup and during operation. BR-03 software and rig evidence recorded 2026-12-12 (C-01). Routes joined the running host check 2026-12-14 (software): unwanted owned routes are removed; a rig check and P8 route additions remain. |
 | [P13-002](TODO.md#p13-002--handle-bluez-restart) · Handle BlueZ restart | Partial | BlueZ restart repaired on the rig. Verify discovery from a second device, handle partial registration failures, and keep missing required service health accurate. |
 | [P13-003](TODO.md#p13-003--handle-networkmanager-restart) · Handle NetworkManager restart | Partial | Owner and address reconciliation is implemented. Restart NetworkManager with an active host and client, and verify unique owned state and preserved foreign state. |
 | [P13-004](TODO.md#p13-004--handle-bluetooth-adapter-resetchange) · Handle Bluetooth adapter reset/change | Partial | Power cycle and simulated unplug/replug passed on tested roles. Qualify multi-adapter transition and readiness refresh. BR-03: adapter unbind/rebind on the host recovered without restart and was rediscovered on 2026-12-12 (one controller). |
