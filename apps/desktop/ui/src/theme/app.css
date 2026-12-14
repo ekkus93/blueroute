@@ -549,30 +549,36 @@ code {
 
 /* ---------- Lists ---------- */
 
+/* Material 3 lists (md-list, md-list-item), tuned to sit inside a card. */
 .list {
-  display: grid;
+  --md-list-container-color: transparent;
+  padding: 0;
 }
 
-.list-item {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 4px;
+.list md-list-item {
+  --md-list-item-leading-space: 4px;
+  --md-list-item-trailing-space: 4px;
+  --md-list-item-top-space: 12px;
+  --md-list-item-bottom-space: 12px;
+  --md-list-item-label-text-color: var(--md-sys-color-on-surface);
+  --md-list-item-label-text-size: 15px;
+  --md-list-item-label-text-line-height: 22px;
+  --md-list-item-label-text-weight: 600;
+  --md-list-item-supporting-text-color: var(--md-sys-color-on-surface-variant);
+  --md-list-item-supporting-text-size: 13px;
+  --md-list-item-supporting-text-line-height: 18px;
+  /* Rows are as tall as their content (the 44px avatar), not the default two-line minimum. */
+  --md-list-item-one-line-container-height: 0;
+  --md-list-item-two-line-container-height: 0;
+  overflow-wrap: anywhere;
 }
 
-.list-item.selectable {
-  cursor: pointer;
+.list md-list-item[type="button"] {
   border-radius: 12px;
 }
 
-.list-item.selectable:hover {
-  background: color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent);
-}
-
-.list-item.selectable:focus-visible {
-  outline: 2px solid var(--md-sys-color-primary);
-  outline-offset: 2px;
+.list md-list-item + md-list-item {
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 60%, transparent);
 }
 
 .copy-row {
@@ -595,29 +601,6 @@ code {
 .dialog-content .copy-row .mono {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.list-item + .list-item {
-  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 60%, transparent);
-}
-
-.list-text {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.list-headline {
-  font-size: 15px;
-  line-height: 22px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.list-supporting {
-  color: var(--md-sys-color-on-surface-variant);
-  font-size: 13px;
-  line-height: 18px;
 }
 
 .avatar {

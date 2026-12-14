@@ -4,7 +4,7 @@
 import React, { useState } from "react";
 import type { HealthLevel, NetworkSummary } from "../daemon";
 import { AVAILABILITY_TEXT, HEALTH_TEXT, ISSUE_TEXT, REACHABILITY_TEXT } from "../text";
-import { Button, Card, HelpButton, ListItem, StatusBadge } from "../components";
+import { Button, Card, HelpButton, List, ListItem, StatusBadge } from "../components";
 import type { Tone } from "../components";
 import { Icon } from "../icons";
 import type { DaemonApi, Snapshot } from "../useDaemon";
@@ -124,7 +124,7 @@ function NotInNetwork({
           </>
         }
       >
-        <ul className="list" aria-label="Readiness">
+        <List label="Readiness">
           <ListItem
             icon="bluetooth"
             headline="Bluetooth"
@@ -161,7 +161,7 @@ function NotInNetwork({
               </StatusBadge>
             }
           />
-        </ul>
+        </List>
         {issues.length > 0 && (
           <ul className="stack" aria-label="Things to fix">
             {issues.map((issue) => (
@@ -256,7 +256,7 @@ function InNetwork({
         {preview.length === 0 ? (
           <p className="supporting">No other devices are shown yet.</p>
         ) : (
-          <ul className="list">
+          <List>
             {preview.map((device) => (
               <ListItem
                 key={device.id}
@@ -273,7 +273,7 @@ function InNetwork({
                 }
               />
             ))}
-          </ul>
+          </List>
         )}
       </Card>
 

@@ -50,6 +50,8 @@ declare module "react" {
       "md-focus-ring": Base & { inward?: boolean };
       "md-circular-progress": Base & { indeterminate?: boolean };
       "md-radio": RadioProps;
+      "md-list": Base;
+      "md-list-item": Base & { type?: "text" | "button" | "link"; disabled?: boolean };
       "md-ripple": Base & { disabled?: boolean };
       "md-outlined-text-field": TextFieldProps;
     }

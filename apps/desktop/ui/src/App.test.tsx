@@ -139,6 +139,27 @@ function goTo(page: "Network" | "Devices" | "Diagnose" | "Settings") {
   );
 }
 
+/** A Material list (md-list), found by its label. */
+function findList(label: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const list = document.querySelector<HTMLElement>(`md-list[aria-label="${label}"]`);
+    if (list === null) throw new Error(`no list labelled ${label}`);
+    return list;
+  });
+}
+
+/** A selectable Material list row (a button row that opens a dialog), found by its headline. */
+function findRow(headline: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const row = Array.from(
+      document.querySelectorAll<HTMLElement>('md-list-item[type="button"]'),
+    ).find((item) => item.querySelector('[slot="headline"]')?.textContent === headline);
+    if (row === undefined) throw new Error(`no selectable row for ${headline}`);
+    expect(row.getAttribute("aria-haspopup")).toBe("dialog");
+    return row;
+  });
+}
+
 /** Types into a Material text field (without its component registered, value is a plain prop). */
 function typeInto(label: string, value: string) {
   const field = screen.getByLabelText(label) as HTMLElement & { value: string };
@@ -247,7 +268,7 @@ test("another device's reported version and capabilities sit under technical det
   );
   await screen.findByRole("heading", { name: "Lab" });
   goTo("Devices");
-  fireEvent.click(await screen.findByRole("button", { name: "Laptop, details" }));
+  fireEvent.click(await findRow("Laptop"));
   const details = document.querySelector("md-dialog details") as HTMLDetailsElement;
   expect(details.open).toBe(false);
   const text = details.textContent ?? "";
@@ -258,7 +279,7 @@ test("another device's reported version and capabilities sit under technical det
   expect(text).toContain("Reported by this device.");
   fireEvent.click(button("Close"));
   // This computer reports nothing about itself here.
-  fireEvent.click(screen.getByRole("button", { name: "This PC, details" }));
+  fireEvent.click(await findRow("This PC"));
   expect(document.querySelector("md-dialog")?.textContent).not.toContain("BlueRoute version");
 });
 
@@ -266,7 +287,7 @@ test("a device opens its details, with identifiers folded under technical detail
   render(<App api={fakeApi({ devices: twoDevices })} subscribe={fakeSubscribe().subscribe} />);
   await screen.findByRole("heading", { name: "Lab" });
   goTo("Devices");
-  fireEvent.click(await screen.findByRole("button", { name: "Old PC, details" }));
+  fireEvent.click(await findRow("Old PC"));
   let dialog = document.querySelector("md-dialog") as HTMLElement;
   expect(dialog.textContent).toContain("Offline");
   expect(dialog.textContent).toContain("Not reachable right now");
@@ -278,8 +299,9 @@ test("a device opens its details, with identifiers folded under technical detail
   fireEvent.click(button("Close"));
   expect(document.querySelector("md-dialog")).toBeNull();
 
-  // The keyboard opens a row too.
-  fireEvent.keyDown(screen.getByRole("button", { name: "This PC, details" }), { key: "Enter" });
+  // A row is an md-list-item button row, so Enter and Space reach it as a click (the element's
+  // own keyboard handling, which these tests do not load).
+  fireEvent.click(await findRow("This PC"));
   dialog = document.querySelector("md-dialog") as HTMLElement;
   expect(dialog.textContent).toContain("This computer");
   expect(dialog.textContent).not.toContain("Offline");
@@ -430,7 +452,7 @@ test("Diagnose a problem reports only what the daemon reported, with guidance", 
   render(<App api={fakeApi()} subscribe={fakeSubscribe().subscribe} />);
   await screen.findByRole("heading", { name: "Lab" });
   goTo("Diagnose");
-  const list = await screen.findByRole("list", { name: "Problems found" });
+  const list = await findList("Problems found");
   expect(list.textContent).toContain("Old PC can't be reached right now");
   expect(list.textContent).not.toMatch(/Bluetooth is off/);
   expect(screen.getByRole("region", { name: "Other things to try" })).toBeTruthy();
@@ -439,7 +461,7 @@ test("Diagnose a problem reports only what the daemon reported, with guidance", 
 test("Diagnose a problem explains an unavailable service and a missing adapter", async () => {
   const down = fakeApi({ overview: () => Promise.reject("daemon_unavailable") });
   render(<App api={down} subscribe={fakeSubscribe().subscribe} initialDestination="diagnose" />);
-  const list = await screen.findByRole("list", { name: "Problems found" });
+  const list = await findList("Problems found");
   expect(list.textContent).toContain("background service is not running");
   cleanup();
 
@@ -457,7 +479,7 @@ test("Diagnose a problem explains an unavailable service and a missing adapter",
   render(
     <App api={noBluetooth} subscribe={fakeSubscribe().subscribe} initialDestination="diagnose" />,
   );
-  const found = await screen.findByRole("list", { name: "Problems found" });
+  const found = await findList("Problems found");
   expect(found.textContent).toContain("Bluetooth is off or missing");
   expect(found.textContent).toContain("lacks a needed network feature");
 });
@@ -470,7 +492,7 @@ test("Diagnose a problem reports a client link that gave up or needs attention",
       initialDestination="diagnose"
     />,
   );
-  const list = await screen.findByRole("list", { name: "Problems found" });
+  const list = await findList("Problems found");
   expect(list.textContent).toContain("stopped trying");
   expect(list.textContent).toContain("still part of the network");
   cleanup();
@@ -482,7 +504,7 @@ test("Diagnose a problem reports a client link that gave up or needs attention",
       initialDestination="diagnose"
     />,
   );
-  const found = await screen.findByRole("list", { name: "Problems found" });
+  const found = await findList("Problems found");
   expect(found.textContent).toContain("the host's key is missing");
 });
 
@@ -499,7 +521,7 @@ test("a network its host closed says to leave, on the Network page and in Diagno
       initialDestination="diagnose"
     />,
   );
-  const found = await screen.findByRole("list", { name: "Problems found" });
+  const found = await findList("Problems found");
   expect(found.textContent).toContain("The computer that runs the network closed it");
   expect(found.textContent).not.toContain("Try connecting again");
 });
@@ -674,7 +696,7 @@ test("settings rename this computer, say identity is unchanged, and list remembe
   const computer = await screen.findByRole("region", { name: "This computer" });
   expect(computer.textContent).toContain("BlueRoute Device");
   expect(await help("This computer")).toContain("identity never changes");
-  expect(screen.getByRole("list", { name: "Remembered networks" }).textContent).toContain("Lab");
+  expect((await findList("Remembered networks")).textContent).toContain("Lab");
   fireEvent.click(button("Rename"));
   // Empty or unchanged names cannot be submitted.
   expect(isDisabled(rename())).toBe(true);
@@ -711,7 +733,7 @@ test("a remembered network this computer is not in shows only in settings, with 
   expect(queryButton("Leave this network")).toBeNull();
   expect(screen.queryByText("Lab")).toBeNull();
   goTo("Settings");
-  const remembered = screen.getByRole("list", { name: "Remembered networks" });
+  const remembered = await findList("Remembered networks");
   expect(remembered.textContent).toContain("Lab");
   expect(remembered.textContent).not.toContain("Current");
   // A limit the daemon does not report is shown as such, never as a number.

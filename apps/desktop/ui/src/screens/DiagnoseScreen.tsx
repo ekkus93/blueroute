@@ -2,7 +2,7 @@
 // technical details (identifiers stay here, collapsed, out of the everyday screens).
 import React, { useState } from "react";
 import { diagnose, GENERAL_TIPS } from "../diagnose";
-import { Button, Card, EmptyState, ListItem, Loading, useSnackbar } from "../components";
+import { Button, Card, EmptyState, List, ListItem, Loading, useSnackbar } from "../components";
 import type { DesktopError } from "../daemon";
 import { Icon } from "../icons";
 import { normalizeError } from "../useDaemon";
@@ -96,7 +96,7 @@ export function DiagnoseScreen({
             BlueRoute has not reported any problems.
           </EmptyState>
         ) : (
-          <ul className="list" aria-label="Problems found">
+          <List label="Problems found">
             {findings.map((finding) => (
               <ListItem
                 key={finding.id}
@@ -106,7 +106,7 @@ export function DiagnoseScreen({
                 supporting={finding.help}
               />
             ))}
-          </ul>
+          </List>
         )}
       </Card>
 

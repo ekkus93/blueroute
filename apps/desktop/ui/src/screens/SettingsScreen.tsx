@@ -2,7 +2,7 @@
 // remembers, and the client limit (a policy setting, never a measured Bluetooth limit).
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { LIMIT_SOURCE_TEXT } from "../text";
-import { Button, Card, EmptyState, ListItem, StatusBadge } from "../components";
+import { Button, Card, EmptyState, List, ListItem, StatusBadge } from "../components";
 import { Icon } from "../icons";
 import type { IconName } from "../icons";
 import type { DaemonApi, Snapshot } from "../useDaemon";
@@ -43,7 +43,7 @@ export function SettingsScreen({
           </p>
         }
       >
-        <ul className="list">
+        <List>
           <ListItem
             icon="computer"
             avatarClass="primary"
@@ -54,7 +54,7 @@ export function SettingsScreen({
               </Button>
             }
           />
-        </ul>
+        </List>
       </Card>
 
       <div className="grid-2">
@@ -100,7 +100,7 @@ export function SettingsScreen({
         {networks.length === 0 ? (
           <EmptyState icon="lan" title="No remembered networks" />
         ) : (
-          <ul className="list" aria-label="Remembered networks">
+          <List label="Remembered networks">
             {networks.map((network) => (
               <ListItem
                 key={network.id}
@@ -113,7 +113,7 @@ export function SettingsScreen({
                 }
               />
             ))}
-          </ul>
+          </List>
         )}
       </Card>
 

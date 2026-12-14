@@ -326,7 +326,20 @@ export function Loading({ children = "Loading…" }: { children?: ReactNode }) {
   );
 }
 
-/** A two-line list row with a leading avatar icon and optional trailing content. */
+/** A Material 3 list (`md-list`): rows inside move focus with the arrow keys. */
+export function List({ label, children }: { label?: string; children: ReactNode }) {
+  return (
+    <md-list aria-label={label} className="list">
+      {children}
+    </md-list>
+  );
+}
+
+/**
+ * A Material 3 list row (`md-list-item`) with a leading avatar icon and optional trailing content.
+ * `onSelect` makes it a button row (Enter or Space too) that opens a dialog. Its accessible name
+ * is its text: the element does not pass an `aria-label` on.
+ */
 export function ListItem({
   icon,
   avatarClass,
@@ -334,43 +347,27 @@ export function ListItem({
   supporting,
   trailing,
   onSelect,
-  label,
 }: {
   icon: IconName;
   avatarClass?: string;
   headline: ReactNode;
   supporting?: ReactNode;
   trailing?: ReactNode;
-  /** Makes the row a button (Enter or Space too); `label` names it for screen readers. */
   onSelect?: () => void;
-  label?: string;
 }) {
-  const interactive =
-    onSelect === undefined
-      ? {}
-      : {
-          role: "button",
-          tabIndex: 0,
-          "aria-label": label,
-          onClick: onSelect,
-          onKeyDown: (event: React.KeyboardEvent) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              onSelect();
-            }
-          },
-        };
   return (
-    <li className={onSelect ? "list-item selectable" : "list-item"} {...interactive}>
-      <span className={["avatar", avatarClass].filter(Boolean).join(" ")}>
+    <md-list-item
+      type={onSelect === undefined ? "text" : "button"}
+      aria-haspopup={onSelect === undefined ? undefined : "dialog"}
+      onClick={onSelect}
+    >
+      <span slot="start" className={["avatar", avatarClass].filter(Boolean).join(" ")}>
         <Icon name={icon} />
       </span>
-      <span className="list-text">
-        <span className="list-headline">{headline}</span>
-        {supporting && <span className="list-supporting">{supporting}</span>}
-      </span>
-      {trailing ?? <span />}
-    </li>
+      <span slot="headline">{headline}</span>
+      {supporting && <span slot="supporting-text">{supporting}</span>}
+      {trailing && <span slot="end">{trailing}</span>}
+    </md-list-item>
   );
 }
 

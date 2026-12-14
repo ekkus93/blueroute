@@ -8,6 +8,7 @@ import {
   Card,
   Dialog,
   EmptyState,
+  List,
   ListItem,
   StatusBadge,
   useSnackbar,
@@ -144,7 +145,7 @@ export function DevicesScreen({ snapshot }: { snapshot: Snapshot }) {
       {devices.length === 0 ? (
         <EmptyState icon="devices" title="No other devices yet" />
       ) : (
-        <ul className="list" aria-label="Devices">
+        <List label="Devices">
           {devices.map((device) => (
             <ListItem
               key={device.id}
@@ -152,7 +153,6 @@ export function DevicesScreen({ snapshot }: { snapshot: Snapshot }) {
               avatarClass={device.reachability === "local" ? "primary" : undefined}
               headline={device.name}
               supporting={device.reachability === "local" ? "This computer" : undefined}
-              label={`${device.name}, details`}
               onSelect={() => setSelected(device.id)}
               trailing={
                 device.reachability === "local" ? undefined : (
@@ -163,7 +163,7 @@ export function DevicesScreen({ snapshot }: { snapshot: Snapshot }) {
               }
             />
           ))}
-        </ul>
+        </List>
       )}
       {open !== null && (
         <DeviceDetails
