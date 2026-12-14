@@ -35,6 +35,7 @@ mod removal;
 mod runtime_health;
 mod single_star;
 mod state_publisher;
+mod topology_actuator;
 mod topology_exchange;
 
 use std::fmt;
@@ -138,6 +139,10 @@ pub use single_star::{
 pub use state_publisher::{
     NETWORK_RECHECK, SAMPLE_DEADLINE, STATE_RECHECK, STOP_POLL, StatePublisher,
     StatePublisherWorker, spawn_state_publisher,
+};
+pub use topology_actuator::{
+    LocalNapBackend, LocalNapObservation, TOPOLOGY_ACT_ENV, TopologyActuator, acting_requested,
+    execute_local_steps,
 };
 pub use topology_exchange::{TopologyExchange, sending_requested as topology_records_requested};
 use zbus::fdo;

@@ -2427,7 +2427,23 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
 - `LocalNapOperator::admissible_clients(active)` is the hub's NAP allow-list: the adopted plan's clients, plus the clients still linked while their release waits. Before adoption it is only the clients already linked.
 - Control sessions stay open to every admitted member, because topology records travel over them.
 - Tests are in the operator and trust-layer suites. Three sabotages were checked: admitting every plan client, dialling before adoption, and returning a pin for an unknown member each fail the tests.
-- Next: T6d, an executor on the real backends behind its own switch, tested with stand-ins.
+- Next: T6d.
+
+**T6d1, the actuator (software, 2026-12-14, switched off, not constructed in production):**
+- `apps/daemon/src/topology_actuator.rs`. `TopologyActuator` runs a `LocalNapOperator` against a `LocalNapBackend` (observe, admit, withdraw, release, attach, detach).
+- Each tick it observes, lets the operator decide, and withdraws every NAP admission the adopted plan does not permit. Then `execute_local_steps` runs the steps one at a time, observing after each and requiring exactly its effect.
+- On the first error or mismatch it stops and reports a failure, so the operator drops its plan and backs off.
+- It is on only with `experimental-join`, `BLUEROUTE_TOPOLOGY_RECORDS=1` and `BLUEROUTE_TOPOLOGY_ACT=1`.
+- Tests against a stand-in radio:
+  - a client moves only after adoption (detach, then attach);
+  - a hub narrows its allow-list and releases a client once it has moved;
+  - a hub admits only its assigned client;
+  - a failed or unobserved step stops the run and backs off;
+  - mismatched steps are refused;
+  - the actuator is off without the switch.
+- Sabotage checked: skipping the post-step check, and skipping the narrowing, each fail the tests.
+
+**T6d2, the Linux backend (not started):** release maps to a BNEP disconnect and attach to a PANU connect. Attach needs a way to find a hub's radio from its node. Advertisements carry only the network, and several hubs advertise the same one. That needs a design decision before it can be built.
 
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
