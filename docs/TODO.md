@@ -2834,7 +2834,7 @@ Keep P10-005 and dependent production/hardware acceptance OPEN.
 - [x] contrast (2026-11-12: every text/background token pair computed at WCAG AA or better in light and dark; minimum 5.26:1).
 - [x] reduced motion where relevant (no animation; `prefers-reduced-motion` disables any).
 
-**Acceptance stays OPEN:** join is not available, and keyboard operation has not been checked in the real Tauri window with a screen reader.
+**Acceptance stays OPEN:** join is not available, and keyboard operation has not been checked in the real Tauri window with a screen reader. *(2026-12-13: the live pass to run is the [keyboard and screen-reader checklist](P12-011-LIVE-ACCESSIBILITY-CHECKLIST.md).)*
 
 **Acceptance**
 
