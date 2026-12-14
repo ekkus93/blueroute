@@ -43,7 +43,7 @@ const DEVICE_TYPE_ETHERNET: u32 = 1;
 const DEVICE_TYPE_BRIDGE: u32 = 13;
 const ADD_FLAGS: u32 = 0x1 | 0x20;
 /// The network host's Bluetooth address (the rig's host).
-const HOST: [u8; 6] = [0x98, 0x5f, 0x41, 0x11, 0xab, 0x74];
+const HOST: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x02];
 const UPDATE_FLAGS: u32 = 0x1;
 
 #[test]

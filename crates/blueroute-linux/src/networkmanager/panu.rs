@@ -415,7 +415,7 @@ mod tests {
     use super::*;
     use crate::networkmanager::ownership::{base_owned_settings, profile_owner};
 
-    const HOST: [u8; 6] = [0x98, 0x5f, 0x41, 0x11, 0xab, 0x74];
+    const HOST: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x02];
 
     fn prefix() -> IpPrefix {
         IpPrefix::new("10.201.166.2".parse().unwrap(), 24).unwrap()
@@ -480,6 +480,6 @@ mod tests {
 
     #[test]
     fn host_addresses_print_as_networkmanager_names_bluetooth_devices() {
-        assert_eq!(bd_address_text(HOST), "98:5F:41:11:AB:74");
+        assert_eq!(bd_address_text(HOST), "02:00:00:00:00:02");
     }
 }

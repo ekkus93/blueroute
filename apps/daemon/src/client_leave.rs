@@ -1066,7 +1066,7 @@ mod tests {
 
         use super::*;
 
-        const A: [u8; 6] = [0x98, 0x5f, 0x41, 0x11, 0xab, 0x74];
+        const A: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x02];
         const B: [u8; 6] = [0x10, 0x20, 0x30, 0x40, 0x50, 0x60];
 
         /// One shared log of kernel and BlueZ calls, in order.
@@ -1156,7 +1156,7 @@ mod tests {
             assert_eq!(run(&world, true).unwrap(), 2);
             assert_eq!(
                 *world.log.lock().unwrap(),
-                ["bluez 98", "bluez 10", "kernel 98", "kernel 10"]
+                ["bluez 02", "bluez 10", "kernel 02", "kernel 10"]
             );
             assert!(world.sessions.lock().unwrap().is_empty());
         }
@@ -1168,19 +1168,19 @@ mod tests {
                 .bluez_refuses
                 .lock()
                 .unwrap()
-                .push("98_5F_41_11_AB_74");
+                .push("02_00_00_00_00_02");
             run(&world, true).unwrap_err();
             // The second client was still dropped; only it lost its kernel session.
             assert_eq!(
                 *world.log.lock().unwrap(),
-                ["bluez 98", "bluez 10", "kernel 10"]
+                ["bluez 02", "bluez 10", "kernel 10"]
             );
             assert_eq!(world.sessions.lock().unwrap().len(), 1);
 
             world.bluez_refuses.lock().unwrap().clear();
             world.log.lock().unwrap().clear();
             assert_eq!(run(&world, true).unwrap(), 1);
-            assert_eq!(*world.log.lock().unwrap(), ["bluez 98", "kernel 98"]);
+            assert_eq!(*world.log.lock().unwrap(), ["bluez 02", "kernel 02"]);
             assert!(world.sessions.lock().unwrap().is_empty());
         }
 
@@ -1232,7 +1232,7 @@ mod tests {
         fn without_bluetoothd_only_the_kernel_sessions_end() {
             let world = world();
             assert_eq!(run(&world, false).unwrap(), 2);
-            assert_eq!(*world.log.lock().unwrap(), ["kernel 98", "kernel 10"]);
+            assert_eq!(*world.log.lock().unwrap(), ["kernel 02", "kernel 10"]);
         }
     }
 }

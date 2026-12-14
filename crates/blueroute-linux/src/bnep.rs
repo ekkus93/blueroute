@@ -88,7 +88,7 @@ pub struct BridgedClient {
 }
 
 impl BridgedClient {
-    /// The client's BlueZ device object, such as `/org/bluez/hci0/dev_98_5F_41_11_AB_74`.
+    /// The client's BlueZ device object, such as `/org/bluez/hci0/dev_02_00_00_00_00_02`.
     pub fn device(&self) -> Result<PeerHandle, CoreError> {
         let address: Vec<String> = self.peer.iter().map(|byte| format!("{byte:02X}")).collect();
         PeerHandle::new(format!(
@@ -384,7 +384,7 @@ mod tests {
 
     use super::*;
 
-    const CLIENT: [u8; 6] = [0x98, 0x5f, 0x41, 0x11, 0xab, 0x74];
+    const CLIENT: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x02];
     const OTHER: [u8; 6] = [0x74, 0x75, 0x48, 0xc5, 0x01, 0x38];
 
     fn bridge() -> NetworkInterfaceHandle {
@@ -475,7 +475,7 @@ mod tests {
         );
         assert_eq!(
             ended[0].device().unwrap().as_str(),
-            "/org/bluez/hci0/dev_98_5F_41_11_AB_74"
+            "/org/bluez/hci0/dev_02_00_00_00_00_02"
         );
         assert_eq!(*fake.disconnected.lock().unwrap(), vec![CLIENT]);
         assert_eq!(

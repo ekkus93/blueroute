@@ -290,7 +290,7 @@ mod tests {
                     "daemon_version": "0.1.0", "kernel_release": "6.12.118+deb13-amd64",
                     "bluez_version": "5.82",
                     "adapters": [{"id": "/org/bluez/hci0", "powered": true,
-                                  "address": "98:5F:41:11:AB:74", "driver": "btusb"}]
+                                  "address": "02:00:00:00:00:02", "driver": "btusb"}]
                 },
                 "interfaces": [
                     {"name": "brb-93ec2e76", "addresses": ["10.201.118.1/24"]},
@@ -298,7 +298,7 @@ mod tests {
                 ],
                 "authenticated_control_peers": [PEER],
                 "recent_errors": [{"operation": "join",
-                    "message": "failed at /org/bluez/hci0/dev_98_5F_41_11_AB_74"}]
+                    "message": "failed at /org/bluez/hci0/dev_02_00_00_00_00_02"}]
             },
             "networks": [{"id": NETWORK, "name": "Alex's lab", "member_count": 1}],
             "nodes": [
@@ -324,8 +324,8 @@ mod tests {
             "c08c46e0",
             "ae6aec54",
             "93ec2e76",
-            "98:5F:41:11:AB:74",
-            "98_5F_41_11_AB_74",
+            "02:00:00:00:00:02",
+            "02_00_00_00_00_02",
             "020000000001",
             "Alex's lab",
             "home-pc",
@@ -392,8 +392,8 @@ mod tests {
         );
         // A MAC-shaped run inside a longer hex sequence is not a MAC.
         assert_eq!(
-            redact_text("0198:5F:41:11:AB:74", &mut names),
-            "0198:5F:41:11:AB:74"
+            redact_text("0102:00:00:00:00:02", &mut names),
+            "0102:00:00:00:00:02"
         );
         assert_eq!(redact_text("ünïcode ✓", &mut names), "ünïcode ✓");
         // A version's `git describe` hash is not an address.
@@ -410,7 +410,7 @@ mod tests {
             redact_text("eui 00:11:22:33:44:55:66:77.", &mut names),
             "eui mac-1."
         );
-        assert_eq!(redact_text("98_5F_41_11_AB_74", &mut names), "mac-2");
+        assert_eq!(redact_text("02_00_00_00_00_02", &mut names), "mac-2");
         // Five pairs are not an address.
         assert_eq!(redact_text("00:11:22:33:44", &mut names), "00:11:22:33:44");
     }
@@ -453,17 +453,17 @@ mod tests {
 
     #[test]
     fn names_that_match_key_or_mac_prefixes_cannot_leave_a_suffix_visible() {
-        let mac = "98:5F:41:11:AB:74";
+        let mac = "02:00:00:00:00:02";
         let mut bundle = json!({
             "nodes": [
                 {"id": NODE, "name": "886aeb3b3f4d"},
-                {"id": PEER, "name": "98:5F:41:11"},
+                {"id": PEER, "name": "02:00:00:00"},
                 {"id": NETWORK, "name": "93ec2e76"}
             ],
             "unavailable": {
                 "key": format!("key {KEY}"),
-                "mac": format!("adapter {mac} and dev_98_5F_41_11_AB_74 and {}", "98:5F:41:11"),
-                "eui": "eui 98:5F:41:11:AB:74:66:77 end",
+                "mac": format!("adapter {mac} and dev_02_00_00_00_00_02 and {}", "02:00:00:00"),
+                "eui": "eui 02:00:00:00:00:02:66:77 end",
                 "network": format!("net {NETWORK} / brb-{}", &NETWORK[..8]),
                 "version": "bluez 5.82 kernel 6.12.118+deb13-amd64 v1.2.3-g0123456789ab"
             }

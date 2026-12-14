@@ -1621,15 +1621,15 @@ mod tests {
     fn a_peer_path_yields_its_device_address_and_nothing_else_does() {
         let peer = |path: &str| PeerHandle::new(path).unwrap();
         assert_eq!(
-            peer_bd_address(&peer("/org/bluez/hci0/dev_98_5F_41_11_AB_74")).unwrap(),
-            [0x98, 0x5f, 0x41, 0x11, 0xab, 0x74]
+            peer_bd_address(&peer("/org/bluez/hci0/dev_02_00_00_00_00_02")).unwrap(),
+            [0x02, 0x00, 0x00, 0x00, 0x00, 0x02]
         );
         for bad in [
             "/org/bluez/hci0",
-            "/org/bluez/hci0/dev_98_5F_41_11_AB",
-            "/org/bluez/hci0/dev_98_5F_41_11_AB_74_00",
-            "/org/bluez/hci0/dev_98_5F_41_11_AB_7",
-            "/org/bluez/hci0/dev_98_5F_41_11_AB_ZZ",
+            "/org/bluez/hci0/dev_02_00_00_00_00",
+            "/org/bluez/hci0/dev_02_00_00_00_00_02_00",
+            "/org/bluez/hci0/dev_02_00_00_00_00_0",
+            "/org/bluez/hci0/dev_02_00_00_00_00_ZZ",
         ] {
             assert!(peer_bd_address(&peer(bad)).is_err(), "{bad}");
         }
