@@ -208,13 +208,13 @@ pub(crate) mod fixtures {
                 capabilities,
             },
             networks: Vec::new(),
-            devices: Some(vec![node(1, "kawa", Reachability::Local)]),
+            devices: Some(vec![node(1, "home-pc", Reachability::Local)]),
             link: None,
             diagnostics: None,
         }
     }
 
-    /// `ready()` hosting "Rig" with droog3 connected.
+    /// `ready()` hosting "Rig" with lab-pc connected.
     pub(crate) fn hosting() -> Snapshot {
         let mut snapshot = ready();
         let id = NetworkId::from_bytes([9; 16]);
@@ -225,8 +225,8 @@ pub(crate) mod fixtures {
             member_count: 2,
         }];
         snapshot.devices = Some(vec![
-            node(1, "kawa", Reachability::Local),
-            node(2, "droog3", Reachability::DirectLink),
+            node(1, "home-pc", Reachability::Local),
+            node(2, "lab-pc", Reachability::DirectLink),
         ]);
         snapshot
     }

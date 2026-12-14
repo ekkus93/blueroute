@@ -960,7 +960,7 @@ mod tests {
         );
         assert!(text.contains("● 2 devices"));
         assert!(text.contains("[ Leave this network ]") && text.contains("[ See all ]"));
-        assert!(text.contains("● droog3") && text.contains("Connected directly"));
+        assert!(text.contains("● lab-pc") && text.contains("Connected directly"));
         assert!(!text.contains("Connection to the host") && !text.contains("Start a network"));
         assert_eq!(
             targets(&page),
@@ -1028,25 +1028,25 @@ mod tests {
     #[test]
     fn the_focused_button_and_row_are_marked() {
         let view = ready_view(hosting());
-        let droog3 = Target::Device(NodeId::from_bytes([2; 16]));
-        let page = build_page(Screen::Devices, &view, Some(&droog3));
+        let lab_pc = Target::Device(NodeId::from_bytes([2; 16]));
+        let page = build_page(Screen::Devices, &view, Some(&lab_pc));
         let text = plain(&page.lines);
-        assert!(text.contains("▸ ● droog3"), "{text}");
-        assert!(text.contains("  ● kawa  This computer"));
+        assert!(text.contains("▸ ● lab-pc"), "{text}");
+        assert!(text.contains("  ● home-pc  This computer"));
     }
 
     #[test]
     fn diagnose_shows_findings_tips_bundle_and_folded_details() {
         let mut snapshot = hosting();
         snapshot.devices = Some(vec![
-            node(1, "kawa", Reachability::Local),
-            node(2, "droog3", Reachability::Unreachable),
+            node(1, "home-pc", Reachability::Local),
+            node(2, "lab-pc", Reachability::Unreachable),
         ]);
         let view = ready_view(snapshot);
         let page = build_page(Screen::Diagnose, &view, None);
         let text = plain(&page.lines);
         assert!(
-            text.contains("⚠ droog3 can't be reached right now."),
+            text.contains("⚠ lab-pc can't be reached right now."),
             "{text}"
         );
         assert!(text.contains("[ Check again ]") && text.contains("[ Save to Downloads ]"));
@@ -1096,7 +1096,7 @@ mod tests {
         let view = ready_view(snapshot);
         let page = build_page(Screen::Settings, &view, None);
         let text = plain(&page.lines);
-        assert!(text.contains("kawa") && text.contains("[ Rename ]"));
+        assert!(text.contains("home-pc") && text.contains("[ Rename ]"));
         assert!(text.contains("4") && text.contains("BlueRoute's cautious default"));
         assert!(text.contains("Rig") && text.contains("● Current"));
         assert_eq!(targets(&page), [Target::Rename]);
@@ -1116,11 +1116,11 @@ mod tests {
     #[test]
     fn details_follow_the_desktop_device_window() {
         let print = "cd".repeat(32);
-        let kawa = node(1, "kawa", Reachability::Local);
-        let text = plain(&device_details(&kawa, Some(&print)));
+        let home_pc = node(1, "home-pc", Reachability::Local);
+        let text = plain(&device_details(&home_pc, Some(&print)));
         assert!(text.contains("● This computer") && text.contains(&print));
         assert!(!text.contains("Connection"));
-        let mut host = node(3, "droog3", Reachability::DirectLink);
+        let mut host = node(3, "lab-pc", Reachability::DirectLink);
         host.reported = Some(blueroute_protocol::ReportedFacts {
             software_version: "0.2.0".to_owned(),
             capabilities: blueroute_core::NodeCapabilities::default(),

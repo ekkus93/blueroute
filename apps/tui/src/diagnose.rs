@@ -170,8 +170,8 @@ mod tests {
         snapshot.status.capabilities.adapter_usable = crate::snapshot::fixtures::observed(false);
         snapshot.status.health = HealthLevel::Error;
         snapshot.devices = Some(vec![
-            node(1, "kawa", Reachability::Local),
-            node(2, "droog3", Reachability::Unreachable),
+            node(1, "home-pc", Reachability::Local),
+            node(2, "lab-pc", Reachability::Unreachable),
         ]);
         snapshot.link = Some(ClientLinkState::NeedsAttention {
             reason: "no powered Bluetooth adapter".to_owned(),
@@ -187,7 +187,7 @@ mod tests {
                 "Bluetooth is off or missing",
                 "The BlueRoute service reports a problem",
                 "The connection to the computer that runs the network needs attention",
-                "droog3 can't be reached right now",
+                "lab-pc can't be reached right now",
             ]
         );
     }
@@ -203,7 +203,7 @@ mod tests {
         let mut broken = hosting();
         broken.status.capabilities.adapter_usable = observed(false);
         broken.status.health = HealthLevel::Error;
-        broken.devices = Some(vec![node(2, "droog3", Reachability::Unreachable)]);
+        broken.devices = Some(vec![node(2, "lab-pc", Reachability::Unreachable)]);
         broken.link = Some(ClientLinkState::NeedsAttention {
             reason: "REASON".to_owned(),
         });
@@ -228,7 +228,7 @@ mod tests {
         ] {
             for found in diagnose(&View::Ready(Box::new(snapshot)), lost_contact) {
                 // Text built from reported values is checked by its fixed part.
-                let title = found.title.replace("droog3", "");
+                let title = found.title.replace("lab-pc", "");
                 let help = found.help.replace("REASON", "");
                 assert!(
                     DESKTOP.contains(&title),

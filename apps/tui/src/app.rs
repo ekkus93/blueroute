@@ -961,7 +961,7 @@ mod tests {
         assert!(render(&app, 100, 24).contains("Leave this network?"));
         app.on_key(key(KeyCode::Esc));
         assert_eq!(app.take_action(), None);
-        // Down to droog3's row and its details.
+        // Down to lab-pc's row and its details.
         app.on_key(key(KeyCode::Tab));
         app.on_key(key(KeyCode::Down));
         app.on_key(key(KeyCode::Enter));
@@ -1067,7 +1067,7 @@ mod tests {
             "{text}"
         );
         app.on_key(key(KeyCode::Enter));
-        assert!(render(&app, 100, 24).contains("kawa█"));
+        assert!(render(&app, 100, 24).contains("home-pc█"));
         app.on_key(key(KeyCode::Enter));
         assert!(render(&app, 100, 24).contains("already its name"));
         app.on_key(key(KeyCode::Backspace));
@@ -1075,7 +1075,7 @@ mod tests {
         app.on_key(key(KeyCode::Enter));
         assert_eq!(
             app.take_action(),
-            Some(Action::Rename(DisplayName::new("kawi").unwrap()))
+            Some(Action::Rename(DisplayName::new("home-pi").unwrap()))
         );
     }
 
@@ -1111,16 +1111,16 @@ mod tests {
         let mut app = loaded(hosting());
         app.on_key(key(KeyCode::Char('2')));
         app.on_key(key(KeyCode::Down));
-        let droog3 = Target::Device(NodeId::from_bytes([2; 16]));
-        assert_eq!(app.focused(), Some(droog3.clone()));
+        let lab_pc = Target::Device(NodeId::from_bytes([2; 16]));
+        assert_eq!(app.focused(), Some(lab_pc.clone()));
         let mut more = hosting();
         more.devices = Some(vec![
-            node(1, "kawa", Reachability::Local),
+            node(1, "home-pc", Reachability::Local),
             node(4, "another", Reachability::DirectLink),
-            node(2, "droog3", Reachability::DirectLink),
+            node(2, "lab-pc", Reachability::DirectLink),
         ]);
         app.on_loaded(View::Ready(Box::new(more)));
-        assert_eq!(app.focused(), Some(droog3));
+        assert_eq!(app.focused(), Some(lab_pc));
         app.on_key(key(KeyCode::Enter));
         app.on_loaded(View::Ready(Box::new(ready())));
         assert!(app.overlay.is_none());

@@ -343,9 +343,9 @@ mod tests {
         );
         assert_eq!(Action::Retry.command(), Some(Command::RetryClientReconnect));
         assert_eq!(
-            Action::Rename(named("kawa")).command(),
+            Action::Rename(named("home-pc")).command(),
             Some(Command::SetDeviceName {
-                name: named("kawa")
+                name: named("home-pc")
             })
         );
         assert_eq!(Action::SaveBundle(PathBuf::from("/tmp")).command(), None);
@@ -363,8 +363,8 @@ mod tests {
         );
         assert_eq!(Action::Leave("Rig".to_owned()).done(), "You left “Rig”.");
         assert_eq!(
-            Action::Rename(named("kawa")).done(),
-            "This computer is now “kawa”."
+            Action::Rename(named("home-pc")).done(),
+            "This computer is now “home-pc”."
         );
         let leave = Action::Leave("Rig".to_owned());
         let refused = |refusal| {
