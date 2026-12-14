@@ -60,6 +60,8 @@ cargo fmt --all -- --check
 cargo check --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+cargo clippy -p blueroute-daemon --all-targets --features experimental-join --locked -- -D warnings
+cargo test -p blueroute-daemon --features experimental-join --locked
 ```
 
 `cargo test --workspace` includes the documentation check in `tools/doc-check`

@@ -1730,7 +1730,7 @@ held by a test:
 
 **Gap.** CI does not run the `experimental-join` clippy or tests, so the feature build is
 checked only when someone runs these commands, as here. CF-VERIFY-02 requires them for candidate
-validation, which this entry records; adding them to CI is left to the maintainer.
+validation, which this entry records; adding them to CI is left to the maintainer. *Later (2026-12-13): at the maintainer's request CI now runs both, as the last two steps of the Rust job.*
 
 **Limits.** These are software checks on this machine. Package builds and the installed
 lifecycle are CCF-VALIDATE-03; CI evidence for the exact source is CCF-VALIDATE-04.
@@ -1926,7 +1926,7 @@ every result applies to the candidate:
   - the systemd unit check, both maintainer-script harnesses, the package build and inspection
     with the isolated upgrade test, and the D-Bus and PolicyKit packaging check.
 - CI does not run the `experimental-join` variants. CCF-VALIDATE-01 ran them locally, and the
-  gap is recorded there.
+  gap is recorded there. *Later (2026-12-13): CI now runs them.*
 
 **Document checks.** `cargo run -p blueroute-doc-check --locked` checked 164 Markdown files and
 131 ignored tests, with no finding. That covers links and anchors, table widths, both registers'
@@ -2077,7 +2077,7 @@ already owned.
 | Gap | Where it goes |
 | --- | --- |
 | Inventory and comparison line numbers, and the inventory's pointer | Fixed in this change |
-| CI does not run the `experimental-join` variants | Recorded in CCF-VALIDATE-01; a maintainer decision |
+| CI does not run the `experimental-join` variants | Recorded in CCF-VALIDATE-01; a maintainer decision. *Later (2026-12-13): added to CI at the maintainer's request* |
 | Installed older-package downgrade; the real removal helper on live state | CCF-CLOSEOUT-03 |
 | CF-VERIFY-04, the acceptance of each finding | CCF-CLOSEOUT-02 and -03 |
 

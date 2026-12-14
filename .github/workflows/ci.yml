@@ -245,6 +245,15 @@ jobs:
               assert defaults.findtext("allow_active") == "auth_admin_keep"
           PY
 
+      # The test-rig join build (SPEC "Production join is closed"). These steps come after the
+      # package is built and inspected, so no packaged binary is built with the feature; they
+      # only lint and test it.
+      - name: Run Clippy on the experimental-join daemon build
+        run: cargo clippy -p blueroute-daemon --all-targets --features experimental-join --locked -- -D warnings
+
+      - name: Run daemon tests on the experimental-join build
+        run: cargo test -p blueroute-daemon --features experimental-join --locked
+
   desktop-frontend:
     name: Desktop frontend
     runs-on: ubuntu-latest
