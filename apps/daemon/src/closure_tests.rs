@@ -1597,6 +1597,23 @@ fn a_handshake_in_progress_at_the_commit_is_cut_off_and_admission_resumes_after(
     assert!(!harness.peers.hosted().is_empty());
 }
 
+// CCF-INTEGRATION-03: the leave itself closes admission at its commit, and keeps it closed while
+// the cleanup is pending, so no peer is admitted to a network this node has committed to close.
+// (`a_handshake_in_progress_at_the_commit_is_cut_off_and_admission_resumes_after` drives the
+// worker directly; this holds the leave's call to it.)
+#[test]
+fn a_committed_leave_closes_admission_until_its_cleanup_finishes() {
+    let harness = Harness::with_client();
+    assert!(!harness.peers.admission_closed(network()));
+    *harness.runtime.0.fail_stop.lock().unwrap() = Some(stuck());
+    let error = harness.leave().unwrap_err();
+    assert!(is_pending(&error), "{error}");
+    assert!(harness.peers.admission_closed(network()));
+    *harness.runtime.0.fail_stop.lock().unwrap() = None;
+    harness.leave().unwrap();
+    assert!(!harness.peers.admission_closed(network()));
+}
+
 // C-02-04: after a finished closure the same daemon creates another network. Nothing from the
 // earlier leave remains: no closing state or record, no close request, admission open. A stale
 // request could only name the old listener generation and would end nothing (`control_worker`

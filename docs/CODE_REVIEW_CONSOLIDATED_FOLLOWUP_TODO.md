@@ -169,7 +169,7 @@ for current acceptance. Local links and table structures pass the final document
   formats and the identified old restore path. Include interrupted new preparation/commit,
   legacy pending closures, ordinary v3 host/client records and completed leaves. Verify old
   maintenance refusal/behavior where affected. Record what the fixture does and does not execute.
-- [ ] **CCF-INTEGRATION-03** Run restored-defect checks for CCR-R1 and CCR-R2 and retain the
+- [x] **CCF-INTEGRATION-03** Run restored-defect checks for CCR-R1 and CCR-R2 and retain the
   original C-01/C-02 sensitivity tests. Recheck BR trailing reads/redaction, strict cleanup,
   watcher/owner binding, pins/channel binding, revocation and later-network session isolation.
 - [ ] **CCF-INTEGRATION-04** Add explicit CI/private-broker invocations for every new ignored
@@ -308,7 +308,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCR-R1 | Protocol selected: [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) (CCR-R1-01, 2026-12-13); preparation record and its recovery (CCR-R1-02, [journal](#ccr-r1-02-preparation-record-and-its-recovery-2026-12-13)) the guard-before-commit ordering (CCR-R1-03, [journal](#ccr-r1-03-guard-before-commit-2026-12-13)), status, gates and cancellation (CCR-R1-04, [journal](#ccr-r1-04-status-gates-and-cancellation-2026-12-13)), legacy and mismatched records (CCR-R1-05, [journal](#ccr-r1-05-legacy-and-mismatched-records-2026-12-13)), and package removal (CCR-R1-06, [journal](#ccr-r1-06-package-removal-2026-12-13)) implemented 2026-12-13 | The CCF-BASE expectation now runs and passes; it and 6 other CCR-R1-03 regressions fail on the CCR-R1-02 ordering; 5 CCR-R1-05 regressions fail on the CCR-R1-04 code; the CCR-R1-07 crash and fault matrix ([journal](#ccr-r1-07-crash-and-fault-matrix-2026-12-13)) passes, and 11 tests, including its crash scenarios, fail when the reviewed ordering is put back; the CCR-R1-08 three-reader matrix over 64 durable states ([journal](#ccr-r1-08-older-readers-against-every-durable-state-2026-12-13)) fails on the CCR-R1-04 code | Software only, with simulated older readers (`af56171`, `b5d7b41`); no installed downgrade | None for CCR-R1. Private-broker integration (CCF-INTEGRATION-02) and installed-package qualification (CCF-VALIDATE-03) remain |
 | CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
 | CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)); closure contract aligned across the C-02 design, SPEC summary, threat model, TODO and remediation notes and the user guide, with dated amendments; the 11 consolidated status differences, the BR-04 boxes and the handed-on stale wording applied (CCR-R3-05, [journal](#ccr-r3-05-closure-contract-and-summaries-aligned-2026-12-13)); comparison evidence and the baseline/candidate map stored, and a kept documentation check (`tools/doc-check`) run by `cargo test --workspace` (CCR-R3-06, [journal](#ccr-r3-06-stored-evidence-and-a-repeatable-documentation-check-2026-12-13)); earlier C-02, C-03 and CCR-CLOSEOUT acceptance re-evaluated, with current verdicts and owners and the earlier records kept (CCR-R3-07, [journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) | Document checks; `blueroute-doc-check` (9 unit tests with failing cases, repository test: 164 files, 0 findings) | No new observation; existing installed and rig records compared | None for CCR-R3. Criteria it found open are owned elsewhere: CCF-INTEGRATION-01/02, CCF-CLOSEOUT, BR-05 with P5-007, P17-003 and P11-002 ([journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) |
-| CCF-INTEGRATION | Authorized leave over a private broker into a real client with early and later faults; defect found and fixed: outcome U was shown as Healthy with nothing pending (CCF-INTEGRATION-01, 2026-12-13, [journal](#ccf-integration-01-leave-faults-over-a-private-broker-2026-12-13)); earlier readers' restore and removal over every durable state, with the file formats fixed byte for byte (CCF-INTEGRATION-02, [journal](#ccf-integration-02-earlier-readers-file-formats-and-removal-2026-12-13)) | `ccf_integration_early_and_late_leave_faults_over_dbus_into_a_real_client` and `an_unconfirmed_commit_that_landed_is_shown_as_closing_until_the_tick_finishes_it` both fail without the fix; the removal matrix and golden-byte tests fail on a weakened proof rule and a changed format | Software only; private bus in CI; simulated older readers, no installed downgrade | CCF-INTEGRATION-03, -04 and parent acceptance |
+| CCF-INTEGRATION | Authorized leave over a private broker into a real client with early and later faults; defect found and fixed: outcome U was shown as Healthy with nothing pending (CCF-INTEGRATION-01, 2026-12-13, [journal](#ccf-integration-01-leave-faults-over-a-private-broker-2026-12-13)); earlier readers' restore and removal over every durable state, with the file formats fixed byte for byte (CCF-INTEGRATION-02, [journal](#ccf-integration-02-earlier-readers-file-formats-and-removal-2026-12-13)); restored-defect checks for CCR-R1, CCR-R2 and the original C-01/C-02 defects, with the retained guarantees rechecked and two gaps closed by new tests (CCF-INTEGRATION-03, [journal](#ccf-integration-03-restored-defects-and-retained-guarantees-2026-12-13)) | `ccf_integration_early_and_late_leave_faults_over_dbus_into_a_real_client` and `an_unconfirmed_commit_that_landed_is_shown_as_closing_until_the_tick_finishes_it` both fail without the fix; the removal matrix and golden-byte tests fail on a weakened proof rule and a changed format; 18 restored defects, each failing its regressions for the original cause | Software only; private bus in CI; simulated older readers, no installed downgrade | CCF-INTEGRATION-04 and parent acceptance |
 | CCF-VALIDATE | Pending | Pending | Pending | CCF-VALIDATE-01 through -04 and parent acceptance |
 | CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
 
@@ -1516,3 +1516,90 @@ its rules are unchanged since `af56171` and covered by the existing removal test
 
 **Checks.** The local suite of 33 steps passed: formatting, locked check, strict clippy, workspace
 tests and every private-bus suite in `CLAUDE.md`.
+
+### CCF-INTEGRATION-03: restored defects and retained guarantees (2026-12-13)
+
+**Source.** `b1c21d3` plus this change: two new tests, no production change. Requirements
+CF-SAFE-01 to -03, CF-NOTIFY-04 and CF-VERIFY-01.
+
+**Method.** Each defect below was restored alone in the working tree. Then the named suites ran:
+the daemon's library tests, and where listed, the private-bus tests, the CLI, TUI, protocol or
+desktop tests. The failing tests were recorded and the touched files restored with
+`git checkout`. A local script (`tmp/ccf-int03/`, not kept) applied each change only if it
+matched exactly once, and the tree was confirmed clean after each run. Every restored defect
+compiled.
+
+**CCR-R1 and CCR-R2.**
+
+| Restored defect | Failing tests |
+| --- | --- |
+| The reviewed CCR-R1 defect: the guard's failure only logged, and the leave goes on | 6: `ccr_r1_an_early_role_save_failure_never_lets_an_older_daemon_host_a_closed_network`, the four guard tests (`a_guard_that_cannot_be_written_*`, `a_failed_guard_write_*`, `a_guard_write_that_landed_*`, `a_crash_after_any_write_of_a_refused_guard_*`) and the CCF-INTEGRATION-01 private-bus test |
+| The `b5d7b41` order: commit first, then the role save, logged | 12: the above plus the crash matrix for completed, teardown-failed, final-save-failed and refused-commit leaves, and both unconfirmed-commit tests |
+| No preparation record | 12: the crash matrix, `a_refused_preparation_write_*`, `a_preparation_left_beside_the_commit_*`, `a_preparation_that_cannot_be_retired_*`, `an_unresolved_preparation_is_degraded_*`, `an_unconfirmed_commit_that_never_landed_*` and the private-bus test |
+| Status from memory only (outcome U shown as Healthy) | 2: `an_unconfirmed_commit_that_landed_is_shown_as_closing_*` and the private-bus test |
+| Package removal without the preparation read | 3: the CCF-INTEGRATION-02 removal matrix and both `removal::tests` preparation tests |
+| The daemon's pending message says "clients were told" | 5: the four `ccr_r2_*` service tests and the private-bus test |
+| The `b5d7b41` help text in the CLI, TUI, desktop app and troubleshooting guide | 4 suites: TUI `a_pending_leave_claims_the_commit_and_never_delivery` and `a_pending_leave_window_says_committed_*`, the private-bus `cli_exit_statuses_propagate_typed_broker_failures`, and the desktop test "a leave with cleanup pending says it is committed and never that computers were told" |
+
+**Original C-01/C-02 sensitivity tests, retained.** These repeat the checks under
+[regression-sensitivity outputs](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#regression-sensitivity-outputs)
+on today's code.
+
+| Restored defect | Failing tests |
+| --- | --- |
+| C-02 announce-first: the announcement before any check or commit | 19, among them `announced_then_ownership_refusal_must_not_strand_the_client`, `a_cancelled_leave_after_the_commit_is_finished_by_the_tick_and_never_restored`, `a_running_check_during_a_leave_leaves_the_host_alone`, the C-02 private-bus test `failed_and_committed_host_leaves_reach_front_ends_over_dbus_*` (as at CCR-INTEGRATION-02), the CCF-INTEGRATION-01 private-bus test and every CCR-R1 refusal test |
+| C-02: hosting started again when the final save fails | 2: `announced_then_save_failure_with_restored_hosting_*` and `announced_then_save_and_restore_failure_*` |
+| C-01-03: a failed stop of the old advertisement ignored in the running repair | 2: `a_real_cleanup_failure_keeps_the_repair_pending_until_it_succeeds` and `a_cleanup_failure_after_an_owner_change_keeps_the_change_pending` |
+| C-01-05: the host check always reads ok | `an_incomplete_host_reads_degraded_until_a_running_check_repairs_it` |
+| C-01-04 and CCR-INTEGRATION-01: `local_object_absent` forced to `false` | 7: three `advertisement_lifecycle` scenarios plus the suite over a private bus, both `single_star::repair_bus_tests` and the unit test `only_an_absent_local_object_counts_as_already_removed` |
+| C-02-04: the worker no longer cuts off pending handshakes | `a_handshake_in_progress_at_the_commit_is_cut_off_and_admission_resumes_after` |
+| C-02-04: no transition guard in the running check | `a_running_check_during_a_leave_leaves_the_host_alone` and `running_reconciliation_reasserts_only_a_persisted_host` |
+| The leave no longer closes admission at its commit | New `a_committed_leave_closes_admission_until_its_cleanup_finishes` (see gaps) |
+| Later network: a finished closure never cleared in the worker | `a_network_created_after_a_finished_closure_starts_clean` and the new admission test |
+
+Two of the original checks needed a different form today:
+- With announce-first restored, the two save-failure regressions pass. Their fault now comes
+  after the commit, so announcing earlier changes nothing for them. What they guard is that
+  hosting is never restored after the commit, so that defect was restored directly (row 2).
+- Removing the leave's call that closes admission failed nothing. The cut-off test drives the
+  worker directly, so no test held the leave's own call. That gap is closed below.
+
+**Gaps closed by new tests.**
+- `closure_tests::a_committed_leave_closes_admission_until_its_cleanup_finishes`: a leave closes
+  admission at its commit, keeps it closed while the cleanup is pending, and reopens it once the
+  repeated leave finishes.
+- `diagnostics_redaction_contract::closure_fields_in_a_support_bundle_are_redacted`: the
+  diagnostics fields added by C-02 and CCR-R1 (`closing_network`, `unresolved_leave`) carry a
+  network identity, both in their own field and in their text. A redacted support bundle shows
+  neither the identity nor its 8-digit prefix, and both references to one network share a
+  placeholder. Redaction is by value, not by field name, so these fields were already covered by
+  design; this test holds that. With 32-digit identities left unredacted, it fails, along with
+  four `support_bundle` unit tests.
+
+**Retained guarantees rechecked.** Every test listed under
+[CCR-INTEGRATION-03 retained regressions](CODE_REVIEW_CONSOLIDATED_REMEDIATION_EVIDENCE.md#ccr-integration-03-retained-regressions)
+still exists by name. That covers BR-01 trailing reads, BR-04 redaction, BR-02 and BR-06 strict
+cleanup, owner binding, watcher progress, pin and channel binding, revocation, and generation
+and network isolation. All of them passed on this change (checks below).
+
+Since `b5d7b41`, the follow-up changed none of their source files except to add tests and the
+optional `unresolved_leave` diagnostics field. `git diff b5d7b41 HEAD` over the TUI watcher,
+protocol, client crate, desktop bridge, `client_leave.rs`, control TLS, transports, ingress,
+revocation, generation and worker sources shows only:
+- the CCR-R2-03 TUI test;
+- the `UnresolvedLeave` type and field;
+- one constructor line in the redaction contract test.
+
+**Intermittent failure.** With the transition guard removed, the existing
+`control_worker::tests::running_worker_refuses_a_peer_over_the_policy_ceiling_until_a_slot_frees`
+failed once, at a goodbye write's `unwrap`. It does not use the running check. It then passed 20
+of 20 runs on the unchanged tree, and in two more full runs with the same change only the two
+expected tests failed. It is recorded as a timing-dependent test, unrelated to this task.
+
+**Limits.** These are software checks. The private-bus tests use stand-in BlueZ, NetworkManager
+and PolicyKit, and real client sessions on loopback. No installed package, rig or physical
+adapter was involved.
+
+**Checks.** The local suite of 33 steps passed: formatting, locked check, strict clippy, workspace
+tests with the two new tests, and every private-bus suite in `CLAUDE.md`. The documentation check
+found nothing.

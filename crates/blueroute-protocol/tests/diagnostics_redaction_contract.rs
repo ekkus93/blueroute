@@ -79,3 +79,45 @@ fn diagnostics_do_not_invent_observations_when_fields_are_absent() {
     assert!(encoded["interfaces"].is_null());
     assert!(encoded["routes"].is_null());
 }
+
+/// CCF-INTEGRATION-03: the closure fields added by C-02 and CCR-R1 (`closing_network`,
+/// `unresolved_leave`) carry a network identity, in its own field and in their text. A support
+/// bundle holding them shows neither, and the two references to one network share a placeholder.
+#[test]
+fn closure_fields_in_a_support_bundle_are_redacted() {
+    use blueroute_core::NetworkId;
+    use blueroute_protocol::{ClosingNetwork, UnresolvedLeave, support_bundle};
+    let closing = NetworkId::from_bytes([0xa7; 16]);
+    let unresolved = NetworkId::from_bytes([0x5c; 16]);
+    let mut diagnostics = snapshot();
+    diagnostics.closing_network = Some(ClosingNetwork {
+        network: closing,
+        last_error: Some(format!("could not stop the host of {closing}")),
+    });
+    diagnostics.unresolved_leave = Some(UnresolvedLeave {
+        network: Some(unresolved),
+        reason: format!("the leave of {unresolved} was not resolved"),
+    });
+    let mut bundle = json!({ "diagnostics": diagnostics });
+    support_bundle::redact(&mut bundle);
+    let text = bundle.to_string();
+    for id in [closing.to_string(), unresolved.to_string()] {
+        assert!(!text.contains(&id), "{text}");
+        assert!(!text.contains(&id[..8]), "{text}");
+    }
+    let closing_field = bundle["diagnostics"]["closing_network"]["network"]
+        .as_str()
+        .unwrap();
+    let error = bundle["diagnostics"]["closing_network"]["last_error"]
+        .as_str()
+        .unwrap();
+    assert!(error.ends_with(closing_field), "{error} / {closing_field}");
+    let leave_field = bundle["diagnostics"]["unresolved_leave"]["network"]
+        .as_str()
+        .unwrap();
+    assert_ne!(closing_field, leave_field);
+    let reason = bundle["diagnostics"]["unresolved_leave"]["reason"]
+        .as_str()
+        .unwrap();
+    assert!(reason.contains(leave_field), "{reason}");
+}
