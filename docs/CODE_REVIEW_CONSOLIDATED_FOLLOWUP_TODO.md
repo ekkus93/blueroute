@@ -188,7 +188,7 @@ checking a marker. Current lifecycle/security regressions remain green.
 - [x] **CCF-VALIDATE-02** Run every current/new private-broker suite, socket tooling and pinned
   frontend install/format/lint/type/test/build checks. Record actual counts, ignored tests and
   any environment correction rather than converting an unexecuted check into a pass.
-- [ ] **CCF-VALIDATE-03** Build/inspect both Debian packages, embedded frontend and extracted
+- [x] **CCF-VALIDATE-03** Build/inspect both Debian packages, embedded frontend and extracted
   maintainer scripts. Run isolated migration/upgrade/remove/abort/reinstall/purge and compatibility
   cases affected by the selected storage design. Preserve locks, identity, ownership and retry proof.
 - [ ] **CCF-VALIDATE-04** Record exact SHA, dirty state, commands/results, binary/package hashes,
@@ -309,7 +309,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
 | CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)); closure contract aligned across the C-02 design, SPEC summary, threat model, TODO and remediation notes and the user guide, with dated amendments; the 11 consolidated status differences, the BR-04 boxes and the handed-on stale wording applied (CCR-R3-05, [journal](#ccr-r3-05-closure-contract-and-summaries-aligned-2026-12-13)); comparison evidence and the baseline/candidate map stored, and a kept documentation check (`tools/doc-check`) run by `cargo test --workspace` (CCR-R3-06, [journal](#ccr-r3-06-stored-evidence-and-a-repeatable-documentation-check-2026-12-13)); earlier C-02, C-03 and CCR-CLOSEOUT acceptance re-evaluated, with current verdicts and owners and the earlier records kept (CCR-R3-07, [journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) | Document checks; `blueroute-doc-check` (9 unit tests with failing cases, repository test: 164 files, 0 findings) | No new observation; existing installed and rig records compared | None for CCR-R3. Criteria it found open are owned elsewhere: CCF-INTEGRATION-01/02, CCF-CLOSEOUT, BR-05 with P5-007, P17-003 and P11-002 ([journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) |
 | CCF-INTEGRATION | Authorized leave over a private broker into a real client with early and later faults; defect found and fixed: outcome U was shown as Healthy with nothing pending (CCF-INTEGRATION-01, 2026-12-13, [journal](#ccf-integration-01-leave-faults-over-a-private-broker-2026-12-13)); earlier readers' restore and removal over every durable state, with the file formats fixed byte for byte (CCF-INTEGRATION-02, [journal](#ccf-integration-02-earlier-readers-file-formats-and-removal-2026-12-13)); restored-defect checks for CCR-R1, CCR-R2 and the original C-01/C-02 defects, with the retained guarantees rechecked and two gaps closed by new tests (CCF-INTEGRATION-03, [journal](#ccf-integration-03-restored-defects-and-retained-guarantees-2026-12-13)); every ignored test tied to a CI line by the repository check, with isolation, older revisions and commands documented (CCF-INTEGRATION-04, [journal](#ccf-integration-04-ci-invocations-and-the-ignored-test-check-2026-12-13)) | `ccf_integration_early_and_late_leave_faults_over_dbus_into_a_real_client` and `an_unconfirmed_commit_that_landed_is_shown_as_closing_until_the_tick_finishes_it` both fail without the fix; the removal matrix and golden-byte tests fail on a weakened proof rule and a changed format; 18 restored defects, each failing its regressions for the original cause; the ignored-test check fails on a stale CI name, a missing private bus, a removed step and a suite run without `--ignored` | Software only; private bus in CI; simulated older readers, no installed downgrade; parent accepted on software evidence | None for this parent; candidate qualification and installed downgrade are CCF-VALIDATE |
-| CCF-VALIDATE | Candidate `35ee188` (CCF-VALIDATE-01, 2026-12-13, [journal](#ccf-validate-01-rust-checks-and-the-default-feature-set-2026-12-13)); private-broker suites, socket tooling and frontend on the same code (CCF-VALIDATE-02, [journal](#ccf-validate-02-private-broker-suites-socket-tooling-and-frontend-2026-12-13)) | Pending | Rust checks with and without `experimental-join` passed: 1180 workspace tests and 538 daemon tests with the feature, none failed; no default or package build enables join, and sharing stays rejected (CCF-VALIDATE-01); all 28 CI private-broker commands passed, accounting for all 131 ignored tests, with the 7 socket tests and the pinned frontend sequence (53 tests) (CCF-VALIDATE-02) | CCF-VALIDATE-03, -04 and parent acceptance |
+| CCF-VALIDATE | Candidate `35ee188` (CCF-VALIDATE-01, 2026-12-13, [journal](#ccf-validate-01-rust-checks-and-the-default-feature-set-2026-12-13)); private-broker suites, socket tooling and frontend on the same code (CCF-VALIDATE-02, [journal](#ccf-validate-02-private-broker-suites-socket-tooling-and-frontend-2026-12-13)); both Debian packages built and qualified in an isolated dpkg root, with the package tests extended to the host-leave records and the instance lock (CCF-VALIDATE-03, [journal](#ccf-validate-03-debian-packages-and-the-isolated-lifecycle-2026-12-13)) | The extended package tests fail on a package whose `postrm remove` deletes the host-leave records and on a `prerm` that drops them (CCF-VALIDATE-03) | Rust checks with and without `experimental-join` passed: 1180 workspace tests and 538 daemon tests with the feature, none failed; no default or package build enables join, and sharing stays rejected (CCF-VALIDATE-01); all 28 CI private-broker commands passed, accounting for all 131 ignored tests, with the 7 socket tests and the pinned frontend sequence (53 tests) (CCF-VALIDATE-02); packages built from `bffe9f6` plus the test change, scripts and binaries verified, isolated upgrade, failed removal, removal and purge passed, installed downgrade not run (owner CCF-CLOSEOUT-03) (CCF-VALIDATE-03) | CCF-VALIDATE-04 and parent acceptance |
 | CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
 
 For each journal entry record date, full source SHA/dirty state, finding/task/requirement IDs,
@@ -1808,3 +1808,92 @@ suites. They use no Cargo and no D-Bus, so they share no state with them, and th
 **Limits.** Every service is a stand-in on a private bus: BlueZ, NetworkManager, logind and
 PolicyKit. No installed package, rig or adapter was involved. Packages are CCF-VALIDATE-03, and
 CI evidence for the exact source is CCF-VALIDATE-04.
+
+### CCF-VALIDATE-03: Debian packages and the isolated lifecycle (2026-12-13)
+
+**Candidate.** Code from `bffe9f68f6172cd59d22242d0f0892bee28284a8`. The tree carried this task's
+changes to two package test scripts, which no package contains. Requirements CF-VERIFY-03,
+CF-DOWN-07 and CF-SAFE-05.
+
+**Environment.** Rust 1.95.0, Node 26.13.0, npm 11.20.0, and dpkg from the host. `PATH` included
+`/usr/sbin` and `/sbin`, as the command reference requires; every tool the harnesses call was
+found. `TMPDIR` was the repository's ignored `tmp/`. No command used root, the host's dpkg
+database or the running systemd.
+
+**Storage design in the package tests.** CCR-R1 added the preparation record
+`closing-host/leave-prepared-v1` beside the closing record `closing-host/closing-host-v1`, under
+`/var/lib/blueroute`. Neither package test had either record or the instance lock
+`daemon.lock`. Both now do:
+- `test-package-upgrade.sh` seeds both records, in their real formats, for the hosted network
+  (a committed closure whose preparation was not yet retired), and the lock, before a real dpkg
+  upgrade. It then checks the records byte for byte, and the lock and identity:
+  - after the upgrade (the whole state directory is compared);
+  - after the removal that a failed cleanup aborts;
+  - after the successful removal.
+
+  Purge then deletes the whole state directory.
+- `test-maintainer-lifecycle.sh` checks that a failed cleanup and the following `abort-remove`
+  keep both records and the lock.
+
+What the real removal helper does with these records (`PreparedHost`, `ClosingHost`, failing
+on an unreadable record) needs root and system buses. Here it is mocked, as before; its
+classification is covered by the `removal::tests` and CCF-INTEGRATION-02 tests.
+
+**Build.** `packaging/debian/build-package.sh` passed in 103 s: release builds, `npm ci` and
+`npm run build`, and the script's own checks (file manifests, dependencies, embedded assets,
+root directory mode).
+
+| Package | Size | SHA-256 |
+| --- | --- | --- |
+| `blueroute_0.1.0_amd64.deb` | 4739424 | `4fbcab09a828e0a75997e86680ce7459fc88b99635ecdb4b46949e1e8023eae4` |
+| `blueroute-desktop_0.1.0_amd64.deb` | 3563204 | `8d6f40eb32b54b5dd9619b131b0c8e48c64a33ff4f67179fe0b006c74cc9b162` |
+
+**Inspection.**
+- **Maintainer scripts.** The packaged `postinst`, `prerm` and `postrm` are byte-identical to
+  `packaging/debian/`, mode 755.
+- **Binaries.** The packaged binaries are the release builds:
+
+  | Binary | SHA-256 |
+  | --- | --- |
+  | `blueroute-daemon` | `a0ef52483aac5ab1941761af6d47850760ff02ab502f446bae676dcc45bd6970` |
+  | `blueroute` | `a215e74aaed7f3167ada90188297ce6873fe7e9a2a40680e0503e25153fae130` |
+  | `blueroute-tui` | `c0630bdaede92b5cf7493a2d6755e8aa3d3444d8e37201038fa8d3b8f1d875d8` |
+  | `blueroute-desktop` | `e43a755fc7957456e960d8b76afc7a9b747fc372bf8145b59dbe4e798ae12386` |
+
+- **Embedded frontend.** The desktop binary embeds all 17 assets of the frontend just built.
+- **Dependencies.** The core package depends on `dbus, bluez, network-manager, polkitd,
+  systemd`. The desktop package depends on `blueroute (= 0.1.0)` and its shared libraries,
+  including `libwebkit2gtk-4.1-0`.
+- **No experimental join.** The packaged daemon does not contain the experimental-join start
+  message. Positive control: a release build with `--features experimental-join` contains it
+  once. The default daemon rebuilt afterwards has the packaged daemon's exact hash, so the
+  release build is reproducible here.
+
+**Lifecycle.**
+
+| Check | Result |
+| --- | --- |
+| `test-maintainer-lifecycle.sh` on the repository scripts, and on the scripts extracted from the built package (`BLUEROUTE_MAINTAINER_SCRIPT_DIR`) | Passed both: install, upgrade, remove, purge, abort, failed cleanup with the records and lock kept, unresolved role, manual recovery |
+| `test-systemd-enablement.sh`, the same two ways, with the real `deb-systemd-helper` and `systemctl --root` | Passed both: install, remove, reinstall, upgrade, administrator disable, purge |
+| `test-package-upgrade.sh` with the built core package and `state_check` from the same source | Passed. A real dpkg in an isolated root and database upgraded a synthetic 0.0.1 to 0.1.0, keeping the identity, migrating the v2 membership to v3 roles and restarting the service. A failed cleanup aborted the removal and restarted the service, then the retried removal ran cleanup. The state was kept throughout, including the host-leave records and the lock, and purge deleted it |
+
+**Negative controls.**
+- The built package repacked with `postrm remove` also deleting `closing-host` fails
+  `test-package-upgrade.sh` after the removal: exit 2, the records directory gone.
+- A `prerm` that deletes `closing-host` before its cleanup fails `test-maintainer-lifecycle.sh`
+  with "a failed cleanup must keep the host-leave records and the instance lock".
+
+**Not run, and who owns it.**
+- **An installed older-package downgrade.** That means installing the `b5d7b41` or `af56171`
+  package over today's state and letting its daemon start. It needs a running daemon with BlueZ,
+  NetworkManager and the system bus, which this isolated root cannot provide. The older-reader
+  evidence remains the simulated readers of CCR-R1-08 and CCF-INTEGRATION-02, labelled as
+  simulated. Affected requirements: CF-DOWN-05, CF-DOWN-07 and CF-VERIFY-03. Owner:
+  CCF-CLOSEOUT-03, with the other installed and physical gates.
+- **The real removal helper on the leave records.** It needs root and system buses, so it was
+  not executed in the package tests. Affected requirement: CF-DOWN-07; covered in software by
+  the removal unit and matrix tests. Owner: CCF-CLOSEOUT-03.
+- **The upgrade's starting point.** It is a synthetic previous version with the same layout,
+  because no older BlueRoute package has been released.
+
+**Checks.** `cargo fmt`, the documentation check and the privacy grep passed.

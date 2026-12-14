@@ -128,11 +128,22 @@ done
 grep -n . "$BLUEROUTE_MAINTAINER_LOG" | grep -q '^2:daemon --remove-owned-networking$' \
     || fail 'purge must run cleanup right after stopping the service'
 
-# Direct purge whose cleanup fails: dpkg stops at prerm, so the state is never deleted.
+# Direct purge whose cleanup fails: dpkg stops at prerm, so the state is never deleted. That
+# includes the host-leave records (CCR-R1) and the instance lock, which a retried cleanup and
+# the next daemon need (CCF-VALIDATE-03); abort-remove keeps them too.
 fresh_state
+mkdir -p "$state/closing-host"
+printf 'commit\n' > "$state/closing-host/closing-host-v1"
+printf 'prepared\n' > "$state/closing-host/leave-prepared-v1"
+: > "$state/daemon.lock"
 CLEANUP_EXIT=1 step prerm remove
 [[ $status -ne 0 ]] || fail 'prerm must fail'
 [[ -e "$state/node-id" ]] || fail 'a failed cleanup must not lose the state needed to retry'
+check postinst abort-remove 'invoke start blueroute.service'
+[[ "$(cat "$state/closing-host/closing-host-v1")" == commit \
+    && "$(cat "$state/closing-host/leave-prepared-v1")" == prepared \
+    && -e "$state/daemon.lock" ]] \
+    || fail 'a failed cleanup must keep the host-leave records and the instance lock'
 
 # LC-CLEANUP (RFU-02): an unresolved role makes the helper exit 1. Remove, deconfigure and a
 # direct purge all stop at prerm, and the membership and client record survive for the

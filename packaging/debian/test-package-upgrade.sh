@@ -86,6 +86,24 @@ printf '%s\n' "$node" > "$state/node-id"
 printf 'BLUEROUTE_MEMBERSHIP_V2\nnetwork\t%s\tmember\t4c6162\nnetwork\t%s\tnot-member\t4f6c64\n' \
     "$hosted" "$remembered" > "$state/memberships-v1"
 chmod 600 "$state/node-id" "$state/memberships-v1"
+# The host-leave records of the current storage design (CCR-R1), in their real formats, and the
+# daemon's instance lock: a committed closure of the hosted network whose preparation was not
+# yet retired. dpkg and every maintainer script except purge must keep them byte for byte: they
+# are the proof a retried cleanup and the next daemon act on (CCF-VALIDATE-03).
+mkdir -m 700 "$state/closing-host"
+printf 'BLUEROUTE_CLOSING_HOST_V1\n%s\t1765600000000\t0\t\n' "$hosted" \
+    > "$state/closing-host/closing-host-v1"
+printf 'BLUEROUTE_LEAVE_PREPARED_V1\n%s\thost\t1765600000000\n' "$hosted" \
+    > "$state/closing-host/leave-prepared-v1"
+: > "$state/daemon.lock"
+chmod 600 "$state/closing-host/closing-host-v1" "$state/closing-host/leave-prepared-v1" \
+    "$state/daemon.lock"
+cp -a "$state/closing-host" "$tmp/closing-before"
+records_kept() {
+    diff -r "$tmp/closing-before" "$state/closing-host"
+    test -e "$state/daemon.lock"
+    test "$(cat "$state/node-id")" = "$node"
+}
 cp -a "$state" "$tmp/state-before"
 : > "$tmp/service.log"
 install_pkg "$package"
@@ -139,6 +157,7 @@ dpkg-query --admindir="$tmp/root/var/lib/dpkg" -W -f='${Status}' blueroute | gre
 test -x "$tmp/root/usr/libexec/blueroute/blueroute-daemon"
 test ! -e "$state/removal-pending"
 test "$("$state_check" "$state")" = "$expected"
+records_kept
 # Retried after the cause is fixed, the removal goes through: stop, cleanup, mask (QA-A-01).
 echo 0 > "$tmp/root/cleanup-exit"
 : > "$tmp/service.log"
@@ -159,6 +178,7 @@ if test -e "$tmp/root/usr/bin/blueroute" ||
 fi
 # Removal keeps the state, and it still loads.
 test "$("$state_check" "$state")" = "$expected"
+records_kept
 # Purge is a separate explicit action: unlike remove, it must delete the
 # persisted identity and membership, inside the isolated root only.
 : > "$tmp/service.log"
@@ -173,4 +193,4 @@ if dpkg-query --admindir="$tmp/root/var/lib/dpkg" -W -f='${Status}' blueroute 2>
     echo "Purged package still marked installed" >&2
     exit 1
 fi
-echo "Isolated dpkg upgrade $arch 0.0.1 -> $version kept identity, migrated v2 membership to v3 roles and restarted the service; a failed removal cleanup aborted the removal and restarted the service; removal ran cleanup and retained state; purge deleted state."
+echo "Isolated dpkg upgrade $arch 0.0.1 -> $version kept identity, migrated v2 membership to v3 roles and restarted the service; a failed removal cleanup aborted the removal and restarted the service; removal ran cleanup and retained state, including the host-leave records and the instance lock; purge deleted state."
