@@ -300,14 +300,14 @@ mod tests {
                 "recent_errors": [{"operation": "join",
                     "message": "failed at /org/bluez/hci0/dev_98_5F_41_11_AB_74"}]
             },
-            "networks": [{"id": NETWORK, "name": "Phil's lab", "member_count": 1}],
+            "networks": [{"id": NETWORK, "name": "Alex's lab", "member_count": 1}],
             "nodes": [
-                {"id": NODE, "name": "kawa", "reachability": "local"},
+                {"id": NODE, "name": "home-pc", "reachability": "local"},
                 {"id": PEER, "name": "Device ae6aec54", "reachability": "direct_link"}
             ],
             "client_link": {"type": "needs_attention",
                 "data": {"reason": format!("host {PEER} key {KEY} not confirmed")}},
-            "unavailable": {"node_list": "could not reach kawa on network 'Phil's lab'"}
+            "unavailable": {"node_list": "could not reach home-pc on network 'Alex's lab'"}
         })
     }
 
@@ -327,8 +327,8 @@ mod tests {
             "98:5F:41:11:AB:74",
             "98_5F_41_11_AB_74",
             "5076af6f41f3",
-            "Phil's lab",
-            "kawa",
+            "Alex's lab",
+            "home-pc",
         ] {
             assert!(!text.contains(secret), "{secret} survived: {text}");
         }
@@ -497,8 +497,8 @@ mod tests {
     #[test]
     fn a_name_inside_ordinary_text_is_still_replaced_beside_identifiers() {
         let mut bundle = json!({
-            "nodes": [{"id": NODE, "name": "kawa"}],
-            "unavailable": {"x": format!("kawa saw {NODE} and kawa-2")}
+            "nodes": [{"id": NODE, "name": "home-pc"}],
+            "unavailable": {"x": format!("home-pc saw {NODE} and home-pc-2")}
         });
         redact(&mut bundle);
         let id = bundle["nodes"][0]["id"].as_str().unwrap();
