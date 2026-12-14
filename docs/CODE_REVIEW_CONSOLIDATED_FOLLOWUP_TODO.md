@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3 accepted 2026-12-13 (documentation); CCF-INTEGRATION accepted 2026-12-13 (software); CCF-VALIDATE accepted 2026-12-13 (candidate `50b5161`; installed downgrade open under CCF-CLOSEOUT-03); CCF-CLOSEOUT in progress (01 and 02 done 2026-12-13; findings CCR-R1, CCR-R2 and CCR-R3 closed in software)  
+**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3 accepted 2026-12-13 (documentation); CCF-INTEGRATION accepted 2026-12-13 (software); CCF-VALIDATE accepted 2026-12-13 (candidate `50b5161`; installed downgrade open under CCF-CLOSEOUT-03); CCF-CLOSEOUT accepted 2026-12-13. Follow-up SOFTWARE COMPLETE: findings CCR-R1 (in software), CCR-R2 and CCR-R3 closed; the installed downgrade and live removal helper are deferred to P17-006 and P15-005, and every original physical, join, routing, support and release gate stays open with its owner  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -43,7 +43,7 @@ or acceptance item.
 | CCR-R3 | Current registers and complete comparison evidence agree | CCF-BASE; final CCR-R1/R2 behavior for closeout | [x] |
 | CCF-INTEGRATION | Actual service/store/client/older-reader boundaries verified | Relevant CCR-R1/R2 implementation | [x] |
 | CCF-VALIDATE | Exact candidate software and isolated package qualification | CCR-R1/R2, CCF-INTEGRATION and current docs | [x] |
-| CCF-CLOSEOUT | Findings, requirements and original gates reconciled | All applicable work and scoped evidence | [-] |
+| CCF-CLOSEOUT | Findings, requirements and original gates reconciled | All applicable work and scoped evidence | [x] |
 
 Start with CCF-BASE. CCR-R1 begins with its transaction/state table; do not treat a reordered
 best-effort write as a proved solution. CCR-R2 wording/tests and CCR-R3 inventories can proceed
@@ -233,7 +233,7 @@ is separately recorded; simulated older-reader tests do not claim that experimen
 - [x] **CCF-CLOSEOUT-02** Fill the evidence register/journal, reconcile all 34 leaves and seven
   parent acceptance clauses, verify current-versus-historical authority and update affected earlier
   task references. Close each finding only when its own behavioral and documentation criteria hold.
-- [ ] **CCF-CLOSEOUT-03** Preserve original production-join, third-device, range-loss,
+- [x] **CCF-CLOSEOUT-03** Preserve original production-join, third-device, range-loss,
   replacement-adapter/capability-refresh, routing, support and release gates. Record the software
   milestone and any required installed/physical acceptance separately, with an explicit owner.
 
@@ -310,7 +310,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)); closure contract aligned across the C-02 design, SPEC summary, threat model, TODO and remediation notes and the user guide, with dated amendments; the 11 consolidated status differences, the BR-04 boxes and the handed-on stale wording applied (CCR-R3-05, [journal](#ccr-r3-05-closure-contract-and-summaries-aligned-2026-12-13)); comparison evidence and the baseline/candidate map stored, and a kept documentation check (`tools/doc-check`) run by `cargo test --workspace` (CCR-R3-06, [journal](#ccr-r3-06-stored-evidence-and-a-repeatable-documentation-check-2026-12-13)); earlier C-02, C-03 and CCR-CLOSEOUT acceptance re-evaluated, with current verdicts and owners and the earlier records kept (CCR-R3-07, [journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) | Document checks; `blueroute-doc-check` (9 unit tests with failing cases, repository test: 164 files, 0 findings) | No new observation; existing installed and rig records compared | None for CCR-R3. Criteria it found open are owned elsewhere: CCF-INTEGRATION-01/02, CCF-CLOSEOUT, BR-05 with P5-007, P17-003 and P11-002 ([journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)). *Later (2026-12-13, CCF-CLOSEOUT-02): CCF-INTEGRATION-01 and -02 done; BR-05 with P5-007, P17-003 and P11-002 stay open in TODO.md under their original owners.* |
 | CCF-INTEGRATION | Authorized leave over a private broker into a real client with early and later faults; defect found and fixed: outcome U was shown as Healthy with nothing pending (CCF-INTEGRATION-01, 2026-12-13, [journal](#ccf-integration-01-leave-faults-over-a-private-broker-2026-12-13)); earlier readers' restore and removal over every durable state, with the file formats fixed byte for byte (CCF-INTEGRATION-02, [journal](#ccf-integration-02-earlier-readers-file-formats-and-removal-2026-12-13)); restored-defect checks for CCR-R1, CCR-R2 and the original C-01/C-02 defects, with the retained guarantees rechecked and two gaps closed by new tests (CCF-INTEGRATION-03, [journal](#ccf-integration-03-restored-defects-and-retained-guarantees-2026-12-13)); every ignored test tied to a CI line by the repository check, with isolation, older revisions and commands documented (CCF-INTEGRATION-04, [journal](#ccf-integration-04-ci-invocations-and-the-ignored-test-check-2026-12-13)) | `ccf_integration_early_and_late_leave_faults_over_dbus_into_a_real_client` and `an_unconfirmed_commit_that_landed_is_shown_as_closing_until_the_tick_finishes_it` both fail without the fix; the removal matrix and golden-byte tests fail on a weakened proof rule and a changed format; 18 restored defects, each failing its regressions for the original cause; the ignored-test check fails on a stale CI name, a missing private bus, a removed step and a suite run without `--ignored` | Software only; private bus in CI; simulated older readers, no installed downgrade; parent accepted on software evidence | None for this parent; candidate qualification and installed downgrade are CCF-VALIDATE. *Later (2026-12-13, CCF-CLOSEOUT-02): qualification done; the installed downgrade moved to CCF-CLOSEOUT-03.* |
 | CCF-VALIDATE | Candidate `35ee188` (CCF-VALIDATE-01, 2026-12-13, [journal](#ccf-validate-01-rust-checks-and-the-default-feature-set-2026-12-13)); private-broker suites, socket tooling and frontend on the same code (CCF-VALIDATE-02, [journal](#ccf-validate-02-private-broker-suites-socket-tooling-and-frontend-2026-12-13)); both Debian packages built and qualified in an isolated dpkg root, with the package tests extended to the host-leave records and the instance lock (CCF-VALIDATE-03, [journal](#ccf-validate-03-debian-packages-and-the-isolated-lifecycle-2026-12-13)); candidate `50b5161` recorded with exact-source CI run 49206044124 and compared with both follow-up documents and the earlier register (CCF-VALIDATE-04, [journal](#ccf-validate-04-candidate-record-and-final-comparison-2026-12-13)) | The extended package tests fail on a package whose `postrm remove` deletes the host-leave records and on a `prerm` that drops them (CCF-VALIDATE-03) | Rust checks with and without `experimental-join` passed: 1180 workspace tests and 538 daemon tests with the feature, none failed; no default or package build enables join, and sharing stays rejected (CCF-VALIDATE-01); all 28 CI private-broker commands passed, accounting for all 131 ignored tests, with the 7 socket tests and the pinned frontend sequence (53 tests) (CCF-VALIDATE-02); packages built from `bffe9f6` plus the test change, scripts and binaries verified, isolated upgrade, failed removal, removal and purge passed, installed downgrade not run (owner CCF-CLOSEOUT-03) (CCF-VALIDATE-03); parent accepted on the candidate | None for this parent; the installed older-package downgrade and the real removal helper on live state are CCF-CLOSEOUT-03 |
-| CCF-CLOSEOUT | Requirement and scenario review against `84b6356` (CCF-CLOSEOUT-01, 2026-12-13, [journal](#ccf-closeout-01-requirement-and-scenario-review-2026-12-13)); leaves, parents and findings reconciled, earlier references updated (CCF-CLOSEOUT-02, [journal](#ccf-closeout-02-leaves-parents-findings-and-authority-2026-12-13)) | Cited tests re-checked against the final source; every leave-path write confirmed as a crash-matrix boundary | Exact-source CI for each closeout commit (`ec7955e`: run 49211321665) | CCF-CLOSEOUT-03 and parent acceptance |
+| CCF-CLOSEOUT | Requirement and scenario review against `84b6356` (CCF-CLOSEOUT-01, 2026-12-13, [journal](#ccf-closeout-01-requirement-and-scenario-review-2026-12-13)); leaves, parents and findings reconciled, earlier references updated (CCF-CLOSEOUT-02, [journal](#ccf-closeout-02-leaves-parents-findings-and-authority-2026-12-13)); original gates preserved and the installed experiments given owners (CCF-CLOSEOUT-03, [journal](#ccf-closeout-03-original-gates-and-the-software-milestone-2026-12-13)) | Cited tests re-checked against the final source; every leave-path write confirmed as a crash-matrix boundary | Exact-source CI for each closeout commit (`ec7955e`: run 49211321665; `d3751a2`: run 49212461839) | None for this parent; the installed downgrade (P17-006) and live removal helper (P15-005) are original-task gates |
 
 For each journal entry record date, full source SHA/dirty state, finding/task/requirement IDs,
 test/fixture paths, exact commands and tool versions, results/counts/skips, negative-control
@@ -2147,5 +2147,57 @@ physical, production-join or release gate. Those are retained in CCF-CLOSEOUT-03
   [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md): qualification and closure;
 - the Remaining cells of the CCR-R1, CCR-R2, CCR-R3 and CCF-INTEGRATION rows in the evidence
   register above: what later work finished and what moved to CCF-CLOSEOUT-03.
+
+**Checks.** The documentation check found nothing; the privacy grep passed.
+
+### CCF-CLOSEOUT-03: original gates and the software milestone (2026-12-13)
+
+**Source.** `d3751a2`. Its code is the validated candidate `50b5161`. Requirements CF-SAFE-04 and
+CF-VERIFY-04.
+
+**Original gates.** The follow-up changed no original task's state. Since `b5d7b41`, the
+checkbox changes in `TODO.md` and `TODO_CONSOLIDATED.md` are of three kinds:
+- dated notes on items that were already ticked;
+- the host-name redaction;
+- two identifier-pseudonymization items that CCR-R3-05 ticked for work done before the
+  follow-up.
+
+No gate below was ticked. Dispositions are from the [consolidated register](TODO_CONSOLIDATED.md):
+
+| Gate | Owners | Disposition | Follow-up effect |
+| --- | --- | --- | --- |
+| Production join | P6-004 (Partial), P6-008 (Recheck), P7-003 and P7-004 (Partial) | Join stays behind `experimental-join`, off in every default, CI and package build | Verified off (CCF-VALIDATE-01, -03); no change |
+| Third device | BR-02, CR-QUALIFY-06/08, P15-005 | The physical third-device PANU check is still to run | None |
+| Range loss | P6-010 (Partial) | Actual range recovery and exhaustion on the candidate open | None |
+| Replacement adapter and capability refresh | P13-004 (Partial), P4-010 (Verified, read-only report) | Multi-adapter transition and readiness refresh open | None |
+| Routing | P8-006, P8-007 (Open), P8-008, P9-005 (Partial) | No physical multi-hop evidence; internet sharing (P18) deferred and off | Sharing verified rejected (CCF-VALIDATE-01); no change |
+| Support | P16-006, P17-005 (Partial) | Support matrix is a draft; one adapter's results not generalised | None |
+| Release | P17-006 (Open), P15-002 (Partial) | No release readiness claimed | The installed downgrade is added as a dated note under its package item |
+
+**The follow-up's installed and physical acceptance**, recorded apart from the software milestone:
+
+| Experiment | Not run because | Owner |
+| --- | --- | --- |
+| Installed older-package downgrade with each durable host-leave state on disk | No older release package exists, and the follow-up did not authorize installed operations | P17-006 "package clean-install/upgrade/uninstall green"; queued in the [hardware backlog](HARDWARE_ACCEPTANCE_BACKLOG.md#deferred-physical-test-queue) |
+| The real removal helper on a live system with a host leave pending | Live systems are out of scope | P15-005, with BR-02; same queue row |
+
+Each owner has a dated note in `TODO.md` that names the experiment, so it cannot be read as
+done.
+
+**Software milestone.** The follow-up is SOFTWARE COMPLETE: CCR-R1 is closed in software, and
+CCR-R2 and CCR-R3 are closed. Installed acceptance is deferred to the owners above. This is not
+full completion of CCR-R1's installed scope, and it accepts no original gate.
+
+**Parent acceptance.**
+- **Findings.** Each of the three findings has, in the repository:
+  - a reproduction or comparison (CCF-BASE);
+  - a verified correction (CCR-R1 to -R3, CCF-INTEGRATION);
+  - candidate evidence (CCF-VALIDATE);
+  - consistent status (CCF-CLOSEOUT-02).
+- **Open criteria.** Every criterion not met is explicitly open with an owner in the tables
+  above. None is a required criterion of this follow-up: CF-VERIFY-03 and CF-VERIFY-04 require
+  that the installed experiment be labelled and owned, not run.
+
+CCF-CLOSEOUT is accepted, and with it all seven parents.
 
 **Checks.** The documentation check found nothing; the privacy grep passed.

@@ -3174,7 +3174,7 @@ Cover:
 
 - Uninstall leaves no active BlueRoute networking configuration.
 
-**POLICY IMPLEMENTED / ACCEPTANCE OPEN:** `prerm` stops the service and `postrm` masks it on removal (unmasked again by a reinstall; QA-A-01, 2026-11-17). Dpkg removes installed service, D-Bus and PolicyKit files. Ordinary removal retains durable identity/membership; explicit purge deletes `/var/lib/blueroute`. An installed-system check for active owned routes and runtime networking remains.
+**POLICY IMPLEMENTED / ACCEPTANCE OPEN:** `prerm` stops the service and `postrm` masks it on removal (unmasked again by a reinstall; QA-A-01, 2026-11-17). Dpkg removes installed service, D-Bus and PolicyKit files. Ordinary removal retains durable identity/membership; explicit purge deletes `/var/lib/blueroute`. An installed-system check for active owned routes and runtime networking remains. *(2026-12-13, CCF-CLOSEOUT-03: that check also covers the removal helper with a host leave pending, which the follow-up exercised only in an isolated dpkg root; see the [hardware backlog](HARDWARE_ACCEPTANCE_BACKLOG.md#deferred-physical-test-queue).)*
 
 ## P15-006 — Define future distribution packaging boundary
 
@@ -3382,7 +3382,9 @@ Cover:
 - [ ] heterogeneous-node acceptance green for broad portability claim.
 - [ ] security review complete for enabled features.
 - [ ] docs/support matrix current.
-- [ ] package clean-install/upgrade/uninstall green.
+- [ ] package clean-install/upgrade/uninstall green. *(2026-12-13, CCF-CLOSEOUT-03: includes the
+  follow-up's installed older-package downgrade with a host leave on disk, which was simulated but
+  not run on an installed system; see the [hardware backlog](HARDWARE_ACCEPTANCE_BACKLOG.md#deferred-physical-test-queue).)*
 - [ ] no Internet sharing unless P18 complete.
 
 **Acceptance**

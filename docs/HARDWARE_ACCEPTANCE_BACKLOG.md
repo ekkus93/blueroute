@@ -45,6 +45,7 @@ Use real Linux namespace/veth/routing tests, BlueZ and NetworkManager fakes, bro
 | P15-002..P15-005, P16-005 | Installation/upgrade/uninstall on representative machines, power/radio scanning and sustained transfer resource measurements | Debian package CI, single-host clean VM/package tests and resource instrumentation. |
 | P16-007 | Actual PANU-only/client-only device can join without NAP role | Software test simulated policy restrictions. |
 | P17-005, P17-006 | Final tested-support matrix, multi-controller evidence and v1 physical signoff | Draft docs and software-ready release candidate only; not final release. |
+| CCR-R1 (follow-up), P15-005, P17-006 | Installed older-package downgrade with each durable host-leave state on disk (preparation, guard, committed with cleanup pending, legacy record): the older daemon must not host the network again. The real removal helper on a live system with a host leave pending: scoped cleanup, records and lock kept until purge. Owners: the removal helper under P15-005 with BR-02; the downgrade under P17-006 "package clean-install/upgrade/uninstall green", once an older release package exists (2026-12-13, CCF-CLOSEOUT-03) | Done in software: simulated `af56171` and `b5d7b41` readers over all 64 durable states and the isolated dpkg lifecycle (CCF-VALIDATE-03). The simulated runs are not the installed experiment. |
 
 ## Building a join-capable test rig (P6-004)
 

@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up specification
 
-**Status** · Planned corrections; acceptance open, 2026-12-13. *Later (2026-12-13, CCF-CLOSEOUT-02): CCR-R1 closed in software (installed downgrade owned by CCF-CLOSEOUT-03), CCR-R2 and CCR-R3 closed; see the [closeout journal](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccf-closeout-02-leaves-parents-findings-and-authority-2026-12-13).*  
+**Status** · Planned corrections; acceptance open, 2026-12-13. *Later (2026-12-13, CCF-CLOSEOUT-02): CCR-R1 closed in software (installed downgrade owned by CCF-CLOSEOUT-03), CCR-R2 and CCR-R3 closed; see the [closeout journal](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccf-closeout-02-leaves-parents-findings-and-authority-2026-12-13). Follow-up software complete 2026-12-13 (CCF-CLOSEOUT-03); original gates stay open with their owners.*  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion backlog** · [Follow-up TODO](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md)  
 **Earlier work** · [Remediation specification](CODE_REVIEW_CONSOLIDATED_REMEDIATION_SPEC.md) ·
