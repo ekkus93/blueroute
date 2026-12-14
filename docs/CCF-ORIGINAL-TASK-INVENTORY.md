@@ -14,6 +14,12 @@ verdict column stays "Pending" until CCR-R3-03 records an evidence-based verdict
 item. Unboxed prose paragraphs that are not bullets are not itemised; CCR-R3-03 reads them
 from the task section the row points to.
 
+*Later (2026-12-13, CCF-CLOSEOUT-01): the verdicts are recorded in the
+[CCR-R3-03 comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md), row for row. This inventory
+keeps its "Pending" column as generated. Its line numbers are those of `TODO.md` at `b5d7b41`
+(`git show b5d7b41:docs/TODO.md`); later dated notes and the 2026-12-13 redaction of host
+names and addresses have since moved lines in the current file.*
+
 ## Counts
 
 | Measure | Count |

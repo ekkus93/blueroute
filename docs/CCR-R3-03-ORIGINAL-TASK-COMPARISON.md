@@ -8,6 +8,10 @@ same rows, line numbers and source states; this document adds the verdicts
 **Owner** · [CCR-R3-03](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccr-r3--finish-reconciliation-and-make-the-register-reliable)
 · requirement [CF-DOC-03](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md#ccr-r3-registers-comparisons-and-completion-evidence)
 
+*Later (2026-12-13, CCF-CLOSEOUT-01): `TODO.md` has changed since this comparison: the
+CCR-R3-05 dated notes and status corrections it led to, and the redaction of host names and
+addresses. The line numbers here remain those of `b5d7b41` (`git show b5d7b41:docs/TODO.md`).*
+
 This is the comparison the C-03 reconciliation promised and did not finish: C-03-02 and C-03-07
 compared task IDs and coarse status only. Here every original task is compared item by item:
 - every checkbox, including nested ones;
