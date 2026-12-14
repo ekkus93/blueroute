@@ -10,14 +10,14 @@
 //! in diagnostics (T5c) and planned from later (T6). Sending is off unless the daemon enables it
 //! ([`TopologyExchange::enable_sending`]), which only an `experimental-join` build with
 //! `BLUEROUTE_TOPOLOGY_RECORDS=1` does: a peer from before T5a ends the session on a record.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use blueroute_core::{
     IpPrefix, LinkHealth, LocalApproval, MemberReport, NetworkId, NodeCapabilities, NodeId,
-    ReportOutcome, ReportStore, SegmentId, VouchStore,
+    ReportOutcome, ReportStore, SegmentId, VouchStore, build_policy_inputs, connect_nap_stars,
 };
 use blueroute_protocol::control::ControlMessage;
 use blueroute_protocol::peer_pin::SpkiSha256;
@@ -26,6 +26,7 @@ use blueroute_protocol::topology_record::{
     RecordError, RecordLink, RecordSigner, SignedLinkState, SignedMemberVouch, sign_record,
     verify_record,
 };
+use blueroute_protocol::{DiagnosticPlannedLink, DiagnosticProposedTopology};
 use sha2::{Digest, Sha256};
 
 use crate::control_tls::ControlRecordVerifier;
@@ -363,6 +364,80 @@ impl TopologyExchange {
             .unwrap_or_default()
     }
 
+    /// The plan this node computes from the verified records it holds (P9-004 T5c), for
+    /// diagnostics. `None` when it holds none. No router is approved yet, so no uplink is planned
+    /// and separate stars show as separate partitions.
+    pub fn proposed(&self, now_ms: u64) -> Option<DiagnosticProposedTopology> {
+        let mut state = self.lock()?;
+        Self::expire(&mut state, now_ms);
+        let reports: Vec<MemberReport> = state.reports.current(now_ms).cloned().collect();
+        if reports.is_empty() {
+            return None;
+        }
+        let mut digest = Sha256::new();
+        digest.update(b"blueroute/topology-inputs/v1\0");
+        for report in &reports {
+            // Without sequence and lifetime, so the digest is unchanged while the facts are.
+            let body = state.signed_reports.get(&report.origin).map(|(record, _)| {
+                let mut body = record.body.clone();
+                body.sequence = 0;
+                body.expires_in_seconds = 0;
+                serde_json::to_vec(&body).unwrap_or_default()
+            });
+            let body = body.unwrap_or_default();
+            digest.update((body.len() as u64).to_be_bytes());
+            digest.update(&body);
+        }
+        let inputs_digest = digest
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let reporting = reports.iter().map(|report| report.origin).collect();
+        let link = |link: &blueroute_core::NapLink| DiagnosticPlannedLink {
+            hub: link.hub,
+            client: link.client,
+        };
+        let plan = build_policy_inputs(&reports)
+            .and_then(|inputs| connect_nap_stars(&inputs, &BTreeSet::new()));
+        Some(match plan {
+            Ok(plan) => DiagnosticProposedTopology {
+                inputs_digest,
+                reporting,
+                hubs: plan.selection.stars.iter().map(|star| star.hub).collect(),
+                links: plan
+                    .selection
+                    .stars
+                    .iter()
+                    .flat_map(|star| {
+                        star.clients.iter().map(|client| DiagnosticPlannedLink {
+                            hub: star.hub,
+                            client: *client,
+                        })
+                    })
+                    .collect(),
+                uplinks: plan.uplinks.iter().map(link).collect(),
+                unserved: plan.selection.unserved.into_iter().collect(),
+                partitions: plan
+                    .partitions
+                    .into_iter()
+                    .map(|group| group.into_iter().collect())
+                    .collect(),
+                plan_error: None,
+            },
+            Err(error) => DiagnosticProposedTopology {
+                inputs_digest,
+                reporting,
+                hubs: Vec::new(),
+                links: Vec::new(),
+                uplinks: Vec::new(),
+                unserved: Vec::new(),
+                partitions: Vec::new(),
+                plan_error: Some(error.message().to_owned()),
+            },
+        })
+    }
+
     /// Forget everything (the node left its network).
     pub fn clear(&self) {
         if let Some(mut state) = self.lock() {
@@ -556,6 +631,65 @@ mod tests {
                 .iter()
                 .all(|outcome| *outcome == Some(ReportOutcome::Duplicate))
         );
+    }
+
+    /// P9-004 T5c: after the exchange every member computes the same plan, with the same inputs
+    /// digest; re-signing with new sequences changes neither, and a changed fact changes both.
+    #[test]
+    fn every_member_proposes_the_same_plan_from_the_same_records() {
+        let (host, a, b) = (Node::new(1), Node::new(2), Node::new(3));
+        assert_eq!(host.exchange.proposed(1_000), None);
+        let exchange_all = |now: u64, b_attached: bool| {
+            host.refresh(true, None, &[&a, &b], now);
+            a.refresh(false, Some(&host), &[&host], now);
+            if b_attached {
+                b.refresh(false, Some(&host), &[&host], now);
+            } else {
+                b.refresh(false, None, &[], now);
+            }
+            a.offer(&host, now + 1);
+            b.offer(&host, now + 1);
+            host.offer(&a, now + 2);
+            host.offer(&b, now + 2);
+        };
+        exchange_all(1_000, true);
+        let plans: Vec<_> = [&host, &a, &b]
+            .iter()
+            .map(|node| node.exchange.proposed(1_100).unwrap())
+            .collect();
+        assert!(plans.windows(2).all(|pair| pair[0] == pair[1]));
+        let plan = &plans[0];
+        assert_eq!(plan.plan_error, None);
+        assert_eq!(plan.reporting, vec![host.id(), a.id(), b.id()]);
+        assert_eq!(plan.hubs, vec![host.id()]);
+        assert_eq!(
+            plan.links,
+            vec![
+                DiagnosticPlannedLink {
+                    hub: host.id(),
+                    client: a.id(),
+                },
+                DiagnosticPlannedLink {
+                    hub: host.id(),
+                    client: b.id(),
+                },
+            ]
+        );
+        assert!(plan.uplinks.is_empty());
+        assert!(plan.unserved.is_empty());
+        assert_eq!(plan.partitions, vec![vec![host.id(), a.id(), b.id()]]);
+        assert_eq!(plan.inputs_digest.len(), 64);
+
+        // A routine refresh: new sequences, same facts, same digest.
+        exchange_all(21_000, true);
+        assert_eq!(a.exchange.proposed(21_100).unwrap(), *plan);
+
+        // B stops naming the host: its edge is one-sided, so B is unserved and the digest moves.
+        exchange_all(41_000, false);
+        let changed = a.exchange.proposed(41_100).unwrap();
+        assert_ne!(changed.inputs_digest, plan.inputs_digest);
+        assert_eq!(changed.unserved, vec![b.id()]);
+        assert_eq!(changed, host.exchange.proposed(41_100).unwrap());
     }
 
     #[test]

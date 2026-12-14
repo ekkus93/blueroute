@@ -301,6 +301,12 @@ mod tests {
                 "recent_link_transitions": [
                     {"timestamp_unix_ms": 1_700_000_000_000_u64, "peer": PEER, "state": "active"}
                 ],
+                "proposed_topology": {
+                    "inputs_digest": "ab".repeat(32),
+                    "reporting": [NODE, PEER], "hubs": [NODE],
+                    "links": [{"hub": NODE, "client": PEER}], "uplinks": [],
+                    "unserved": [], "partitions": [[NODE, PEER]]
+                },
                 "topology": {
                     "nodes": [
                         {"id": NODE, "name": "home-pc", "reachability": "local"},
@@ -374,6 +380,13 @@ mod tests {
         );
         assert_eq!(id_of("/diagnostics/authenticated_control_peers/0"), peer);
         assert_eq!(id_of("/diagnostics/recent_link_transitions/0/peer"), peer);
+        // API 1.12: the proposed plan's IDs get the same placeholders, its digest a key one.
+        assert_eq!(id_of("/diagnostics/proposed_topology/links/0/client"), peer);
+        assert_eq!(id_of("/diagnostics/proposed_topology/partitions/0/1"), peer);
+        assert!(
+            id_of("/diagnostics/proposed_topology/inputs_digest").starts_with("key-"),
+            "the inputs digest is redacted"
+        );
         // The topology uses the same placeholders, including inside a link's id.
         let node = id_of("/nodes/0/id");
         assert_eq!(id_of("/diagnostics/topology/nodes/1/id"), peer);

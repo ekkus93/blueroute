@@ -254,6 +254,19 @@ pub(super) fn format_diagnostics(snapshot: &DiagnosticSnapshot) -> String {
             )
         },
     );
+    let heading = blueroute_protocol::DiagnosticProposedTopology::HEADING;
+    match &snapshot.proposed_topology {
+        None => lines.push(format!("{heading}: unavailable (no verified records held)")),
+        Some(proposed) => {
+            lines.push(format!("{heading}:"));
+            lines.extend(
+                proposed
+                    .summary_lines()
+                    .into_iter()
+                    .map(|line| format!("  {line}")),
+            );
+        }
+    }
     lines.push(
         "Daemon observations only; not proof of authenticated peers or Bluetooth traffic."
             .to_owned(),
@@ -287,6 +300,7 @@ mod tests {
             routes: None,
             topology: None,
             recent_link_transitions: None,
+            proposed_topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
@@ -430,6 +444,33 @@ mod tests {
         assert!(text.contains("...[truncated]"));
         assert!(text.contains("... 12 more omitted"));
         assert!(text.len() < 5000);
+    }
+
+    #[test]
+    fn the_proposed_topology_is_shown_or_marked_unavailable() {
+        let mut snapshot = empty_snapshot();
+        assert!(format_diagnostics(&snapshot).contains(
+            "Proposed topology (from verified records; nothing acts on it): unavailable"
+        ));
+        let (hub, client) = (
+            blueroute_core::NodeId::from_bytes([0xab; 16]),
+            blueroute_core::NodeId::from_bytes([0xac; 16]),
+        );
+        snapshot.proposed_topology = Some(blueroute_protocol::DiagnosticProposedTopology {
+            inputs_digest: "0f".repeat(32),
+            reporting: vec![hub, client],
+            hubs: vec![hub],
+            links: vec![blueroute_protocol::DiagnosticPlannedLink { hub, client }],
+            uplinks: Vec::new(),
+            unserved: Vec::new(),
+            partitions: vec![vec![hub, client]],
+            plan_error: None,
+        });
+        let text = format_diagnostics(&snapshot);
+        assert!(text.contains(&format!("  hubs: {hub}")));
+        assert!(text.contains(&format!("  links (client -> hub): {client} -> {hub}")));
+        assert!(text.contains("  uplinks: none (no router approved)"));
+        assert!(text.contains("  partitions: 1"));
     }
 
     #[test]

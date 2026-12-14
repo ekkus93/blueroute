@@ -134,6 +134,24 @@ pub(super) fn format_diagnostics(
             )
         },
     ));
+    details.push(match &snapshot.proposed_topology {
+        None => format!(
+            "{}: unavailable (no verified records held)",
+            blueroute_protocol::DiagnosticProposedTopology::HEADING
+        ),
+        Some(proposed) => std::iter::once(format!(
+            "{}:",
+            blueroute_protocol::DiagnosticProposedTopology::HEADING
+        ))
+        .chain(
+            proposed
+                .summary_lines()
+                .into_iter()
+                .map(|line| format!("  {line}")),
+        )
+        .collect::<Vec<_>>()
+        .join("\n"),
+    });
     details.push(format_diagnostic_entries(
         "System adapters",
         snapshot
@@ -565,6 +583,7 @@ mod tests {
             routes: None,
             topology: None,
             recent_link_transitions: None,
+            proposed_topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
@@ -621,6 +640,7 @@ mod tests {
             routes: None,
             topology: None,
             recent_link_transitions: None,
+            proposed_topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
@@ -641,6 +661,23 @@ mod tests {
         assert!(output.contains("this computer plus authenticated peers"));
         assert!(output.contains("daemon=0.1.0"));
         assert!(!output.contains("verified remote peers"));
+        assert!(output.contains(
+            "Proposed topology (from verified records; nothing acts on it): unavailable"
+        ));
+        let hub = blueroute_core::NodeId::from_bytes([0xab; 16]);
+        snapshot.proposed_topology = Some(blueroute_protocol::DiagnosticProposedTopology {
+            inputs_digest: "0f".repeat(32),
+            reporting: vec![hub],
+            hubs: vec![hub],
+            links: Vec::new(),
+            uplinks: Vec::new(),
+            unserved: Vec::new(),
+            partitions: vec![vec![hub]],
+            plan_error: None,
+        });
+        let output = format_diagnostics(&snapshot, false).unwrap();
+        assert!(output.contains(&format!("\n  hubs: {hub}\n")));
+        assert!(output.contains(&format!("  inputs digest: {}", "0f".repeat(32))));
         let json = format_diagnostics(&snapshot, true).unwrap();
         let decoded: DiagnosticSnapshot = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, snapshot);
@@ -660,6 +697,7 @@ mod tests {
             routes: None,
             topology: None,
             recent_link_transitions: None,
+            proposed_topology: None,
             authenticated_control_peers: None,
             recent_errors: vec![],
             closing_network: None,
@@ -714,6 +752,7 @@ mod tests {
             routes: None,
             topology: None,
             recent_link_transitions: None,
+            proposed_topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
@@ -773,6 +812,7 @@ mod tests {
             routes: None,
             topology: None,
             recent_link_transitions: None,
+            proposed_topology: None,
             authenticated_control_peers: None,
             recent_errors: vec![],
             closing_network: None,
@@ -802,6 +842,7 @@ mod tests {
             routes: None,
             topology: None,
             recent_link_transitions: None,
+            proposed_topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,

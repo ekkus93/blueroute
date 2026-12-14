@@ -888,6 +888,10 @@ impl DaemonService {
                 .control_peers
                 .as_ref()
                 .map(AuthenticatedControlPeers::recent_transitions),
+            proposed_topology: self
+                .control_peers
+                .as_ref()
+                .and_then(|peers| peers.topology().proposed(unix_time_ms())),
             closing_network: self
                 .network_operations
                 .as_ref()
@@ -1536,6 +1540,46 @@ mod local_node_tests {
         assert_eq!(kept.last().unwrap().state, LinkState::Active);
     }
 
+    /// P9-004 T5c: diagnostics show the plan computed from the verified records held, and
+    /// nothing before any record is held.
+    #[test]
+    fn diagnostics_show_the_proposed_topology_once_records_are_held() {
+        let identity = LocalControlTlsIdentity::generate(NodeId::from_bytes([0x76; 16])).unwrap();
+        let peers = AuthenticatedControlPeers::default();
+        let service = DaemonService::new(
+            identity.node(),
+            HealthLevel::Healthy,
+            NodeCapabilities::default(),
+        )
+        .with_control_peers(peers.clone());
+        assert!(
+            service
+                .diagnostics_snapshot()
+                .unwrap()
+                .proposed_topology
+                .is_none()
+        );
+        peers.topology().enable_sending();
+        let local = crate::topology_exchange::LocalTopology {
+            network: NetworkId::from_bytes([0x42; 16]),
+            node: identity.node(),
+            capabilities: NodeCapabilities::default(),
+            hosted: None,
+            uplink: None,
+            peers: std::collections::BTreeMap::new(),
+        };
+        crate::topology_exchange::refresh_if_sending(peers.topology(), &local, &identity);
+        let proposed = service
+            .diagnostics_snapshot()
+            .unwrap()
+            .proposed_topology
+            .expect("this node's own record is held");
+        assert_eq!(proposed.reporting, vec![identity.node()]);
+        // A node with unknown capabilities and no peers is neither a hub nor served.
+        assert!(proposed.hubs.is_empty());
+        assert_eq!(proposed.unserved, vec![identity.node()]);
+    }
+
     /// A daemon without a control worker has no session observations, so topology stays
     /// unknown rather than an invented lone node.
     #[test]
@@ -1548,6 +1592,7 @@ mod local_node_tests {
         let snapshot = service.diagnostics_snapshot().unwrap();
         assert!(snapshot.topology.is_none());
         assert!(snapshot.recent_link_transitions.is_none());
+        assert!(snapshot.proposed_topology.is_none());
         assert!(snapshot.observed_peers.is_none());
     }
 

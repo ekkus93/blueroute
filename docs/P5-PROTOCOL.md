@@ -9,7 +9,7 @@ The v1 local service uses:
 - service: `org.blueroute.Service1`
 - object: `/org/blueroute/Service1`
 - interface: `org.blueroute.Service1`
-- current semantic API version: `1.11`
+- current semantic API version: `1.12`
 
 Major versions are incompatible. Minor versions are additive. A client may use a server with the same major version when the client's minor version is less than or equal to the server's minor version. P5-005 is responsible for enforcing this negotiation before normal commands are sent.
 
@@ -74,6 +74,18 @@ P11-005). They are the sessions `topology` draws as links; they say when a link 
 why. The field is absent when the daemon runs no control worker, and the list is kept in memory
 only. An older client ignores the field. A 1.10 server rejects a 1.11 client at version
 negotiation.
+
+API 1.12 adds `proposed_topology` to `GetDiagnostics` (`blueroute_protocol::DiagnosticProposedTopology`,
+P9-004 T5c): the multi-hub plan this node computes from the verified topology records it holds.
+It has an `inputs_digest` (SHA-256 of the records planned from, without their sequences and
+lifetimes, so it stays the same while the facts do and two nodes showing the same digest planned
+from the same facts), the record origins (`reporting`), the chosen `hubs`, the planned star
+`links` and hub-to-hub `uplinks` (each `{hub, client}`), the `unserved` nodes, the `partitions`
+(served nodes grouped by connectivity), and a `plan_error` instead of the lists when no plan
+could be computed. It is a proposal only: nothing acts on it. No router is approved yet, so
+`uplinks` is empty and separate stars show as separate partitions. The field is absent when no
+verified record is held. An older client ignores it. A 1.11 server rejects a 1.12 client at
+version negotiation.
 
 ## Payload encoding
 

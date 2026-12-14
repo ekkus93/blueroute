@@ -23,6 +23,7 @@ fn snapshot() -> DiagnosticSnapshot {
         routes: None,
         topology: None,
         recent_link_transitions: None,
+        proposed_topology: None,
         authenticated_control_peers: None,
         recent_errors: Vec::new(),
         closing_network: None,

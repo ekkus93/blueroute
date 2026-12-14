@@ -36,7 +36,7 @@ pub struct ApiVersion {
 impl ApiVersion {
     pub const CURRENT: Self = Self {
         major: 1,
-        minor: 11,
+        minor: 12,
     };
 
     pub const fn new(major: u16, minor: u16) -> Self {
@@ -227,6 +227,11 @@ pub struct DiagnosticSnapshot {
     /// starts with none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recent_link_transitions: Option<Vec<DiagnosticLinkTransition>>,
+    /// API 1.12 (P9-004 T5c): the multi-hub plan this node computes from the verified topology
+    /// records it holds. Read-only: nothing acts on it. `None` when no verified record is held
+    /// (or without a control worker).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposed_topology: Option<DiagnosticProposedTopology>,
     /// Set while a committed host leave is still being cleaned up (C-02). Additive and
     /// optional: an older reader ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -283,6 +288,92 @@ pub struct DiagnosticLinkTransition {
     pub timestamp_unix_ms: u64,
     pub peer: NodeId,
     pub state: LinkState,
+}
+
+/// The plan a node computes from verified topology records (API 1.12, P9-004 T5c). Every node
+/// computes its own from what it holds; two nodes showing the same `inputs_digest` planned from
+/// the same facts. It is a proposal only: no link, route or membership follows from it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DiagnosticProposedTopology {
+    /// SHA-256 (lowercase hex) of the verified records planned from, without their sequences and
+    /// lifetimes, in NodeId order: unchanged while the facts are.
+    pub inputs_digest: String,
+    /// The origins of the verified records held, sorted.
+    pub reporting: Vec<NodeId>,
+    /// Chosen hubs, in selection order.
+    pub hubs: Vec<NodeId>,
+    /// Each planned star link, hub-to-hub uplinks included.
+    pub links: Vec<DiagnosticPlannedLink>,
+    /// The planned hub-to-hub uplinks (`hub` is the parent). Empty until a router is approved.
+    pub uplinks: Vec<DiagnosticPlannedLink>,
+    /// Reporting nodes the plan cannot serve.
+    pub unserved: Vec<NodeId>,
+    /// Served nodes grouped by connectivity; more than one group means parts of the network the
+    /// plan cannot join.
+    pub partitions: Vec<Vec<NodeId>>,
+    /// Why no plan could be computed from the records, if so; the lists are then empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_error: Option<String>,
+}
+
+impl DiagnosticProposedTopology {
+    /// The heading every front end shows above [`Self::summary_lines`].
+    pub const HEADING: &'static str =
+        "Proposed topology (from verified records; nothing acts on it)";
+
+    /// Plain-text lines for the CLI and TUI, each list cut at 16 entries.
+    pub fn summary_lines(&self) -> Vec<String> {
+        const SHOWN: usize = 16;
+        fn list<T>(items: &[T], show: impl Fn(&T) -> String) -> String {
+            if items.is_empty() {
+                return "none".to_owned();
+            }
+            let mut text: Vec<String> = items.iter().take(SHOWN).map(show).collect();
+            if items.len() > SHOWN {
+                text.push(format!("... {} more", items.len() - SHOWN));
+            }
+            text.join(", ")
+        }
+        let link = |link: &DiagnosticPlannedLink| format!("{} -> {}", link.client, link.hub);
+        let mut lines = vec![
+            format!("inputs digest: {}", self.inputs_digest),
+            format!(
+                "records from {}: {}",
+                self.reporting.len(),
+                list(&self.reporting, ToString::to_string)
+            ),
+        ];
+        if let Some(error) = &self.plan_error {
+            lines.push(format!("no plan: {error}"));
+            return lines;
+        }
+        lines.push(format!("hubs: {}", list(&self.hubs, ToString::to_string)));
+        lines.push(format!(
+            "links (client -> hub): {}",
+            list(&self.links, link)
+        ));
+        lines.push(if self.uplinks.is_empty() {
+            "uplinks: none (no router approved)".to_owned()
+        } else {
+            format!("uplinks (child -> parent): {}", list(&self.uplinks, link))
+        });
+        lines.push(format!(
+            "unserved: {}",
+            list(&self.unserved, ToString::to_string)
+        ));
+        lines.push(format!("partitions: {}", self.partitions.len()));
+        for group in self.partitions.iter().take(SHOWN) {
+            lines.push(format!("  {}", list(group, ToString::to_string)));
+        }
+        lines
+    }
+}
+
+/// One planned link: `client` attaches to `hub`'s segment.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DiagnosticPlannedLink {
+    pub hub: NodeId,
+    pub client: NodeId,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -530,6 +621,48 @@ mod tests {
         }
     }
 
+    /// API 1.12: the proposed plan round-trips; an older reader's snapshot without it decodes
+    /// as `None`; the summary cuts long lists and states a plan error instead of empty lists.
+    #[test]
+    fn proposed_topology_summary_round_trip_and_absence() {
+        let ids: Vec<NodeId> = (1..=20).map(|n| NodeId::from_bytes([n; 16])).collect();
+        let proposed = DiagnosticProposedTopology {
+            inputs_digest: "1f".repeat(32),
+            reporting: ids.clone(),
+            hubs: vec![ids[0]],
+            links: ids[1..]
+                .iter()
+                .map(|client| DiagnosticPlannedLink {
+                    hub: ids[0],
+                    client: *client,
+                })
+                .collect(),
+            uplinks: Vec::new(),
+            unserved: Vec::new(),
+            partitions: vec![ids.clone()],
+            plan_error: None,
+        };
+        let json = serde_json::to_string(&proposed).unwrap();
+        assert!(!json.contains("plan_error"));
+        assert_eq!(
+            serde_json::from_str::<DiagnosticProposedTopology>(&json).unwrap(),
+            proposed
+        );
+        let lines = proposed.summary_lines();
+        assert!(lines[1].starts_with("records from 20: "));
+        assert!(lines[1].ends_with("... 4 more"));
+        assert!(lines.contains(&"uplinks: none (no router approved)".to_owned()));
+        let failed = DiagnosticProposedTopology {
+            plan_error: Some("invalid topology inputs".to_owned()),
+            hubs: Vec::new(),
+            links: Vec::new(),
+            partitions: Vec::new(),
+            ..proposed
+        };
+        let lines = failed.summary_lines();
+        assert_eq!(lines.last().unwrap(), "no plan: invalid topology inputs");
+        assert!(!lines.iter().any(|line| line.starts_with("hubs")));
+    }
     #[test]
     fn exact_api_versions_are_compatible() {
         assert_eq!(
@@ -673,6 +806,7 @@ mod tests {
             routes: None,
             topology: None,
             recent_link_transitions: None,
+            proposed_topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
@@ -729,6 +863,7 @@ mod tests {
             routes: None,
             topology: None,
             recent_link_transitions: None,
+            proposed_topology: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
