@@ -120,6 +120,42 @@ pub struct LinkStateBody {
     pub links: Vec<RecordLink>,
     /// Members this node can reach by radio, with locally measured metrics, sorted by peer.
     pub candidates: Vec<RecordCandidate>,
+    /// The Bluetooth address of this node's adapter, as 12 lowercase hex digits (P9-004 T6d2):
+    /// where a member assigned to this hub connects. A locator hint only, like an
+    /// advertisement: the connection is authenticated afterwards by pinned TLS. Omitted when
+    /// unknown, so a record without it encodes exactly as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radio_address: Option<String>,
+}
+
+impl LinkStateBody {
+    /// The radio address hint, decoded. Validation already refused a malformed one.
+    pub fn radio_address(&self) -> Result<Option<[u8; 6]>, RecordError> {
+        self.radio_address
+            .as_deref()
+            .map(decode_radio_address)
+            .transpose()
+    }
+}
+
+/// The canonical text of a radio address hint.
+pub fn encode_radio_address(address: [u8; 6]) -> String {
+    to_hex(&address)
+}
+
+/// A radio address hint must be a unicast, non-zero, non-broadcast 48-bit address in canonical
+/// form.
+fn decode_radio_address(text: &str) -> Result<[u8; 6], RecordError> {
+    let bytes = from_hex(text, 6)?;
+    let address: [u8; 6] = bytes
+        .try_into()
+        .map_err(|_| RecordError::Invalid("radio address is not 6 bytes"))?;
+    if address == [0; 6] || address == [0xff; 6] || address[0] & 1 == 1 {
+        return Err(RecordError::Invalid(
+            "radio address is not a unicast address",
+        ));
+    }
+    Ok(address)
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -236,6 +272,7 @@ impl RecordBody for LinkStateBody {
         {
             return Err(RecordError::Invalid("zero or self uplink"));
         }
+        self.radio_address()?;
         sorted_peers(
             self.links.iter().map(|link| link.peer),
             self.origin,

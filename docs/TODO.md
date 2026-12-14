@@ -2443,7 +2443,18 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
   - the actuator is off without the switch.
 - Sabotage checked: skipping the post-step check, and skipping the narrowing, each fail the tests.
 
-**T6d2, the Linux backend (not started):** release maps to a BNEP disconnect and attach to a PANU connect. Attach needs a way to find a hub's radio from its node. Advertisements carry only the network, and several hubs advertise the same one. That needs a design decision before it can be built.
+**T6d2, the Linux backend:** release maps to a BNEP disconnect and attach to a PANU connect. Attach needs a way to find a hub's radio from its node. Advertisements carry only the network, and several hubs advertise the same one. The maintainer chose (2026-12-14) to carry each node's adapter address as a signed locator hint in its `link_state` record.
+
+**T6d2a, the radio hint (software, 2026-12-14):**
+- `LinkStateBody.radio_address` is optional. It holds 12 lowercase hex digits and must be a unicast address that is not all zeros or broadcast. It is omitted when unknown, so older records encode unchanged.
+- `LocalTopology.radio` signs it into the node's record. `TopologyExchange::radio_hint(node, now)` reads it from the node's current verified record.
+- Tests:
+  - the hint is signed, canonical and unicast; altering it breaks the signature;
+  - it travels through a relay and expires with its record.
+- Sabotage checked: accepting a multicast address fails the record test.
+- The daemon does not fill it from the adapter yet; that comes with the backend.
+
+**T6d2b, the backend (not started):** `LinuxLocalNapBackend` over BlueZ and the BNEP control socket, tested against a stand-in BlueZ.
 
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 

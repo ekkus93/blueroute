@@ -76,6 +76,8 @@ pub struct LocalTopology {
     pub routers: BTreeSet<NodeId>,
     /// The members this node revoked: never admitted or counted as routers through any vouch.
     pub revoked: BTreeSet<NodeId>,
+    /// This node's adapter address, signed into its record as a locator hint (T6d2).
+    pub radio: Option<[u8; 6]>,
 }
 
 #[derive(Debug, Default)]
@@ -211,6 +213,9 @@ impl TopologyExchange {
                         .collect()
                 })
                 .unwrap_or_default(),
+            radio_address: local
+                .radio
+                .map(blueroute_protocol::topology_record::encode_radio_address),
             candidates: peers
                 .iter()
                 .map(|peer| RecordCandidate {
@@ -371,6 +376,18 @@ impl TopologyExchange {
             }
             _ => None,
         }
+    }
+
+    /// Where to find `node` by radio (P9-004 T6d2): the address hint in its current verified
+    /// record. A hint only: whoever answers there must still prove `node`'s key over TLS.
+    pub fn radio_hint(&self, node: NodeId, now_ms: u64) -> Option<[u8; 6]> {
+        let mut state = self.lock()?;
+        Self::expire(&mut state, now_ms);
+        let (record, expires_at) = state.signed_reports.get(&node)?;
+        if *expires_at <= now_ms {
+            return None;
+        }
+        record.body.radio_address().ok().flatten()
     }
 
     /// The current reports, this node's own included, for planning and diagnostics (T5c).
@@ -673,6 +690,7 @@ mod tests {
                 approved: peers.iter().map(|peer| (peer.id(), peer.key())).collect(),
                 routers: Default::default(),
                 revoked: Default::default(),
+                radio: None,
             };
             let signer = ControlRecordSigner::new(&self.identity).unwrap();
             self.exchange.refresh(&local, &signer, now).unwrap();
@@ -686,6 +704,39 @@ mod tests {
                 .map(|message| to.exchange.receive(message, self.id(), self.key(), now))
                 .collect()
         }
+    }
+
+    /// P9-004 T6d2: a hub's signed radio address reaches a member through a relay, and is gone
+    /// once its record expires; a node with no hint, or unknown, has none.
+    #[test]
+    fn a_radio_hint_travels_with_the_record_and_expires_with_it() {
+        let (host, a, b) = (Node::new(1), Node::new(2), Node::new(3));
+        let address = [0x02, 0x10, 0x20, 0x30, 0x40, 0x50];
+        let local = LocalTopology {
+            network: network(),
+            node: host.id(),
+            capabilities: caps(true),
+            hosted: Some(prefix()),
+            uplink: None,
+            peers: [(a.id(), a.key()), (b.id(), b.key())].into(),
+            approved: [(a.id(), a.key()), (b.id(), b.key())].into(),
+            routers: BTreeSet::new(),
+            revoked: BTreeSet::new(),
+            radio: Some(address),
+        };
+        let signer = ControlRecordSigner::new(&host.identity).unwrap();
+        host.exchange.refresh(&local, &signer, 1_000).unwrap();
+        a.refresh(false, Some(&host), &[&host], 1_000);
+        b.refresh(false, Some(&host), &[&host], 1_000);
+        a.offer(&host, 1_100);
+        host.offer(&b, 1_200);
+        assert_eq!(b.exchange.radio_hint(host.id(), 1_300), Some(address));
+        assert_eq!(host.exchange.radio_hint(host.id(), 1_300), Some(address));
+        // A's record, relayed to B, carries no hint.
+        assert_eq!(b.exchange.radio_hint(a.id(), 1_300), None);
+        assert_eq!(b.exchange.radio_hint(Node::new(9).id(), 1_300), None);
+        let lifetime = u64::from(RECORD_LIFETIME_SECONDS) * 1_000;
+        assert_eq!(b.exchange.radio_hint(host.id(), 1_200 + lifetime), None);
     }
 
     /// A host with two clients: each client's record reaches the other through the host, admitted
@@ -826,6 +877,7 @@ mod tests {
             approved: [(hub1.id(), hub1.key())].into(),
             routers: Default::default(),
             revoked: Default::default(),
+            radio: None,
         };
         let signer = ControlRecordSigner::new(&hub2.identity).unwrap();
         hub2.exchange.refresh(&local, &signer, now).unwrap();
@@ -876,6 +928,7 @@ mod tests {
             approved: peers.iter().map(|peer| (peer.id(), peer.key())).collect(),
             routers: routers.iter().map(|router| router.id()).collect(),
             revoked: BTreeSet::new(),
+            radio: None,
         };
         let exchange_all = |now: u64, hub1_routers: &[&Node]| {
             let sign = |node: &Node, local: &LocalTopology| {

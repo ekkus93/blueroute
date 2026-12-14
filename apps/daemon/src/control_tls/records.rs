@@ -105,6 +105,7 @@ mod tests {
                 health: LinkHealth::Healthy,
             }],
             candidates: Vec::new(),
+            radio_address: None,
         }
     }
 

@@ -11,7 +11,8 @@ use blueroute_protocol::peer_pin::SpkiSha256;
 use blueroute_protocol::topology_record::{
     HostedSegment, LinkStateBody, MAX_RECORD_BYTES, MAX_RECORD_ENTRIES, MemberVouchBody,
     RecordCandidate, RecordCapabilities, RecordError, RecordLink, RecordSigner, RecordVerifier,
-    SignedLinkState, SignedMemberVouch, decode_record, encode_record, sign_record, verify_record,
+    SignedLinkState, SignedMemberVouch, decode_record, encode_radio_address, encode_record,
+    sign_record, verify_record,
 };
 use serde_json::{Value, json};
 
@@ -131,6 +132,7 @@ fn link_state() -> LinkStateBody {
                 stable: false,
             },
         ],
+        radio_address: None,
     }
 }
 
@@ -204,6 +206,51 @@ fn wrong_signer_network_or_signature_is_refused() {
         verify_record(&swapped, network(), pin(1), &Crypto),
         Err(RecordError::BadSignature)
     );
+}
+
+/// P9-004 T6d2: the radio address hint is signed with the record, absent from the encoding when
+/// unknown, and accepted only as a canonical unicast address.
+#[test]
+fn a_radio_address_hint_is_signed_canonical_and_unicast() {
+    let address = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
+    let body = LinkStateBody {
+        radio_address: Some(encode_radio_address(address)),
+        ..link_state()
+    };
+    let record = sign_record(body.clone(), &key(1)).unwrap();
+    let decoded: SignedLinkState = decode_record(&encode_record(&record).unwrap()).unwrap();
+    let verified = verify_record(&decoded, network(), pin(1), &Crypto).unwrap();
+    assert_eq!(verified.body().radio_address().unwrap(), Some(address));
+    // A record without the hint encodes exactly as before: no such key at all.
+    let plain = serde_json::to_value(signed_state()).unwrap();
+    assert!(plain["body"].get("radio_address").is_none());
+    // Altering the hint breaks the signature.
+    let mut altered = serde_json::to_value(&record).unwrap();
+    altered["body"]["radio_address"] = json!("021122334456");
+    let altered: SignedLinkState = decode_tree(&altered).unwrap();
+    assert!(verify_record(&altered, network(), pin(1), &Crypto).is_err());
+    for bad in [
+        "02112233445",
+        "0211223344556",
+        "02:11:22:33:44:55",
+        "0211223344AA",
+        "000000000000",
+        "ffffffffffff",
+        "011122334455",
+        "",
+    ] {
+        let invalid = LinkStateBody {
+            radio_address: Some(bad.to_owned()),
+            ..link_state()
+        };
+        assert!(
+            sign_record(invalid, &key(1)).is_err(),
+            "{bad} must be refused"
+        );
+        let mut tree = tree();
+        tree["body"]["radio_address"] = json!(bad);
+        assert!(decode_tree(&tree).is_err(), "{bad} must not decode");
+    }
 }
 
 fn tree() -> Value {

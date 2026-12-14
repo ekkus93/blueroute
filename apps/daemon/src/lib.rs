@@ -1584,6 +1584,7 @@ mod local_node_tests {
             approved: std::collections::BTreeMap::new(),
             routers: Default::default(),
             revoked: Default::default(),
+            radio: None,
         };
         crate::topology_exchange::refresh_if_sending(peers.topology(), &local, &identity);
         let proposed = service

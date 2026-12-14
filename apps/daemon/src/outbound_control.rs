@@ -573,6 +573,7 @@ pub fn run_registered_panu_supervision_until_stopped(
                 approved: [(session.peer(), session.peer_key())].into(),
                 routers: Default::default(),
                 revoked: Default::default(),
+                radio: None,
             };
             crate::topology_exchange::refresh_if_sending(
                 topology.exchange,
