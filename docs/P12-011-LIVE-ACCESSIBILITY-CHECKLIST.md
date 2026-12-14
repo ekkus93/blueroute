@@ -71,8 +71,9 @@ Write any surprise in the notes, even when the step passes.
    **Expect:** the form submits (Enter in the field is enough).
 4. If a system password prompt appears, complete it with the keyboard. **Expect:** it takes focus
    and can be answered and confirmed without the mouse.
-5. **Expect:** the dialog closes, Orca announces "The network “Access test” was created." without
-   interrupting you, and focus is on the page, not lost (pressing Tab moves somewhere sensible).
+5. **Expect:** the dialog closes, Orca announces "The network “Access test” was created."
+   without interrupting you, and focus is on the page, not lost (pressing Tab moves somewhere
+   sensible).
 6. Reopen the dialog and press Escape. **Expect:** it closes with nothing created, and focus
    returns to the button that opened it.
 
