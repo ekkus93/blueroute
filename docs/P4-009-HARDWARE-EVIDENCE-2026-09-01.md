@@ -1,6 +1,6 @@
 # P4-009 — IPv4 forwarding hardware evidence
 
-*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document), and the uplink gateway and host address by `UPLINK-GW` and `UPLINK-IP`. The evidence is otherwise as recorded.*
 
 **Date:** 2026-09-01  
 **Task:** P4-009 — Implement forwarding adapter  
@@ -28,7 +28,7 @@ The host was on the exact candidate revision and had no BlueRoute forwarding lea
 
 ```text
 Current IPv4 forwarding: 0
-default via 100.64.64.1 dev wlp1s0 proto dhcp src 100.64.67.42 metric 600
+default via UPLINK-GW dev wlp1s0 proto dhcp src UPLINK-IP metric 600
 No pre-existing BlueRoute forwarding lease
 ```
 
@@ -62,7 +62,7 @@ baseline=0
 Lease permissions:
 600 root:root /run/blueroute/ipv4-forwarding-v1.state
 Default route:
-default via 100.64.64.1 dev wlp1s0 proto dhcp src 100.64.67.42 metric 600
+default via UPLINK-GW dev wlp1s0 proto dhcp src UPLINK-IP metric 600
 ```
 
 This proves:
@@ -79,7 +79,7 @@ After the probe completed its repeated release path:
 ```text
 Kernel forwarding after release: 0
 BlueRoute lease removed
-default via 100.64.64.1 dev wlp1s0 proto dhcp src 100.64.67.42 metric 600
+default via UPLINK-GW dev wlp1s0 proto dhcp src UPLINK-IP metric 600
 ```
 
 The live kernel therefore completed the required `0 -> 1 -> 0` lifecycle, the BlueRoute lease was removed, repeated release succeeded, and the pre-existing default route was preserved.
@@ -93,7 +93,7 @@ A second run validated the complementary ownership case where IPv4 forwarding wa
 - Git revision: `ebe460d426893458fd27e8e8a6a7ffef88508284`
 - Pre-test forwarding: `1`
 - Pre-test BlueRoute lease: absent
-- Pre-existing default route: `default via 100.64.64.1 dev wlo1 proto dhcp metric 600`
+- Pre-existing default route: `default via UPLINK-GW dev wlo1 proto dhcp metric 600`
 
 Probe output:
 
@@ -111,7 +111,7 @@ Post-run checks showed:
 ```text
 Kernel forwarding after release: 1
 BlueRoute lease removed
-default via 100.64.64.1 dev wlo1 proto dhcp metric 600
+default via UPLINK-GW dev wlo1 proto dhcp metric 600
 ```
 
 This supplementary run proves that release does not blindly write `0` when forwarding pre-dated BlueRoute. It is ownership evidence, not a broad platform-support claim; the primary fully inventoried acceptance host remains `test-node-1`.

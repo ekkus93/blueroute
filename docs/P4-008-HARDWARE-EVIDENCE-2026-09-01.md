@@ -1,6 +1,6 @@
 # P4-008 hardware evidence — 2026-09-01
 
-*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document), and the uplink gateway and host address by `UPLINK-GW` and `UPLINK-IP`. The evidence is otherwise as recorded.*
 
 ## Scope
 
@@ -54,7 +54,7 @@ sudo ./target/debug/examples/networkmanager_route_probe br-blue-rt 90
 Before starting the probe, the host's existing default route was:
 
 ```text
-default via 100.64.64.1 dev wlp1s0 proto dhcp src 100.64.67.42 metric 600
+default via UPLINK-GW dev wlp1s0 proto dhcp src UPLINK-IP metric 600
 ```
 
 The Rust probe also recorded:
@@ -109,7 +109,7 @@ The `linkdown` annotation is expected for this isolated route test because no ca
 The pre-existing default route remained unchanged during the probe:
 
 ```text
-default via 100.64.64.1 dev wlp1s0 proto dhcp src 100.64.67.42 metric 600
+default via UPLINK-GW dev wlp1s0 proto dhcp src UPLINK-IP metric 600
 ```
 
 ## Teardown and preservation evidence
@@ -130,7 +130,7 @@ Independent post-probe checks then showed:
 - the original default route was still present and unchanged:
 
 ```text
-default via 100.64.64.1 dev wlp1s0 proto dhcp src 100.64.67.42 metric 600
+default via UPLINK-GW dev wlp1s0 proto dhcp src UPLINK-IP metric 600
 ```
 
 ## Acceptance result
