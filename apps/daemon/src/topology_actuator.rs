@@ -49,6 +49,21 @@ pub trait LocalNapBackend {
     fn attach(&mut self, hub: NodeId) -> Result<(), CoreError>;
     /// Leave `hub`.
     fn detach(&mut self, hub: NodeId) -> Result<(), CoreError>;
+    /// Start hosting a star of this node's own (T6e2b). A backend that cannot refuses.
+    fn start_hosting(&mut self) -> Result<(), CoreError> {
+        Err(hosting_unavailable())
+    }
+    /// Stop hosting; no client is linked here any more.
+    fn stop_hosting(&mut self) -> Result<(), CoreError> {
+        Err(hosting_unavailable())
+    }
+}
+
+fn hosting_unavailable() -> CoreError {
+    CoreError::new(
+        ErrorKind::CapabilityUnavailable,
+        "this node cannot change whether it hosts a star",
+    )
 }
 
 fn mismatch(what: &'static str) -> CoreError {
@@ -96,6 +111,21 @@ pub fn execute_local_steps(
                 expected.links.attached_to = Some(hub);
                 backend.attach(hub)?;
             }
+            LocalNapStep::StartHosting => {
+                if expected.links.hub {
+                    return Err(mismatch("this node already hosts a star"));
+                }
+                expected.links.hub = true;
+                backend.start_hosting()?;
+            }
+            LocalNapStep::StopHosting => {
+                if !expected.links.hub || !expected.links.hosted.is_empty() {
+                    return Err(mismatch("this node still has clients, or hosts nothing"));
+                }
+                expected.links.hub = false;
+                expected.admitted.clear();
+                backend.stop_hosting()?;
+            }
         }
         observed = backend.observe()?;
         if observed != expected {
@@ -119,6 +149,8 @@ pub struct RadioNapBackend<L> {
     admitted: BTreeSet<NodeId>,
     /// The NAP admission this allow-list is enforced through (T6d3a), once attached.
     scope: Option<blueroute_core::NapPlanScope>,
+    /// Whether this node hosts a star: fixed for this backend, which cannot change it.
+    hosting: bool,
 }
 
 impl<L: RadioLinks> RadioNapBackend<L> {
@@ -128,7 +160,14 @@ impl<L: RadioLinks> RadioNapBackend<L> {
             directory,
             admitted: BTreeSet::new(),
             scope: None,
+            hosting: false,
         }
+    }
+
+    /// This node hosts a star (the network's first host): observations say so.
+    pub fn hosting(mut self) -> Self {
+        self.hosting = true;
+        self
     }
 
     /// Enforce this backend's allow-list through `scope`, the hub NAP's admission (T6d3a). From
@@ -206,6 +245,7 @@ impl<L: RadioLinks> LocalNapBackend for RadioNapBackend<L> {
             ));
         }
         links.attached_to = uplinks.into_iter().next();
+        links.hub = self.hosting;
         self.publish()?;
         Ok(LocalNapObservation {
             links,
@@ -297,10 +337,12 @@ pub fn tick_host_actuator(
             let directory_source = exchange.clone();
             let directory: RadioDirectory =
                 Box::new(move || directory_source.radio_directory(crate::unix_time_ms()));
-            let operator = LocalNapOperator::new(node, ACTING_POLICY, now_ms)?;
+            // The network's first host: its role is durable, never handed to the plan.
+            let operator =
+                LocalNapOperator::new(node, ACTING_POLICY, now_ms)?.with_fixed_hosting_role();
             Ok(TopologyActuator::new(
                 operator,
-                RadioNapBackend::new(links, directory),
+                RadioNapBackend::new(links, directory).hosting(),
             ))
         });
         match built {
@@ -494,6 +536,19 @@ mod tests {
             self.act("detach", |state| state.links.attached_to = None);
             Ok(())
         }
+        fn start_hosting(&mut self) -> Result<(), CoreError> {
+            self.check("start_hosting")?;
+            self.act("start_hosting", |state| state.links.hub = true);
+            Ok(())
+        }
+        fn stop_hosting(&mut self) -> Result<(), CoreError> {
+            self.check("stop_hosting")?;
+            self.act("stop_hosting", |state| {
+                state.links.hub = false;
+                state.admitted.clear();
+            });
+            Ok(())
+        }
     }
 
     fn policy() -> TopologyRebuildPolicy {
@@ -575,6 +630,7 @@ mod tests {
             links: LocalNapPart {
                 hosted: BTreeSet::new(),
                 attached_to: Some(node(hub)),
+                hub: false,
             },
             admitted: BTreeSet::new(),
         }
@@ -586,6 +642,7 @@ mod tests {
             links: LocalNapPart {
                 hosted: clients.clone(),
                 attached_to: None,
+                hub: true,
             },
             admitted: clients,
         }
@@ -703,6 +760,78 @@ mod tests {
                 .unwrap();
             assert_eq!(actuator.backend.calls.len(), calls);
         }
+    }
+
+    /// T6e2b: member 2, a client of hub 1, that the plan makes a hub starts hosting, admits its
+    /// client and leaves hub 1, each checked by observation. When a later plan demotes it, it
+    /// releases its client once it has moved and only then stops hosting. Stopping while a
+    /// client is still linked is refused.
+    #[test]
+    fn a_member_is_promoted_and_demoted_through_the_backend() {
+        let (inputs, active) = (inputs(), plan(&[(1, &[2, 3, 4])]));
+        let promoted = plan(&[(1, &[4]), (2, &[3])]);
+        let mut actuator = actuator(2, on_hub(1));
+        for now in [20_000, 65_000] {
+            actuator
+                .tick(&inputs, &promoted, &active, &|_| false, now)
+                .unwrap();
+        }
+        assert_eq!(
+            actuator.backend.calls,
+            vec!["start_hosting", "admit", "detach"]
+        );
+        assert!(actuator.backend.state.links.hub);
+        // Client 3 connects; later the plan moves it back to hub 1 and demotes node 2.
+        actuator.backend.state.links.hosted.insert(node(3));
+        // Client 3's link to node 2 has degraded badly, so hub 1 is now the better plan.
+        let mut later = inputs.clone();
+        for (from, to) in [(2, 3), (3, 2)] {
+            later
+                .candidates
+                .get_mut(&node(from))
+                .unwrap()
+                .neighbors
+                .get_mut(&node(to))
+                .unwrap()
+                .path_cost = 2_000;
+        }
+        // Node 2 can reach hub 1 well.
+        for (from, to) in [(1, 2), (2, 1)] {
+            later
+                .candidates
+                .get_mut(&node(from))
+                .unwrap()
+                .neighbors
+                .insert(
+                    node(to),
+                    CandidateLink {
+                        path_cost: 50,
+                        quality: Some(LinkQuality::new(200)),
+                        stable: true,
+                    },
+                );
+        }
+        let demoted = plan(&[(1, &[2, 3, 4])]);
+        actuator.backend.calls.clear();
+        for now in [200_000, 260_000, 330_000] {
+            actuator
+                .tick(&later, &demoted, &promoted, &|_| true, now)
+                .unwrap();
+        }
+        assert_eq!(
+            actuator.backend.calls,
+            vec!["attach", "release", "withdraw", "stop_hosting"],
+            "{:?}",
+            actuator.backend.state
+        );
+        assert!(!actuator.backend.state.links.hub);
+        let mut backend = StandIn {
+            state: hosting(&[3]),
+            ..StandIn::default()
+        };
+        let start = backend.state.clone();
+        assert!(execute_local_steps(&[LocalNapStep::StopHosting], start, &mut backend).is_err());
+        assert!(backend.calls.is_empty());
     }
 
     /// Steps never run against state they do not match.
@@ -873,7 +1002,7 @@ mod tests {
         ];
         let mut hub = TopologyActuator::new(
             LocalNapOperator::new(node(1), policy(), 0).unwrap(),
-            RadioNapBackend::new(hub_links, directory(&[])),
+            RadioNapBackend::new(hub_links, directory(&[])).hosting(),
         );
         hub.backend.admitted = BTreeSet::from([node(3), node(4)]);
         hub.tick(&inputs, &better, &active, &|_| false, 20_000)
@@ -913,7 +1042,9 @@ mod tests {
         *links.sessions.lock().unwrap() = vec![session("bnep0", 4, BNEP_ROLE_NAP)];
         let mut hub = TopologyActuator::new(
             LocalNapOperator::new(node(2), policy(), 0).unwrap(),
-            RadioNapBackend::new(links, directory(&[])).with_plan_scope(admission.plan_scope()),
+            RadioNapBackend::new(links, directory(&[]))
+                .hosting()
+                .with_plan_scope(admission.plan_scope()),
         );
         // Before the actuator's first tick the NAP is unrestricted.
         assert!(admission.reserve(node(9)).is_ok());
@@ -939,6 +1070,7 @@ mod tests {
         let mut idle = TopologyActuator::new(
             LocalNapOperator::new(node(2), policy(), 0).unwrap(),
             RadioNapBackend::new(StandInLinks::default(), directory(&[]))
+                .hosting()
                 .with_plan_scope(empty.plan_scope()),
         );
         idle.tick(&inputs, &better, &active, &|_| false, 20_000)

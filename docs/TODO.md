@@ -2519,6 +2519,23 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
 - Tests: avoidance and determinism, overlap settlement, distinct addresses inside the segment including a forced collision, and refusals.
 - Sabotage checked: removing the probing, and letting a hub keep a segment that overlaps the bootstrap, each fail the tests.
 
+**T6e2 decision (2026-12-14):** a member's hub role lives only in memory (option 1). After a restart the member is a plain client, and the plan promotes it again. No new membership format. Split: T6e2a, the listener accepts a hub's own segment; T6e2b, hosting steps; T6e2c, the member-hub runtime; T6e2d, leave and restart.
+
+**T6e2a, the listener accepts a hub's own segment (software, 2026-12-14):** `owned_nap_control_address_at(network, host, observed)` runs every existing ownership check against a given hub address. `owned_nap_control_address` keeps the bootstrap behaviour through it. Test: a member hub's address passes; the bootstrap address in its place, a foreign owner and a missing observation are refused.
+
+**T6e2b, hosting steps (software, 2026-12-14, pure and switched off):**
+- `LocalNapPart.hub` marks a star's hub, even with no clients.
+- `LocalNapStep::StartHosting` comes before any admission. `StopHosting` comes only after every client held is released.
+- `LocalNapOperator::with_fixed_hosting_role` keeps the network's first host hosting whatever the plan says. `HostActuator` uses it.
+- `LocalNapBackend` gains `start_hosting` and `stop_hosting`, which refuse by default. `execute_local_steps` checks each by observation and refuses `StopHosting` while a client is linked.
+- `RadioNapBackend::hosting()` marks the first host.
+- Tests:
+  - the diff starts hosting first and stops only when empty;
+  - a promoted member starts hosting and a fixed host never stops;
+  - through the stand-in radio, a member is promoted (start, admit, leave its hub) and later demoted (attach, release, withdraw, stop).
+- Sabotage checked: stopping while a release waits, ignoring the fixed role, and stopping with a client linked each fail the tests.
+- Next: T6e2c, the member-hub runtime.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

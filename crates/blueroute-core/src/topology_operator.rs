@@ -62,6 +62,9 @@ pub struct LocalNapOperator {
     adopted: Option<NapSelection>,
     /// Clients assigned away, and since when, while their link is kept.
     release_since: BTreeMap<NodeId, u64>,
+    /// Whether this node's hosting role is fixed (the network's first host, whose role is
+    /// durable): the operator then never starts or stops hosting.
+    hosting_fixed: bool,
     /// Steps were returned and not yet reported: `Some(true)` when they came from adopting a new
     /// plan, `Some(false)` when they continue one already adopted.
     outstanding: Option<bool>,
@@ -90,8 +93,16 @@ impl LocalNapOperator {
             gate: TopologyRebuildGate::new(policy, now_ms)?,
             adopted: None,
             release_since: BTreeMap::new(),
+            hosting_fixed: false,
             outstanding: None,
         })
+    }
+
+    /// Keep this node's hosting role as observed (T6e2b): for the network's first host, whose
+    /// role is durable and never handed to the plan.
+    pub fn with_fixed_hosting_role(mut self) -> Self {
+        self.hosting_fixed = true;
+        self
     }
 
     /// The plan this node acts on, once the gate applied one.
@@ -147,7 +158,10 @@ impl LocalNapOperator {
             });
         };
         // A projection fails on an inconsistent plan; nothing is adopted from one.
-        let desired = local_nap_part(target, self.node)?;
+        let mut desired = local_nap_part(target, self.node)?;
+        if self.hosting_fixed {
+            desired.hub = tick.active_local.hub;
+        }
         let assigned_away: BTreeSet<NodeId> = tick
             .active_local
             .hosted
@@ -281,10 +295,12 @@ mod tests {
         }
     }
 
+    /// A node hosting `hosted` (a hub when `attached_to` is `None`) or attached to a hub.
     fn part(hosted: &[u8], attached_to: Option<u8>) -> LocalNapPart {
         LocalNapPart {
             hosted: hosted.iter().map(|client| node(*client)).collect(),
             attached_to: attached_to.map(node),
+            hub: attached_to.is_none(),
         }
     }
 
@@ -430,6 +446,58 @@ mod tests {
             run.operator.admissible_clients(&idle).unwrap(),
             BTreeSet::from([node(3)])
         );
+    }
+
+    /// T6e2b: member 2, today a client of hub 1, that the plan makes a hub starts hosting on
+    /// adoption, admits its client, then leaves hub 1. The network's first host keeps its role
+    /// whatever the plan says: with a fixed role it never stops hosting.
+    #[test]
+    fn a_promoted_member_starts_hosting_and_a_fixed_host_never_stops() {
+        let mut member = Run::new(2, &[(1, 3, 400), (2, 3, 50), (1, 4, 50)]);
+        let active = plan(&[(1, &[2, 3, 4])]);
+        let promoted = plan(&[(1, &[4]), (2, &[3])]);
+        let on_hub = part(&[], Some(1));
+        let mut steps = Vec::new();
+        for now in [20_000, 65_000] {
+            let decision = member.tick(&promoted, &active, &on_hub, false, now);
+            if !decision.steps.is_empty() {
+                member.operator.report(true, now).unwrap();
+                steps = decision.steps;
+                break;
+            }
+        }
+        assert_eq!(
+            steps,
+            vec![
+                LocalNapStep::StartHosting,
+                LocalNapStep::Admit(node(3)),
+                LocalNapStep::Detach(node(1))
+            ]
+        );
+
+        let demoting = plan(&[(2, &[1, 3, 4])]);
+        let hosting = part(&[], None);
+        let steps_over = |run: &mut Run| {
+            let mut all = Vec::new();
+            for now in [20_000, 65_000, 130_000] {
+                let decision = run.tick(&demoting, &plan(&[(1, &[])]), &hosting, false, now);
+                if !decision.steps.is_empty() {
+                    run.operator.report(true, now).unwrap();
+                }
+                all.extend(decision.steps);
+            }
+            all
+        };
+        let mut fixed = Run::new(1, &[(1, 2, 50), (2, 3, 50), (2, 4, 50)]);
+        fixed.operator = LocalNapOperator::new(node(1), policy(), 0)
+            .unwrap()
+            .with_fixed_hosting_role();
+        let steps = steps_over(&mut fixed);
+        assert!(!steps.contains(&LocalNapStep::StopHosting), "{steps:?}");
+        // Without the fixed role the same plan stops hosting.
+        let mut free = Run::new(1, &[(1, 2, 50), (2, 3, 50), (2, 4, 50)]);
+        let steps = steps_over(&mut free);
+        assert!(steps.contains(&LocalNapStep::StopHosting), "{steps:?}");
     }
 
     /// A failure drops the adopted plan; the next attempt waits out the failure backoff, then

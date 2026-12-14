@@ -210,6 +210,8 @@ fn empty(inputs: &TopologyPolicyInputs) -> NapSelection {
 pub struct LocalNapPart {
     pub hosted: BTreeSet<NodeId>,
     pub attached_to: Option<NodeId>,
+    /// Whether the node hosts a star (P9-004 T6e2b), with or without clients.
+    pub hub: bool,
 }
 
 /// Project `plan` onto `node`. Fails if the plan attaches the node to two hubs or lists it as a
@@ -223,6 +225,7 @@ pub fn local_nap_part(plan: &NapSelection, node: NodeId) -> Result<LocalNapPart,
                 return Err(invalid("node is listed as a hub twice"));
             }
             hosting = true;
+            part.hub = true;
             part.hosted = star.clients.iter().copied().collect();
         }
         if star.clients.contains(&node) {
@@ -246,6 +249,10 @@ pub enum LocalNapStep {
     Attach(NodeId),
     /// Disconnect this client from the local NAP.
     Release(NodeId),
+    /// Start hosting a star (T6e2b): a segment, a NAP and a control listener of its own.
+    StartHosting,
+    /// Stop hosting, once no client is linked here any more.
+    StopHosting,
 }
 
 /// The ordered local steps from `active` to `desired`, plus the clients whose release waits.
@@ -257,17 +264,21 @@ pub struct LocalNapDiff {
     pub waiting_release: BTreeSet<NodeId>,
 }
 
-/// Admissions come first (they only widen the allow-list), then the node's own move: a client has
-/// one attachment, so it detaches before it attaches (break-before-make). Clients assigned away
-/// are released last, and only when `may_release` says their new link is up or the wait is over.
-/// A link is formed only when both ends' plans contain it, because the hub admits only the
-/// clients its own plan assigns (D5).
+/// A node that becomes a hub starts hosting first. Admissions come next (they only widen the
+/// allow-list), then the node's own move: a client has one attachment, so it detaches before it
+/// attaches (break-before-make). Clients assigned away are released last, and only when
+/// `may_release` says their new link is up or the wait is over. A node that stops being a hub
+/// stops hosting only after every client it held is released. A link is formed only when both
+/// ends' plans contain it, because the hub admits only the clients its own plan assigns (D5).
 pub fn diff_local_nap(
     active: &LocalNapPart,
     desired: &LocalNapPart,
     may_release: impl Fn(NodeId) -> bool,
 ) -> LocalNapDiff {
     let mut diff = LocalNapDiff::default();
+    if desired.hub && !active.hub {
+        diff.steps.push(LocalNapStep::StartHosting);
+    }
     for client in desired.hosted.difference(&active.hosted) {
         diff.steps.push(LocalNapStep::Admit(*client));
     }
@@ -285,6 +296,9 @@ pub fn diff_local_nap(
         } else {
             diff.waiting_release.insert(*client);
         }
+    }
+    if active.hub && !desired.hub && diff.waiting_release.is_empty() {
+        diff.steps.push(LocalNapStep::StopHosting);
     }
     diff
 }
@@ -609,10 +623,12 @@ mod tests {
         let active = LocalNapPart {
             hosted: nodes(&[3, 4]),
             attached_to: Some(node(1)),
+            hub: true,
         };
         let desired = LocalNapPart {
             hosted: nodes(&[4, 5]),
             attached_to: Some(node(2)),
+            hub: true,
         };
         let diff = diff_local_nap(&active, &desired, |_| true);
         assert_eq!(
@@ -633,6 +649,53 @@ mod tests {
             diff_local_nap(&active, &active, |_| true),
             LocalNapDiff::default()
         );
+    }
+
+    /// T6e2b: a node that becomes a hub starts hosting before it admits anyone; one that stops
+    /// being a hub stops hosting only once every client it held is released.
+    #[test]
+    fn hosting_starts_first_and_stops_only_when_empty() {
+        let client = LocalNapPart {
+            attached_to: Some(node(1)),
+            ..LocalNapPart::default()
+        };
+        let promoted = LocalNapPart {
+            hosted: nodes(&[5]),
+            attached_to: Some(node(1)),
+            hub: true,
+        };
+        assert_eq!(
+            diff_local_nap(&client, &promoted, |_| true).steps,
+            vec![LocalNapStep::StartHosting, LocalNapStep::Admit(node(5))]
+        );
+        // A hub with no clients yet is still a hub.
+        let bare = LocalNapPart {
+            hub: true,
+            ..client.clone()
+        };
+        assert_eq!(
+            diff_local_nap(&client, &bare, |_| true).steps,
+            vec![LocalNapStep::StartHosting]
+        );
+        // Demoted while client 5 is still linked: release it first, then stop hosting.
+        assert_eq!(
+            diff_local_nap(&promoted, &client, |_| true).steps,
+            vec![LocalNapStep::Release(node(5)), LocalNapStep::StopHosting]
+        );
+        // While 5's release waits, hosting goes on.
+        let waiting = diff_local_nap(&promoted, &client, |_| false);
+        assert!(waiting.steps.is_empty());
+        assert_eq!(waiting.waiting_release, nodes(&[5]));
+        // The projection marks a hub even when its star is empty.
+        let plan = NapSelection {
+            stars: vec![crate::NapAssignment {
+                hub: node(2),
+                clients: Vec::new(),
+            }],
+            unserved: BTreeSet::new(),
+        };
+        assert!(local_nap_part(&plan, node(2)).unwrap().hub);
+        assert!(!local_nap_part(&plan, node(3)).unwrap().hub);
     }
 
     #[test]
