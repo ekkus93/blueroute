@@ -7,7 +7,8 @@ record, step 1 with outcomes R1 and R2, section 5.2 and section 5.4 for P. CCR-R
 CCR-R1-05 implemented 2026-12-13: section 5.1 in full and daemon-level tests for section 5.4.
 CCR-R1-06 implemented 2026-12-13: section 6. CCR-R1-07 done 2026-12-13: the crash and fault
 matrix over the production stores. CCR-R1-08 done 2026-12-13: both older readers and the current
-daemon run against every durable combination. It
+daemon run against every durable combination. Qualified with the candidate `50b5161` (CCF-VALIDATE)
+and closed in software 2026-12-13 (CCF-CLOSEOUT-02); the installed downgrade is CCF-CLOSEOUT-03. It
 changes no schema and no accepted policy, so the follow-up's rule lets it proceed without a new
 maintainer decision  
 **Baseline** · `b1dd4f9` (reviewed source `b5d7b41` plus the CCF-BASE reproductions)  

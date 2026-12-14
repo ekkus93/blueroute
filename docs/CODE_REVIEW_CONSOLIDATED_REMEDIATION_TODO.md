@@ -90,6 +90,8 @@ C-03-02, -05, -06, -07 and CCR-CLOSEOUT acceptance against them, are tracked in 
 [follow-up TODO](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#register-and-dependencies), which owns
 their current status (CCR-R1, CCR-R2 and CCR-R3). Until CCR-R3-07 records a verdict, a `[x]`
 here is not current acceptance of those criteria.
+*Later (2026-12-13, CCF-CLOSEOUT-02): the three follow-up findings are closed (CCR-R1 in software); see the
+[closeout journal](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccf-closeout-02-leaves-parents-findings-and-authority-2026-12-13).*
 
 | Task | Outcome | Dependencies | State |
 | --- | --- | --- | --- |
@@ -529,7 +531,8 @@ Remaining gates, not part of this backlog:
 *Later (2026-12-13): the follow-up review found three defects that this closeout did not catch:
 downgrade safety (CCR-R1), the pending-cleanup wording (CCR-R2) and the register rows (CCR-R3).
 The current verdicts for CCR-CLOSEOUT-01 to -03 are in [CCR-R3-07](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_TODO.md#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13); the observations above are kept as
-recorded.*
+recorded. Those three findings were closed on 2026-12-13 (CCF-CLOSEOUT-02; CCR-R1 in software, with
+the installed downgrade owned by CCF-CLOSEOUT-03).*
 
 **Acceptance.** Every applicable criterion has evidence or an explicitly open qualification gate.
 Each closed finding has a durable reproduction, a verified correction and current status links.
