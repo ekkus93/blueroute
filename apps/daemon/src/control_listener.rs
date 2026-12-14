@@ -35,9 +35,26 @@ pub fn owned_nap_control_address(
     }
     config.validate()?;
     let plan = Ipv4StarAddressPlan::for_network(network, config.ipv4_address_pool)?;
+    owned_nap_control_address_at(network, plan.host, observed)
+}
+
+/// As [`owned_nap_control_address`], for a hub whose own address in its segment is `host`
+/// (P9-004 T6e2a: a member hub hosts a segment of its own, not the bootstrap one). Every
+/// ownership check is the same; only the expected address differs.
+pub fn owned_nap_control_address_at(
+    network: NetworkId,
+    host: blueroute_core::IpPrefix,
+    observed: &[InterfaceAddress],
+) -> Result<SocketAddrV4, CoreError> {
+    if network == NetworkId::from_bytes([0; 16]) {
+        return Err(CoreError::new(
+            ErrorKind::InvalidInput,
+            "invalid zero control network",
+        ));
+    }
     let network_string = network.to_string();
     let interface = NetworkInterfaceHandle::new(format!("brb-{}", &network_string[..8]))?;
-    let IpAddr::V4(host_ip) = plan.host.address else {
+    let IpAddr::V4(host_ip) = host.address else {
         return Err(CoreError::new(
             ErrorKind::InvalidState,
             "NAP control host is not IPv4",
@@ -48,7 +65,7 @@ pub fn owned_nap_control_address(
     // its NetworkManager record. Refuse an IP also attributed to any other
     // interface/network instead of guessing which interface will receive it.
     if observed.iter().any(|address| {
-        address.prefix.address == plan.host.address
+        address.prefix.address == host.address
             && (address.owner != network || address.interface != interface)
     }) {
         return Err(CoreError::new(
@@ -71,7 +88,7 @@ pub fn owned_nap_control_address(
     // The selected bridge must not report a conflicting BlueRoute-owned
     // address, even if the expected address is also present.
     if observed.iter().any(|address| {
-        address.owner == network && address.interface == interface && address.prefix != plan.host
+        address.owner == network && address.interface == interface && address.prefix != host
     }) {
         return Err(CoreError::new(
             ErrorKind::InvalidState,
@@ -79,7 +96,7 @@ pub fn owned_nap_control_address(
         ));
     }
     let found = observed.iter().any(|address| {
-        address.owner == network && address.interface == interface && address.prefix == plan.host
+        address.owner == network && address.interface == interface && address.prefix == host
     });
     if !found {
         return Err(CoreError::new(
@@ -714,6 +731,35 @@ mod tests {
                 .unwrap(),
             result
         );
+    }
+
+    /// T6e2a: a member hub's own segment address passes the same checks; the bootstrap
+    /// address is not accepted in its place, nor its own address on a foreign bridge.
+    #[test]
+    fn a_member_hubs_own_segment_address_passes_the_same_checks() {
+        let owner = network(7);
+        let hub = IpPrefix::new("10.201.33.1".parse().unwrap(), 24).unwrap();
+        let mut owned = address(owner);
+        owned.prefix = hub;
+        let bound = owned_nap_control_address_at(owner, hub, std::slice::from_ref(&owned)).unwrap();
+        assert_eq!(IpAddr::V4(*bound.ip()), hub.address);
+        assert_eq!(bound.port(), CONTROL_TCP_PORT);
+        // The bootstrap address is not what this hub expects.
+        assert_eq!(
+            owned_nap_control_address_at(owner, hub, &[address(owner)])
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidState
+        );
+        let mut foreign = owned.clone();
+        foreign.owner = network(9);
+        assert_eq!(
+            owned_nap_control_address_at(owner, hub, &[foreign])
+                .unwrap_err()
+                .kind(),
+            ErrorKind::AddressConflict
+        );
+        assert!(owned_nap_control_address_at(owner, hub, &[]).is_err());
     }
 
     #[test]
