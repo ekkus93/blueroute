@@ -11,12 +11,13 @@
 //! `BLUEROUTE_TOPOLOGY_ACT=1`. Nothing constructs one in production yet: the Linux backend
 //! needs a way to find a hub's radio from its node (T6d2).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use blueroute_core::{
     CoreError, ErrorKind, LocalNapOperator, LocalNapPart, LocalNapStep, NapSelection, NodeId,
     OperatorDecision, OperatorTick, TopologyPolicyInputs,
 };
+use blueroute_linux::{BNEP_ROLE_NAP, RadioLinks};
 
 /// Environment switch for acting on the plan; needs topology records too.
 pub const TOPOLOGY_ACT_ENV: &str = "BLUEROUTE_TOPOLOGY_ACT";
@@ -104,6 +105,120 @@ pub fn execute_local_steps(
         }
     }
     Ok(observed)
+}
+
+/// Where each member's radio is, from the radio address hints in verified records (T6d2a).
+pub type RadioDirectory = Box<dyn Fn() -> BTreeMap<NodeId, [u8; 6]> + Send>;
+
+/// [`LocalNapBackend`] over this node's radio (T6d2b). Members are found by the radio address
+/// hints in their verified records. An address two members claim names neither, so a member
+/// cannot pass off another's link as its own. The NAP allow-list is held here.
+pub struct RadioNapBackend<L> {
+    links: L,
+    directory: RadioDirectory,
+    admitted: BTreeSet<NodeId>,
+}
+
+impl<L: RadioLinks> RadioNapBackend<L> {
+    pub fn new(links: L, directory: RadioDirectory) -> Self {
+        Self {
+            links,
+            directory,
+            admitted: BTreeSet::new(),
+        }
+    }
+
+    /// The directory with every address claimed more than once removed, both ways.
+    fn resolved(&self) -> (BTreeMap<NodeId, [u8; 6]>, BTreeMap<[u8; 6], NodeId>) {
+        let directory = (self.directory)();
+        let mut claims: BTreeMap<[u8; 6], Vec<NodeId>> = BTreeMap::new();
+        for (node, address) in &directory {
+            claims.entry(*address).or_default().push(*node);
+        }
+        let reverse: BTreeMap<[u8; 6], NodeId> = claims
+            .into_iter()
+            .filter_map(|(address, nodes)| (nodes.len() == 1).then(|| (address, nodes[0])))
+            .collect();
+        let forward = reverse
+            .iter()
+            .map(|(address, node)| (*node, *address))
+            .collect();
+        (forward, reverse)
+    }
+
+    fn address_of(&self, node: NodeId) -> Result<[u8; 6], CoreError> {
+        self.resolved().0.get(&node).copied().ok_or_else(|| {
+            CoreError::new(
+                ErrorKind::PanFailure,
+                "no verified record gives that member's radio address unambiguously",
+            )
+        })
+    }
+}
+
+impl<L: RadioLinks> LocalNapBackend for RadioNapBackend<L> {
+    fn observe(&mut self) -> Result<LocalNapObservation, CoreError> {
+        let (_, reverse) = self.resolved();
+        let ports = self.links.bridge_ports()?;
+        let sessions = self.links.sessions()?;
+        let mut links = LocalNapPart::default();
+        let mut uplinks = BTreeSet::new();
+        for session in &sessions {
+            let bridged = ports.contains(&session.interface);
+            if session.role == BNEP_ROLE_NAP {
+                // A client of this network's NAP. One no record names is not a member's link;
+                // it is left to the host's own admission checks.
+                if bridged && let Some(node) = reverse.get(&session.peer) {
+                    links.hosted.insert(*node);
+                }
+            } else if !bridged {
+                // This node's own PANU link: it must lead to a member's hub.
+                let node = reverse.get(&session.peer).ok_or_else(|| {
+                    CoreError::new(
+                        ErrorKind::InvalidState,
+                        "this node is attached to a device no verified record names",
+                    )
+                })?;
+                uplinks.insert(*node);
+            }
+        }
+        if uplinks.len() > 1 {
+            return Err(CoreError::new(
+                ErrorKind::InvalidState,
+                "this node is attached to more than one hub",
+            ));
+        }
+        links.attached_to = uplinks.into_iter().next();
+        Ok(LocalNapObservation {
+            links,
+            admitted: self.admitted.clone(),
+        })
+    }
+
+    fn admit(&mut self, client: NodeId) -> Result<(), CoreError> {
+        self.admitted.insert(client);
+        Ok(())
+    }
+
+    fn withdraw(&mut self, client: NodeId) -> Result<(), CoreError> {
+        self.admitted.remove(&client);
+        Ok(())
+    }
+
+    fn release(&mut self, client: NodeId) -> Result<(), CoreError> {
+        let address = self.address_of(client)?;
+        self.links.release_client(address)
+    }
+
+    fn attach(&mut self, hub: NodeId) -> Result<(), CoreError> {
+        let address = self.address_of(hub)?;
+        self.links.connect_panu(address)
+    }
+
+    fn detach(&mut self, hub: NodeId) -> Result<(), CoreError> {
+        let address = self.address_of(hub)?;
+        self.links.disconnect_panu(address)
+    }
 }
 
 /// One node's operator and backend.
@@ -493,6 +608,158 @@ mod tests {
             execute_local_steps(&[LocalNapStep::Release(node(4))], start, &mut backend).is_err()
         );
         assert!(backend.calls.is_empty());
+    }
+
+    /// A stand-in radio at the kernel/BlueZ level: sessions change as connects and releases
+    /// would change them.
+    #[derive(Default)]
+    struct StandInLinks {
+        sessions: std::sync::Mutex<Vec<blueroute_linux::BnepSession>>,
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    fn session(interface: &str, peer: u8, role: u16) -> blueroute_linux::BnepSession {
+        blueroute_linux::BnepSession {
+            interface: interface.to_owned(),
+            peer: [0x02, 0, 0, 0, 0, peer],
+            role,
+        }
+    }
+
+    const PANU: u16 = 0x1115;
+
+    impl RadioLinks for StandInLinks {
+        fn sessions(&self) -> Result<Vec<blueroute_linux::BnepSession>, CoreError> {
+            Ok(self.sessions.lock().unwrap().clone())
+        }
+        fn bridge_ports(&self) -> Result<Vec<String>, CoreError> {
+            Ok(vec!["bnep0".to_owned(), "bnep1".to_owned()])
+        }
+        fn connect_panu(&self, hub: [u8; 6]) -> Result<(), CoreError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("connect {}", hub[5]));
+            self.sessions
+                .lock()
+                .unwrap()
+                .push(session("bnep9", hub[5], PANU));
+            Ok(())
+        }
+        fn disconnect_panu(&self, hub: [u8; 6]) -> Result<(), CoreError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("disconnect {}", hub[5]));
+            self.sessions
+                .lock()
+                .unwrap()
+                .retain(|s| !(s.peer == hub && s.role == PANU));
+            Ok(())
+        }
+        fn release_client(&self, client: [u8; 6]) -> Result<(), CoreError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("release {}", client[5]));
+            self.sessions.lock().unwrap().retain(|s| s.peer != client);
+            Ok(())
+        }
+    }
+
+    /// Every node in 1..=4 at address 02:00:00:00:00:0N, plus whatever `extra` claims.
+    fn directory(extra: &[(u8, u8)]) -> RadioDirectory {
+        let mut map: BTreeMap<NodeId, [u8; 6]> = (1..=4)
+            .map(|value| (node(value), [0x02, 0, 0, 0, 0, value]))
+            .collect();
+        for (value, address) in extra {
+            map.insert(node(*value), [0x02, 0, 0, 0, 0, *address]);
+        }
+        Box::new(move || map.clone())
+    }
+
+    /// Links are told apart by role and bridge, and named by the verified hints; an unnamed NAP
+    /// client is not counted, and an address claimed twice names nobody.
+    #[test]
+    fn the_radio_backend_names_links_only_through_unambiguous_hints() {
+        let links = StandInLinks::default();
+        *links.sessions.lock().unwrap() = vec![
+            session("bnep0", 3, BNEP_ROLE_NAP),
+            session("bnep1", 7, BNEP_ROLE_NAP),
+            session("bnep5", 4, BNEP_ROLE_NAP),
+            session("bnep9", 1, PANU),
+        ];
+        let mut backend = RadioNapBackend::new(links, directory(&[]));
+        let observed = backend.observe().unwrap();
+        assert_eq!(observed.links.hosted, BTreeSet::from([node(3)]));
+        assert_eq!(observed.links.attached_to, Some(node(1)));
+        // Node 9 claims node 3's address: neither is named any more.
+        let links = StandInLinks::default();
+        *links.sessions.lock().unwrap() = vec![session("bnep0", 3, BNEP_ROLE_NAP)];
+        let mut backend = RadioNapBackend::new(links, directory(&[(9, 3)]));
+        assert!(backend.observe().unwrap().links.hosted.is_empty());
+        assert!(backend.release(node(3)).is_err());
+        assert!(backend.links.calls.lock().unwrap().is_empty());
+        // Attached to a device no record names, or to two hubs: refused.
+        for uplinks in [
+            vec![session("bnep9", 8, PANU)],
+            vec![session("bnep8", 1, PANU), session("bnep9", 2, PANU)],
+        ] {
+            let links = StandInLinks::default();
+            *links.sessions.lock().unwrap() = uplinks;
+            assert!(
+                RadioNapBackend::new(links, directory(&[]))
+                    .observe()
+                    .is_err()
+            );
+        }
+    }
+
+    /// End to end over the stand-in radio: client 3 leaves hub 1 and joins hub 2 at the
+    /// addresses their records give, and hub 1 releases it at its address once it has moved.
+    #[test]
+    fn the_actuator_moves_a_client_over_the_radio_backend() {
+        let (inputs, active, better) = (
+            inputs(),
+            plan(&[(1, &[3, 4])]),
+            plan(&[(1, &[4]), (2, &[3])]),
+        );
+        let client_links = StandInLinks::default();
+        *client_links.sessions.lock().unwrap() = vec![session("bnep9", 1, PANU)];
+        let mut client = TopologyActuator::new(
+            LocalNapOperator::new(node(3), policy(), 0).unwrap(),
+            RadioNapBackend::new(client_links, directory(&[])),
+        );
+        client
+            .tick(&inputs, &better, &active, &|_| false, 20_000)
+            .unwrap();
+        client
+            .tick(&inputs, &better, &active, &|_| false, 65_000)
+            .unwrap();
+        assert_eq!(
+            *client.backend.links.calls.lock().unwrap(),
+            vec!["disconnect 1", "connect 2"]
+        );
+
+        let hub_links = StandInLinks::default();
+        *hub_links.sessions.lock().unwrap() = vec![
+            session("bnep0", 3, BNEP_ROLE_NAP),
+            session("bnep1", 4, BNEP_ROLE_NAP),
+        ];
+        let mut hub = TopologyActuator::new(
+            LocalNapOperator::new(node(1), policy(), 0).unwrap(),
+            RadioNapBackend::new(hub_links, directory(&[])),
+        );
+        hub.backend.admitted = BTreeSet::from([node(3), node(4)]);
+        hub.tick(&inputs, &better, &active, &|_| false, 20_000)
+            .unwrap();
+        hub.tick(&inputs, &better, &active, &|_| false, 65_000)
+            .unwrap();
+        assert!(hub.backend.links.calls.lock().unwrap().is_empty());
+        hub.tick(&inputs, &better, &active, &|_| true, 66_000)
+            .unwrap();
+        assert_eq!(*hub.backend.links.calls.lock().unwrap(), vec!["release 3"]);
+        assert_eq!(hub.backend.admitted, BTreeSet::from([node(4)]));
     }
 
     #[test]

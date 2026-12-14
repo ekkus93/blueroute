@@ -9,6 +9,7 @@ mod forwarding_reconciliation;
 mod identity;
 mod ipv4_observation;
 mod kernel_address;
+mod local_nap;
 mod membership_store;
 mod network_discovery;
 mod networkmanager;
@@ -95,6 +96,7 @@ pub use capability_report::{
 pub use forwarding_reconciliation::reconcile_ipv4_forwarding;
 pub use identity::{NodeIdentityGenerator, NodeIdentityStore, SystemNodeIdentityGenerator};
 pub use kernel_address::{KernelAddressBackend, KernelAddressLease};
+pub use local_nap::{LinuxRadioLinks, RadioLinks};
 pub use membership_store::NetworkMembershipStore;
 pub use network_discovery::NetworkAdvertisement;
 pub use networkmanager::NetworkManagerBackend;

@@ -2454,7 +2454,26 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
 - Sabotage checked: accepting a multicast address fails the record test.
 - The daemon does not fill it from the adapter yet; that comes with the backend.
 
-**T6d2b, the backend (not started):** `LinuxLocalNapBackend` over BlueZ and the BNEP control socket, tested against a stand-in BlueZ.
+**T6d2b, the radio backend (software, 2026-12-14, switched off, not constructed in production):**
+- `blueroute_linux::RadioLinks` and `LinuxRadioLinks` provide:
+  - the kernel's BNEP sessions and the ports of this network's bridge;
+  - BlueZ PANU connect and disconnect by address;
+  - the RIG-02 client release (BlueZ device disconnect, then the kernel session), only for a client bridged into this network.
+- The daemon's `RadioNapBackend` implements `LocalNapBackend` over it.
+  - It names links only through the radio hints in verified records (`TopologyExchange::radio_directory`).
+  - An address two members claim names neither.
+  - An unnamed NAP client is not counted.
+  - A PANU link to an unnamed device, or to two hubs, fails the observation.
+- Tests against a stand-in radio:
+  - names come only from unambiguous hints, and a duplicate claim refuses release;
+  - end to end, a client leaves hub 1 and joins hub 2 at their addresses, and hub 1 releases it once it has moved.
+- Sabotage checked: accepting a duplicated address fails the test.
+- Not yet:
+  - the allow-list held here is consulted by nothing outside the actuator;
+  - the daemon neither fills its own radio hint nor constructs the actuator;
+  - no private-bus BlueZ stand-in test;
+  - no hardware. A PANU session is told apart from a NAP session only by its role, which is unconfirmed on a node that is both hub and client.
+- Next: T6d3 wiring, then T7.
 
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 

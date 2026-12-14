@@ -141,8 +141,8 @@ pub use state_publisher::{
     StatePublisherWorker, spawn_state_publisher,
 };
 pub use topology_actuator::{
-    LocalNapBackend, LocalNapObservation, TOPOLOGY_ACT_ENV, TopologyActuator, acting_requested,
-    execute_local_steps,
+    LocalNapBackend, LocalNapObservation, RadioDirectory, RadioNapBackend, TOPOLOGY_ACT_ENV,
+    TopologyActuator, acting_requested, execute_local_steps,
 };
 pub use topology_exchange::{TopologyExchange, sending_requested as topology_records_requested};
 use zbus::fdo;

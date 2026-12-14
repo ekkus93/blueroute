@@ -390,6 +390,22 @@ impl TopologyExchange {
         record.body.radio_address().ok().flatten()
     }
 
+    /// Every radio address hint in the current verified records, this node's own included.
+    pub fn radio_directory(&self, now_ms: u64) -> BTreeMap<NodeId, [u8; 6]> {
+        let Some(mut state) = self.lock() else {
+            return BTreeMap::new();
+        };
+        Self::expire(&mut state, now_ms);
+        state
+            .signed_reports
+            .iter()
+            .filter(|(_, (_, expires_at))| *expires_at > now_ms)
+            .filter_map(|(node, (record, _))| {
+                Some((*node, record.body.radio_address().ok().flatten()?))
+            })
+            .collect()
+    }
+
     /// The current reports, this node's own included, for planning and diagnostics (T5c).
     pub fn current_reports(&self, now_ms: u64) -> Vec<MemberReport> {
         self.lock()
@@ -735,6 +751,10 @@ mod tests {
         // A's record, relayed to B, carries no hint.
         assert_eq!(b.exchange.radio_hint(a.id(), 1_300), None);
         assert_eq!(b.exchange.radio_hint(Node::new(9).id(), 1_300), None);
+        assert_eq!(
+            b.exchange.radio_directory(1_300),
+            BTreeMap::from([(host.id(), address)])
+        );
         let lifetime = u64::from(RECORD_LIFETIME_SECONDS) * 1_000;
         assert_eq!(b.exchange.radio_hint(host.id(), 1_200 + lifetime), None);
     }
