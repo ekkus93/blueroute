@@ -1,5 +1,7 @@
 # BR review fixes — hardware evidence, 2026-12-12 (two-machine rig)
 
+*Redacted 2026-12-13: the NodeId and key fingerprints of the two machines are omitted. Build hashes and test network IDs are kept. The evidence is otherwise as recorded.*
+
 **Result:** the three leave paths changed by the December review fixes **PASSED** on real
 hardware: an ordinary joined-client leave (BR-06), a host leave with a joined client attached
 (BR-02's bridge recheck and the accepted whole-device disconnect), and a joined-client leave after
@@ -254,12 +256,11 @@ this record, with H hosting and C joining. Traffic was bound to the PAN interfac
 the wired link, Wi-Fi, NetworkManager and BlueZ services were not changed. H's headset stayed
 connected throughout.
 
-**Setup.** H created `RigQ` (`b88922f3b17c5fa940940bbbaf0580e4`) and enrolled C's key (SPKI
-`d9d0b161…40a0`). C's BlueZ record of H lacked the network service (they last paired while C
-hosted), so the pair was paired again with H's network running, using the usual pairing window,
-which now trusts the new peer. C recorded H (NodeId `c08c46e0…`, SPKI `886aeb3b…00c2`, the pair
-confirmed earlier) as its join host and joined in 23 s. Link: "connected to the host", 5/5 pings,
-about 35 ms.
+**Setup.** H created `RigQ` (`b88922f3b17c5fa940940bbbaf0580e4`) and enrolled C's key. C's BlueZ
+record of H lacked the network service (they last paired while C hosted), so the pair was paired
+again with H's network running, using the usual pairing window, which now trusts the new peer. C
+recorded H (its NodeId and SPKI, the pair confirmed earlier) as its join host and joined in 23 s.
+Link: "connected to the host", 5/5 pings, about 35 ms.
 
 ### Client recovery after ordinary loss: PASSED
 

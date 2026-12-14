@@ -385,7 +385,7 @@ mod tests {
     use super::*;
 
     const CLIENT: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x02];
-    const OTHER: [u8; 6] = [0x74, 0x75, 0x48, 0xc5, 0x01, 0x38];
+    const OTHER: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x03];
 
     fn bridge() -> NetworkInterfaceHandle {
         NetworkInterfaceHandle::new("brb-94bd7e05").unwrap()

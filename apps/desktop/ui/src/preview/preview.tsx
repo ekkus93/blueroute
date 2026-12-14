@@ -61,7 +61,7 @@ const api: DaemonApi = {
     Promise.resolve([
       { id: "7824ba2f1cdf8e5f59b9bfbfa2a00529", name: "home-pc", reachability: "local" as const },
       {
-        id: "ae6aec543bd547d1dd6dd479f36f5bfd",
+        id: "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
         name: "lab-pc",
         reachability: "direct_link" as const,
       },

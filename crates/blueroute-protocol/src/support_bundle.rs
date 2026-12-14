@@ -273,10 +273,10 @@ mod tests {
 
     use super::*;
 
-    const NODE: &str = "c08c46e0a45a5c7ee1c3a5fca7bdb1e5";
-    const PEER: &str = "ae6aec543bd547d1dd6dd479f36f5bfd";
-    const NETWORK: &str = "93ec2e76624d7312e76ecec16a46cc5d";
-    const KEY: &str = "886aeb3b3f4d187592fc04a2de24993715d2f9c55f8b0002ebd48d99435800c2";
+    const NODE: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+    const PEER: &str = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
+    const NETWORK: &str = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3";
+    const KEY: &str = "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4";
 
     /// Every field the daemon's read-only answers carry that identifies someone, as observed on
     /// a live host with a joined client (2026-12-11), plus free-text reasons that embed them.
@@ -293,7 +293,7 @@ mod tests {
                                   "address": "02:00:00:00:00:02", "driver": "btusb"}]
                 },
                 "interfaces": [
-                    {"name": "brb-93ec2e76", "addresses": ["10.201.118.1/24"]},
+                    {"name": "brb-c3c3c3c3", "addresses": ["10.201.118.1/24"]},
                     {"name": "enx020000000001", "addresses": ["10.201.118.2/24"]}
                 ],
                 "authenticated_control_peers": [PEER],
@@ -303,7 +303,7 @@ mod tests {
             "networks": [{"id": NETWORK, "name": "Alex's lab", "member_count": 1}],
             "nodes": [
                 {"id": NODE, "name": "home-pc", "reachability": "local"},
-                {"id": PEER, "name": "Device ae6aec54", "reachability": "direct_link"}
+                {"id": PEER, "name": "Device b2b2b2b2", "reachability": "direct_link"}
             ],
             "client_link": {"type": "needs_attention",
                 "data": {"reason": format!("host {PEER} key {KEY} not confirmed")}},
@@ -321,9 +321,9 @@ mod tests {
             PEER,
             NETWORK,
             KEY,
-            "c08c46e0",
-            "ae6aec54",
-            "93ec2e76",
+            "a1a1a1a1",
+            "b2b2b2b2",
+            "c3c3c3c3",
             "02:00:00:00:00:02",
             "02_00_00_00_00_02",
             "020000000001",
@@ -456,9 +456,9 @@ mod tests {
         let mac = "02:00:00:00:00:02";
         let mut bundle = json!({
             "nodes": [
-                {"id": NODE, "name": "886aeb3b3f4d"},
+                {"id": NODE, "name": "d4d4d4d4d4d4"},
                 {"id": PEER, "name": "02:00:00:00"},
-                {"id": NETWORK, "name": "93ec2e76"}
+                {"id": NETWORK, "name": "c3c3c3c3"}
             ],
             "unavailable": {
                 "key": format!("key {KEY}"),
