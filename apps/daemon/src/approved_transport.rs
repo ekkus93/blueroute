@@ -958,11 +958,22 @@ mod tests {
         server_thread.join().unwrap();
     }
 
-    /// The joining side's reader over the real outbound entry point: after mutual TLS and Hello,
-    /// a host that sends a message type outside the control message set (here `route_update`)
-    /// ends the session; the joiner never dispatches it (P14-004).
-    #[test]
-    fn a_joiner_rejects_an_unsupported_message_from_the_authenticated_host() {
+    /// Frames a JSON tree as the wire does: a 4-byte big-endian length, then the bytes.
+    fn raw_frame(payload: &[u8]) -> Vec<u8> {
+        let mut framed = u32::try_from(payload.len()).unwrap().to_be_bytes().to_vec();
+        framed.extend_from_slice(payload);
+        framed
+    }
+
+    /// The joining side's reader over the real outbound entry point (P7-005, P14-004): after
+    /// mutual TLS and the exporter-bound Hello the host sends one valid Heartbeat (sequence 3),
+    /// waits until the joiner has read it, then sends `hostile(heartbeat)`. The joiner must reject
+    /// it as ingress, end the session and free its registry slot, without panicking. A valid
+    /// frame batched with a bad one is rejected whole, hence the wait.
+    fn joiner_rejects_after_a_heartbeat(
+        label: &str,
+        hostile: fn(&blueroute_protocol::control::ControlEnvelope) -> Vec<u8>,
+    ) {
         let client = LocalControlTlsIdentity::generate(node(1)).unwrap();
         let server = LocalControlTlsIdentity::generate(node(2)).unwrap();
         let client_pin =
@@ -971,8 +982,6 @@ mod tests {
             PinnedControlTlsPeer::new(network(), server.node(), server.fingerprint()).unwrap();
         let server_fingerprint = server.fingerprint();
         let (client_socket, server_socket) = socket_pair();
-        // A valid frame batched with a bad one is rejected whole, so the host sends the
-        // unsupported message only after the joiner has read the Heartbeat.
         let (heartbeat_read, wait_for_read) = std::sync::mpsc::channel::<()>();
         let host = thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(5);
@@ -993,7 +1002,7 @@ mod tests {
                     deadline,
                 )
                 .unwrap();
-            let mut envelope = blueroute_protocol::control::ControlEnvelope {
+            let heartbeat = blueroute_protocol::control::ControlEnvelope {
                 version: blueroute_protocol::control::CONTROL_VERSION,
                 network: network(),
                 sender: server.node(),
@@ -1001,20 +1010,12 @@ mod tests {
                 sequence: 3,
                 message: ControlMessage::Heartbeat,
             };
-            // A valid Heartbeat first, so the rejection below is about the message type alone.
             stream
-                .write_all(&blueroute_protocol::control::encode_control_frame(&envelope).unwrap())
+                .write_all(&blueroute_protocol::control::encode_control_frame(&heartbeat).unwrap())
                 .unwrap();
             stream.flush().unwrap();
             wait_for_read.recv().unwrap();
-            envelope.sequence = 4;
-            let mut value = serde_json::to_value(&envelope).unwrap();
-            value["message"] = serde_json::json!({"type": "route_update"});
-            let payload = serde_json::to_vec(&value).unwrap();
-            stream
-                .write_all(&u32::try_from(payload.len()).unwrap().to_be_bytes())
-                .unwrap();
-            stream.write_all(&payload).unwrap();
+            stream.write_all(&hostile(&heartbeat)).unwrap();
             stream.flush().unwrap();
             stream
         });
@@ -1048,7 +1049,8 @@ mod tests {
                     assert!(
                         frames
                             .iter()
-                            .all(|frame| matches!(frame.message, ControlMessage::Heartbeat))
+                            .all(|frame| matches!(frame.message, ControlMessage::Heartbeat)),
+                        "{label}: only the valid Heartbeat may be dispatched"
                     );
                     // Signal once, when the Heartbeat has arrived; a read can return no frames.
                     if heartbeats == 0 && !frames.is_empty() {
@@ -1056,19 +1058,98 @@ mod tests {
                     }
                     heartbeats += frames.len();
                 }
-                Ok(ControlSessionRead::Closed) => panic!("closed before the unsupported message"),
+                Ok(ControlSessionRead::Closed) => panic!("{label}: closed instead of rejected"),
                 Err(error) => {
                     rejected = Some(error);
                     break;
                 }
             }
         }
-        assert_eq!(heartbeats, 1);
-        assert!(matches!(rejected, Some(ControlSessionError::Ingress(_))));
-        assert!(session.is_terminal());
-        assert!(registry.lock().unwrap().get(key).is_none());
-        assert!(session.receive_next_at(10_000).is_err());
+        assert_eq!(heartbeats, 1, "{label}");
+        assert!(
+            matches!(rejected, Some(ControlSessionError::Ingress(_))),
+            "{label}: {rejected:?}"
+        );
+        assert!(session.is_terminal(), "{label}");
+        assert!(registry.lock().unwrap().get(key).is_none(), "{label}");
+        assert!(session.receive_next_at(10_000).is_err(), "{label}");
         drop(host.join().unwrap());
+    }
+
+    /// A host that sends a message type outside the control message set (here `route_update`)
+    /// ends the session; the joiner never dispatches it (P14-004).
+    #[test]
+    fn a_joiner_rejects_an_unsupported_message_from_the_authenticated_host() {
+        joiner_rejects_after_a_heartbeat("route_update", |heartbeat| {
+            let mut value = serde_json::to_value(heartbeat).unwrap();
+            value["sequence"] = serde_json::json!(4);
+            value["message"] = serde_json::json!({"type": "route_update"});
+            raw_frame(&serde_json::to_vec(&value).unwrap())
+        });
+    }
+
+    /// P7-005: the host-side hostile frames, sent by an authenticated host to a joiner. Each ends
+    /// the joiner's session as rejected ingress; none panics or is dispatched.
+    #[test]
+    fn a_joiner_rejects_hostile_frames_from_the_authenticated_host() {
+        use blueroute_protocol::control::{ControlEnvelope, encode_control_frame};
+        fn next(heartbeat: &ControlEnvelope) -> ControlEnvelope {
+            ControlEnvelope {
+                sequence: 4,
+                ..heartbeat.clone()
+            }
+        }
+        fn json_with(heartbeat: &ControlEnvelope, key: &str, value: serde_json::Value) -> Vec<u8> {
+            let mut tree = serde_json::to_value(next(heartbeat)).unwrap();
+            tree[key] = value;
+            raw_frame(&serde_json::to_vec(&tree).unwrap())
+        }
+        type Hostile = fn(&ControlEnvelope) -> Vec<u8>;
+        let cases: [(&str, Hostile); 11] = [
+            ("oversized length", |_| vec![0xff; 4]),
+            ("zero length", |_| vec![0; 4]),
+            ("invalid json", |_| raw_frame(b"{not json")),
+            ("invalid utf-8", |_| raw_frame(&[0xff, 0xfe, 0xfd])),
+            ("json array", |_| raw_frame(b"[1,2,3]")),
+            ("wrong network", |heartbeat| {
+                encode_control_frame(&ControlEnvelope {
+                    network: NetworkId::from_bytes([0x5a; 16]),
+                    ..next(heartbeat)
+                })
+                .unwrap()
+            }),
+            ("spoofed sender", |heartbeat| {
+                encode_control_frame(&ControlEnvelope {
+                    sender: node(9),
+                    ..next(heartbeat)
+                })
+                .unwrap()
+            }),
+            ("replayed heartbeat", |heartbeat| {
+                encode_control_frame(heartbeat).unwrap()
+            }),
+            ("second hello", |heartbeat| {
+                encode_control_frame(&ControlEnvelope {
+                    message: ControlMessage::Hello {
+                        challenge: [9; 16],
+                        facts: setup().facts,
+                    },
+                    ..next(heartbeat)
+                })
+                .unwrap()
+            }),
+            ("future control version", |heartbeat| {
+                json_with(heartbeat, "version", serde_json::json!(2))
+            }),
+            ("trailing bytes inside the frame", |heartbeat| {
+                let mut payload = serde_json::to_vec(&next(heartbeat)).unwrap();
+                payload.extend_from_slice(b" garbage");
+                raw_frame(&payload)
+            }),
+        ];
+        for (label, hostile) in cases {
+            joiner_rejects_after_a_heartbeat(label, hostile);
+        }
     }
 
     #[test]
