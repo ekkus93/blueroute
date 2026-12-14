@@ -1,6 +1,6 @@
 # Consolidated remediation follow-up TODO
 
-**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3 accepted 2026-12-13 (documentation); CCF-INTEGRATION accepted 2026-12-13 (software); validation and closeout open  
+**Status** · CCF-BASE accepted; CCR-R1 accepted 2026-12-13 (software; installed-package qualification is CCF-VALIDATE); CCR-R2 accepted 2026-12-13 (software); CCR-R3 accepted 2026-12-13 (documentation); CCF-INTEGRATION accepted 2026-12-13 (software); CCF-VALIDATE accepted 2026-12-13 (candidate `50b5161`; installed downgrade open under CCF-CLOSEOUT-03); closeout open  
 **Reviewed source** · `b5d7b4101d54f78d333fb6d905caa8ebedddd42a`  
 **Companion specification** · [Follow-up requirements](CODE_REVIEW_CONSOLIDATED_FOLLOWUP_SPEC.md)  
 **Earlier register** · [Consolidated remediation TODO](CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md)  
@@ -42,7 +42,7 @@ or acceptance item.
 | CCR-R2 | Public outcomes accurately distinguish closure and notification | CCF-BASE; final transaction outcome vocabulary | [x] |
 | CCR-R3 | Current registers and complete comparison evidence agree | CCF-BASE; final CCR-R1/R2 behavior for closeout | [x] |
 | CCF-INTEGRATION | Actual service/store/client/older-reader boundaries verified | Relevant CCR-R1/R2 implementation | [x] |
-| CCF-VALIDATE | Exact candidate software and isolated package qualification | CCR-R1/R2, CCF-INTEGRATION and current docs | [-] |
+| CCF-VALIDATE | Exact candidate software and isolated package qualification | CCR-R1/R2, CCF-INTEGRATION and current docs | [x] |
 | CCF-CLOSEOUT | Findings, requirements and original gates reconciled | All applicable work and scoped evidence | [ ] |
 
 Start with CCF-BASE. CCR-R1 begins with its transaction/state table; do not treat a reordered
@@ -191,7 +191,7 @@ checking a marker. Current lifecycle/security regressions remain green.
 - [x] **CCF-VALIDATE-03** Build/inspect both Debian packages, embedded frontend and extracted
   maintainer scripts. Run isolated migration/upgrade/remove/abort/reinstall/purge and compatibility
   cases affected by the selected storage design. Preserve locks, identity, ownership and retry proof.
-- [ ] **CCF-VALIDATE-04** Record exact SHA, dirty state, commands/results, binary/package hashes,
+- [x] **CCF-VALIDATE-04** Record exact SHA, dirty state, commands/results, binary/package hashes,
   exact-source `gh run` CI evidence, document checks and qualification limits. Compare final source
   with both follow-up documents and the earlier current registers before accepting the candidate.
 
@@ -309,7 +309,7 @@ in this journal or link versioned repository records; do not rely on an untracke
 | CCR-R2 | Guarantees defined: [CCR-R2 outcomes](CCR-R2-LEAVE-OUTCOMES.md) (CCR-R2-01, 2026-12-13, [journal](#ccr-r2-01-leave-outcome-guarantees-2026-12-13)); SPEC invariant 14 and `P5-PROTOCOL.md` corrected; CLI, TUI, desktop, comments, log and guides corrected (CCR-R2-02, [journal](#ccr-r2-02-corrected-text-2026-12-13)) | Regression tests at the service, CLI (through the real client), TUI and desktop fail when the old claim is restored (CCR-R2-03, [journal](#ccr-r2-03-regression-tests-2026-12-13)); success, no-peer, no-worker, vanished-peer, ordinary-loss, explicit-retry, local-leave and budget tests retained, and no protocol, client, transport or bridge code changed (CCR-R2-04, [journal](#ccr-r2-04-retained-behaviour-and-parent-acceptance-2026-12-13)) | Software only | None for CCR-R2. Private-broker integration of the adverse cases is CCF-INTEGRATION-01 |
 | CCR-R3 | Remediation register C-01/C-02 rows restored to four columns with `[x]`; their evidence moved to the evidence register with the older entries archived; authority named (CCR-R3-01, 2026-12-13, [journal](#ccr-r3-01-register-structure-and-authority-2026-12-13)); every current remaining-acceptance cell reconciled with later evidence, obsolete directions retired, CCR-R1/R2 and hardware gates named (CCR-R3-02, [journal](#ccr-r3-02-remaining-acceptance-reconciled-2026-12-13)); all 925 original-task items verdicted and 155 tasks compared with the consolidated register in [the comparison](CCR-R3-03-ORIGINAL-TASK-COMPARISON.md) (CCR-R3-03, [journal](#ccr-r3-03-original-task-comparison-2026-12-13)); Part A/B checks, tasks, findings, summaries, package wording and authorization guidance compared, document agreement kept apart from observation, deferrals resolved explicitly ([comparison](CCR-R3-04-PART-AB-COMPARISON.md), CCR-R3-04, [journal](#ccr-r3-04-part-ab-comparison-2026-12-13)); closure contract aligned across the C-02 design, SPEC summary, threat model, TODO and remediation notes and the user guide, with dated amendments; the 11 consolidated status differences, the BR-04 boxes and the handed-on stale wording applied (CCR-R3-05, [journal](#ccr-r3-05-closure-contract-and-summaries-aligned-2026-12-13)); comparison evidence and the baseline/candidate map stored, and a kept documentation check (`tools/doc-check`) run by `cargo test --workspace` (CCR-R3-06, [journal](#ccr-r3-06-stored-evidence-and-a-repeatable-documentation-check-2026-12-13)); earlier C-02, C-03 and CCR-CLOSEOUT acceptance re-evaluated, with current verdicts and owners and the earlier records kept (CCR-R3-07, [journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) | Document checks; `blueroute-doc-check` (9 unit tests with failing cases, repository test: 164 files, 0 findings) | No new observation; existing installed and rig records compared | None for CCR-R3. Criteria it found open are owned elsewhere: CCF-INTEGRATION-01/02, CCF-CLOSEOUT, BR-05 with P5-007, P17-003 and P11-002 ([journal](#ccr-r3-07-earlier-acceptance-re-evaluated-2026-12-13)) |
 | CCF-INTEGRATION | Authorized leave over a private broker into a real client with early and later faults; defect found and fixed: outcome U was shown as Healthy with nothing pending (CCF-INTEGRATION-01, 2026-12-13, [journal](#ccf-integration-01-leave-faults-over-a-private-broker-2026-12-13)); earlier readers' restore and removal over every durable state, with the file formats fixed byte for byte (CCF-INTEGRATION-02, [journal](#ccf-integration-02-earlier-readers-file-formats-and-removal-2026-12-13)); restored-defect checks for CCR-R1, CCR-R2 and the original C-01/C-02 defects, with the retained guarantees rechecked and two gaps closed by new tests (CCF-INTEGRATION-03, [journal](#ccf-integration-03-restored-defects-and-retained-guarantees-2026-12-13)); every ignored test tied to a CI line by the repository check, with isolation, older revisions and commands documented (CCF-INTEGRATION-04, [journal](#ccf-integration-04-ci-invocations-and-the-ignored-test-check-2026-12-13)) | `ccf_integration_early_and_late_leave_faults_over_dbus_into_a_real_client` and `an_unconfirmed_commit_that_landed_is_shown_as_closing_until_the_tick_finishes_it` both fail without the fix; the removal matrix and golden-byte tests fail on a weakened proof rule and a changed format; 18 restored defects, each failing its regressions for the original cause; the ignored-test check fails on a stale CI name, a missing private bus, a removed step and a suite run without `--ignored` | Software only; private bus in CI; simulated older readers, no installed downgrade; parent accepted on software evidence | None for this parent; candidate qualification and installed downgrade are CCF-VALIDATE |
-| CCF-VALIDATE | Candidate `35ee188` (CCF-VALIDATE-01, 2026-12-13, [journal](#ccf-validate-01-rust-checks-and-the-default-feature-set-2026-12-13)); private-broker suites, socket tooling and frontend on the same code (CCF-VALIDATE-02, [journal](#ccf-validate-02-private-broker-suites-socket-tooling-and-frontend-2026-12-13)); both Debian packages built and qualified in an isolated dpkg root, with the package tests extended to the host-leave records and the instance lock (CCF-VALIDATE-03, [journal](#ccf-validate-03-debian-packages-and-the-isolated-lifecycle-2026-12-13)) | The extended package tests fail on a package whose `postrm remove` deletes the host-leave records and on a `prerm` that drops them (CCF-VALIDATE-03) | Rust checks with and without `experimental-join` passed: 1180 workspace tests and 538 daemon tests with the feature, none failed; no default or package build enables join, and sharing stays rejected (CCF-VALIDATE-01); all 28 CI private-broker commands passed, accounting for all 131 ignored tests, with the 7 socket tests and the pinned frontend sequence (53 tests) (CCF-VALIDATE-02); packages built from `bffe9f6` plus the test change, scripts and binaries verified, isolated upgrade, failed removal, removal and purge passed, installed downgrade not run (owner CCF-CLOSEOUT-03) (CCF-VALIDATE-03) | CCF-VALIDATE-04 and parent acceptance |
+| CCF-VALIDATE | Candidate `35ee188` (CCF-VALIDATE-01, 2026-12-13, [journal](#ccf-validate-01-rust-checks-and-the-default-feature-set-2026-12-13)); private-broker suites, socket tooling and frontend on the same code (CCF-VALIDATE-02, [journal](#ccf-validate-02-private-broker-suites-socket-tooling-and-frontend-2026-12-13)); both Debian packages built and qualified in an isolated dpkg root, with the package tests extended to the host-leave records and the instance lock (CCF-VALIDATE-03, [journal](#ccf-validate-03-debian-packages-and-the-isolated-lifecycle-2026-12-13)); candidate `50b5161` recorded with exact-source CI run 49206044124 and compared with both follow-up documents and the earlier register (CCF-VALIDATE-04, [journal](#ccf-validate-04-candidate-record-and-final-comparison-2026-12-13)) | The extended package tests fail on a package whose `postrm remove` deletes the host-leave records and on a `prerm` that drops them (CCF-VALIDATE-03) | Rust checks with and without `experimental-join` passed: 1180 workspace tests and 538 daemon tests with the feature, none failed; no default or package build enables join, and sharing stays rejected (CCF-VALIDATE-01); all 28 CI private-broker commands passed, accounting for all 131 ignored tests, with the 7 socket tests and the pinned frontend sequence (53 tests) (CCF-VALIDATE-02); packages built from `bffe9f6` plus the test change, scripts and binaries verified, isolated upgrade, failed removal, removal and purge passed, installed downgrade not run (owner CCF-CLOSEOUT-03) (CCF-VALIDATE-03); parent accepted on the candidate | None for this parent; the installed older-package downgrade and the real removal helper on live state are CCF-CLOSEOUT-03 |
 | CCF-CLOSEOUT | Pending | Pending | Pending | CCF-CLOSEOUT-01 through -03 and parent acceptance |
 
 For each journal entry record date, full source SHA/dirty state, finding/task/requirement IDs,
@@ -1897,3 +1897,100 @@ root directory mode).
   because no older BlueRoute package has been released.
 
 **Checks.** `cargo fmt`, the documentation check and the privacy grep passed.
+
+### CCF-VALIDATE-04: candidate record and final comparison (2026-12-13)
+
+**Candidate.** `50b516169af285e41a93cc80ab9aedc0928faf45`, a clean tree (only the local agent
+files that are never committed are untracked). Requirements CF-VERIFY-02, CF-VERIFY-03, CF-DOC-06
+and CF-VERIFY-04.
+
+**Source attribution.** The validations ran on three commits. Between each and the candidate,
+`git diff --stat` shows only this document and the two package test scripts that
+CCF-VALIDATE-03 extended. So no Rust, frontend, packaging payload or CI file changed, and
+every result applies to the candidate:
+
+| Task | Ran on | Result |
+| --- | --- | --- |
+| [CCF-VALIDATE-01](#ccf-validate-01-rust-checks-and-the-default-feature-set-2026-12-13) | `35ee188`, then `b5d206f` (code identical) | Formatting, locked check and strict clippy, repeated from a clean build. Workspace tests: 1180 passed, 0 failed, 131 ignored. `experimental-join` clippy, and its tests: 538 passed. No default, CI or package build enables join; sharing stays rejected |
+| [CCF-VALIDATE-02](#ccf-validate-02-private-broker-suites-socket-tooling-and-frontend-2026-12-13) | `bffe9f6` | All 28 private-broker commands, covering the 131 ignored tests; 7 socket tests; the pinned frontend sequence with 53 tests |
+| [CCF-VALIDATE-03](#ccf-validate-03-debian-packages-and-the-isolated-lifecycle-2026-12-13) | `bffe9f6` plus the test change, which is `50b5161` | Both packages built and inspected, with hashes; extracted scripts through both harnesses; the isolated dpkg upgrade, failed removal, removal and purge |
+
+**Exact-source CI.** `gh run view 49206044124`: workflow CI, a push event at
+`50b516169af285e41a93cc80ab9aedc0928faf45`, conclusion success, 2026-12-14 03:32–03:41 UTC.
+- The `Rust` job ran 44 steps; the `Desktop frontend` job ran 13. No step failed or was
+  skipped.
+- The Rust job's steps include:
+  - formatting, the unsafe-code confinement grep, check, clippy and the workspace tests;
+  - the deliberate-failure probe and the socket tests;
+  - each private-broker suite under its own step, including CCF-INTEGRATION-01's;
+  - the systemd unit check, both maintainer-script harnesses, the package build and inspection
+    with the isolated upgrade test, and the D-Bus and PolicyKit packaging check.
+- CI does not run the `experimental-join` variants. CCF-VALIDATE-01 ran them locally, and the
+  gap is recorded there.
+
+**Document checks.** `cargo run -p blueroute-doc-check --locked` checked 164 Markdown files and
+131 ignored tests, with no finding. That covers links and anchors, table widths, both registers'
+IDs, ownership, parent and evidence consistency, and CI coverage of every ignored test.
+
+The privacy grep found no host name, rig address or adapter address added by the follow-up.
+The `10.201.` matches are BlueRoute's own address pool. It did find a pre-existing issue, listed
+under the limits below.
+
+**Comparison with the follow-up specification.** Each requirement against the final source and
+its evidence:
+
+| Requirement | Final state | Evidence |
+| --- | --- | --- |
+| CF-SAFE-01 | Met | Daemon-owned decisions unchanged; the retained authorization, pin, binding, revocation and ownership tests pass (CCF-INTEGRATION-03, CCF-VALIDATE-02) |
+| CF-SAFE-02 | Met | C-01, C-02 and removal behaviour retained and restored-defect checked (CCF-INTEGRATION-03). A preparation authorizes only its own network's unknown role (CCR-R1-02, CCR-R1-06, the CCF-INTEGRATION-02 matrix) |
+| CF-SAFE-03 | Met | Accepted client-leave and removal scope unchanged; strict-cleanup tests pass. The unsafe code is confined, and the CI grep now covers `tools` (CCR-R3-06) |
+| CF-SAFE-04 | Met in software | Join off by default and sharing rejected (CCF-VALIDATE-01, -03). The accepted residuals stand. The release and support gates are kept by CCF-CLOSEOUT-03 |
+| CF-SAFE-05 | Met | Private brokers, temporary stores, loopback TLS and an isolated dpkg root throughout. Simulated older readers are labelled apart from the installed experiment that was not run (CCF-VALIDATE-03) |
+| CF-DOWN-01 | Met in software | Guard before commit (CCR-R1-03); every committed state is safe for both older readers (CCR-R1-08) |
+| CF-DOWN-02 | Met | [CCR-R1 design](CCR-R1-DURABLE-CLOSURE-DESIGN.md) state table (CCR-R1-01) |
+| CF-DOWN-03 | Met | Preparation and recovery, including failed rollback (CCR-R1-02, -04, -07) |
+| CF-DOWN-04 | Met | Irreversibility, pending status and the gates (CCR-R1-04). Outcome U shown as closing (CCF-INTEGRATION-01 fix) |
+| CF-DOWN-05 | Met in software | v3 unchanged byte for byte, with golden-byte tests (CCF-INTEGRATION-02). Installed downgrade not run (CCF-CLOSEOUT-03) |
+| CF-DOWN-06 | Met | Legacy and mismatched records (CCR-R1-05) |
+| CF-DOWN-07 | Met in software | Removal classification for current and older programs (CCR-R1-06, CCF-INTEGRATION-02); package lifecycle keeps records and the lock until purge (CCF-VALIDATE-03). The real helper on live state is CCF-CLOSEOUT-03 |
+| CF-DOWN-08 | Met | Crash and fault matrix (CCR-R1-07); faults over a private broker (CCF-INTEGRATION-01) |
+| CF-DOWN-09 | Met | Lifted `af56171` and `b5d7b41` restore with sources recorded, attempting restoration in every state (CCF-BASE-02, CCR-R1-08) |
+| CF-NOTIFY-01 | Met | Wording in every front end and guide (CCR-R2-01, -02) |
+| CF-NOTIFY-02 | Met | Retained best-effort behaviour (CCR-R2-04, CCF-INTEGRATION-01) |
+| CF-NOTIFY-03 | Met | Writes are not called receipt in the log or text (CCR-R2-02) |
+| CF-NOTIFY-04 | Met | Adverse-path regressions, restored-text controls (CCR-R2-03, CCF-INTEGRATION-03) |
+| CF-DOC-01 | Met | Register columns and authority (CCR-R3-01) |
+| CF-DOC-02 | Met | Remaining acceptance reconciled (CCR-R3-02, -07) |
+| CF-DOC-03 | Met | Leaf comparison (CCR-R3-03) |
+| CF-DOC-04 | Met | Part A/B comparison (CCR-R3-04) |
+| CF-DOC-05 | Met | Contract and summaries aligned (CCR-R3-05) |
+| CF-DOC-06 | Met | Repository evidence and the repeatable check (CCR-R3-06, this entry) |
+| CF-VERIFY-01 | Met | Sensitivity on the reviewed code and on restored defects (CCF-BASE-02, CCR-R1-07, CCR-R2-03, CCF-INTEGRATION-03) |
+| CF-VERIFY-02 | Met | CCF-VALIDATE-01 and -02; every ignored suite held to CI (CCF-INTEGRATION-04) |
+| CF-VERIFY-03 | Met, with the installed experiment open | CCF-VALIDATE-03 and this entry; installed downgrade owned by CCF-CLOSEOUT-03 |
+| CF-VERIFY-04 | Open | The acceptance review is CCF-CLOSEOUT-01 to -03 |
+
+**Scenario coverage.** Every row of the scenario table now has its covering tasks done, except
+those owned by CCF-CLOSEOUT. "Pending transition during package remove/reinstall" is met by
+CCR-R1-06 and CCF-VALIDATE-03 for the isolated package. The live removal helper is
+CCF-CLOSEOUT-03.
+
+**The earlier register.** `CODE_REVIEW_CONSOLIDATED_REMEDIATION_TODO.md` names this document as
+the owner of current status. Its C-01, C-02, C-03 and CCR-CLOSEOUT entries carry the dated
+CCR-R3-07 verdicts. Nothing changed since then contradicts them:
+- the `closing_status` fix affects only an outcome C-02 did not have;
+- the test and documentation changes add evidence without changing a recorded result.
+
+**Limits.**
+- **Installed downgrade and live removal.** Simulated older readers only. No installed
+  older-package downgrade and no real removal helper on live state; both are owned by
+  CCF-CLOSEOUT-03. No rig or physical adapter was used in CCF-VALIDATE.
+- **Pre-existing privacy issue, not introduced by the follow-up.** The privacy grep found real
+  adapter addresses and two test-host names in older public documents: P4 to P6 hardware
+  evidence and design notes from 2026-08 and 2026-09, and `TODO.md`. They are also in the
+  history. Whether to redact them is a maintainer decision, recorded here for CCF-CLOSEOUT.
+
+**Parent.** CCF-VALIDATE is accepted for candidate `50b5161`. Every applicable check passed with
+exact source attribution. Each missing execution condition names its affected requirements and
+its owner, and the installed experiment that was not run is recorded separately from the
+simulated evidence.
