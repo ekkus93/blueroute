@@ -2475,6 +2475,18 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
   - no hardware. A PANU session is told apart from a NAP session only by its role, which is unconfirmed on a node that is both hub and client.
 - Next: T6d3 wiring, then T7.
 
+**T6d3a, NAP admission follows the plan (software, 2026-12-14, switched off):**
+- `NetworkNapAdmission` holds a `NapPlanScope`. It is unrestricted until restricted, and then refuses a reservation for any client outside it, with `AuthenticationFailed`. A reservation already held stays.
+- **Caveat:** the production host does not construct `NetworkNapAdmission` yet (the P6-007 capacity ledger is exposed but unused), so this hook enforces nothing in a running daemon today. Until it is wired, an unassigned client is cut off only by the operator's release step, after the 60 s wait.
+- `RadioNapBackend::with_plan_scope` publishes the actuator's allow-list into it on every observation, so enforcement starts at the first tick.
+- The actuator now also admits clients that are linked and still permitted, so a reconnecting control session can reserve again.
+- Tests:
+  - the scope refuses unassigned clients;
+  - end to end, a hub's real NAP admission lets in only linked clients from the first tick, adds the client the plan adopts, and never admits an unassigned one;
+  - a hub with no clients is restricted too.
+- Sabotage checked: removing the scope check, the publish on observation, or keeping linked clients each fail the tests.
+- Next: T6d3b, filling the radio hint from the adapter and constructing the actuator in the daemon.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

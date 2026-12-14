@@ -3,7 +3,8 @@
 //! An independent authenticated runtime must establish peer identity and
 //! network approval before calling reserve. This module does not authorize
 //! peers, observe Bluetooth attachments, or own a PAN socket.
-use std::sync::Arc;
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 
 use crate::{
     CoreError, ErrorKind, NapAdmissionDecision, NapAdmissionLedger, NapAdmissionTicket, NetworkId,
@@ -40,6 +41,43 @@ pub struct NetworkNapAdmission {
     network: NetworkId,
     owner: Arc<()>,
     ledger: NapAdmissionLedger,
+    plan: NapPlanScope,
+}
+
+/// The clients a NAP's adopted multi-hub plan permits (P9-004 T6d3a, design D5), shared between
+/// the NAP's admission and the topology actuator that maintains it. Unrestricted until the
+/// actuator restricts it, which only happens when acting is switched on; then a reservation for
+/// any other client is refused.
+#[derive(Clone, Debug, Default)]
+pub struct NapPlanScope(Arc<Mutex<Option<BTreeSet<NodeId>>>>);
+
+impl NapPlanScope {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Option<BTreeSet<NodeId>>>, CoreError> {
+        self.0.lock().map_err(|_| {
+            CoreError::new(
+                ErrorKind::Internal,
+                "NAP plan scope lock poisoned; refusing to admit",
+            )
+        })
+    }
+
+    /// Restrict admission to `clients` from now on.
+    pub fn restrict(&self, clients: BTreeSet<NodeId>) -> Result<(), CoreError> {
+        *self.lock()? = Some(clients);
+        Ok(())
+    }
+
+    /// The permitted clients; `None` while unrestricted.
+    pub fn permitted(&self) -> Result<Option<BTreeSet<NodeId>>, CoreError> {
+        Ok(self.lock()?.clone())
+    }
+
+    fn allows(&self, client: NodeId) -> Result<bool, CoreError> {
+        Ok(self
+            .lock()?
+            .as_ref()
+            .is_none_or(|clients| clients.contains(&client)))
+    }
 }
 
 impl NetworkNapAdmission {
@@ -54,6 +92,7 @@ impl NetworkNapAdmission {
             network,
             owner: Arc::new(()),
             ledger: NapAdmissionLedger::new(host),
+            plan: NapPlanScope::default(),
         })
     }
 
@@ -67,6 +106,12 @@ impl NetworkNapAdmission {
         &self,
         authenticated_candidate: NodeId,
     ) -> Result<(NetworkNapTicket, NapAdmissionDecision), CoreError> {
+        if !self.plan.allows(authenticated_candidate)? {
+            return Err(CoreError::new(
+                ErrorKind::AuthenticationFailed,
+                "this hub's adopted topology plan does not assign that client here",
+            ));
+        }
         let (inner, decision) = self.ledger.reserve(authenticated_candidate)?;
         Ok((
             NetworkNapTicket {
@@ -106,6 +151,11 @@ impl NetworkNapAdmission {
         self.ledger.update_capabilities(host)
     }
 
+    /// The plan scope this NAP's admission honours, for the topology actuator.
+    pub fn plan_scope(&self) -> NapPlanScope {
+        self.plan.clone()
+    }
+
     pub fn counts(&self) -> Result<(usize, usize), CoreError> {
         self.ledger.counts()
     }
@@ -135,6 +185,26 @@ mod tests {
             connection_policy_ceiling: Some(Sourced::new(ceiling, CapabilitySource::Configured)),
             ..NodeCapabilities::default()
         }
+    }
+
+    /// P9-004 T6d3a: unrestricted, any authenticated client may reserve; once the actuator
+    /// restricts the scope, only the permitted ones may, and a reservation already held stays.
+    #[test]
+    fn a_restricted_plan_scope_refuses_unassigned_clients() {
+        let admission = NetworkNapAdmission::new(network(1), capabilities(4)).unwrap();
+        let (held, _) = admission.reserve(node(3)).unwrap();
+        let scope = admission.plan_scope();
+        assert_eq!(scope.permitted().unwrap(), None);
+        scope.restrict(BTreeSet::from([node(4)])).unwrap();
+        assert_eq!(
+            admission.reserve(node(5)).unwrap_err().kind(),
+            ErrorKind::AuthenticationFailed
+        );
+        assert!(admission.reserve(node(4)).is_ok());
+        assert!(admission.activate(&held).unwrap());
+        scope.restrict(BTreeSet::new()).unwrap();
+        assert!(admission.reserve(node(4)).is_err());
+        assert_eq!(admission.counts().unwrap().0, 1);
     }
 
     #[test]

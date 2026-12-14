@@ -117,6 +117,8 @@ pub struct RadioNapBackend<L> {
     links: L,
     directory: RadioDirectory,
     admitted: BTreeSet<NodeId>,
+    /// The NAP admission this allow-list is enforced through (T6d3a), once attached.
+    scope: Option<blueroute_core::NapPlanScope>,
 }
 
 impl<L: RadioLinks> RadioNapBackend<L> {
@@ -125,6 +127,21 @@ impl<L: RadioLinks> RadioNapBackend<L> {
             links,
             directory,
             admitted: BTreeSet::new(),
+            scope: None,
+        }
+    }
+
+    /// Enforce this backend's allow-list through `scope`, the hub NAP's admission (T6d3a). From
+    /// the first observation on, the NAP refuses a reservation for any client not on it.
+    pub fn with_plan_scope(mut self, scope: blueroute_core::NapPlanScope) -> Self {
+        self.scope = Some(scope);
+        self
+    }
+
+    fn publish(&self) -> Result<(), CoreError> {
+        match &self.scope {
+            Some(scope) => scope.restrict(self.admitted.clone()),
+            None => Ok(()),
         }
     }
 
@@ -189,6 +206,7 @@ impl<L: RadioLinks> LocalNapBackend for RadioNapBackend<L> {
             ));
         }
         links.attached_to = uplinks.into_iter().next();
+        self.publish()?;
         Ok(LocalNapObservation {
             links,
             admitted: self.admitted.clone(),
@@ -197,12 +215,12 @@ impl<L: RadioLinks> LocalNapBackend for RadioNapBackend<L> {
 
     fn admit(&mut self, client: NodeId) -> Result<(), CoreError> {
         self.admitted.insert(client);
-        Ok(())
+        self.publish()
     }
 
     fn withdraw(&mut self, client: NodeId) -> Result<(), CoreError> {
         self.admitted.remove(&client);
-        Ok(())
+        self.publish()
     }
 
     fn release(&mut self, client: NodeId) -> Result<(), CoreError> {
@@ -267,26 +285,37 @@ impl<B: LocalNapBackend> TopologyActuator<B> {
         result.map(|_| decision)
     }
 
-    /// D5 when acting: the NAP admits only what the adopted plan allows (or what is still
-    /// linked), withdrawn before any step runs; then the steps.
+    /// D5 when acting: the NAP admits exactly what the adopted plan allows that is linked or
+    /// assigned, adjusted before any step runs; then the steps.
     fn narrow_and_execute(
         &mut self,
         steps: &[LocalNapStep],
         mut observed: LocalNapObservation,
     ) -> Result<LocalNapObservation, CoreError> {
         let allowed = self.operator.admissible_clients(&observed.links)?;
+        // Clients already linked and still permitted keep their place (a reconnecting control
+        // session must be able to reserve again); everyone else permitted waits for an Admit.
+        let keep: Vec<NodeId> = observed
+            .links
+            .hosted
+            .intersection(&allowed)
+            .filter(|client| !observed.admitted.contains(client))
+            .copied()
+            .collect();
         let excess: Vec<NodeId> = observed.admitted.difference(&allowed).copied().collect();
-        if !excess.is_empty() {
+        if !keep.is_empty() || !excess.is_empty() {
+            let mut expected = observed.clone();
+            for client in &keep {
+                self.backend.admit(*client)?;
+                expected.admitted.insert(*client);
+            }
             for client in &excess {
                 self.backend.withdraw(*client)?;
-            }
-            let mut expected = observed.clone();
-            for client in &excess {
                 expected.admitted.remove(client);
             }
             observed = self.backend.observe()?;
             if observed != expected {
-                return Err(mismatch("the NAP allow-list did not narrow as requested"));
+                return Err(mismatch("the NAP allow-list did not change as requested"));
             }
         }
         execute_local_steps(steps, observed, &mut self.backend)
@@ -760,6 +789,65 @@ mod tests {
             .unwrap();
         assert_eq!(*hub.backend.links.calls.lock().unwrap(), vec!["release 3"]);
         assert_eq!(hub.backend.admitted, BTreeSet::from([node(4)]));
+    }
+
+    /// T6d3a: with acting on, the hub's real NAP admission follows the actuator. From the first
+    /// tick only its linked clients may reserve; once the plan adopts client 3 here, 3 may too,
+    /// and a client no plan assigns here never may.
+    #[test]
+    fn the_hub_nap_admission_follows_the_adopted_plan() {
+        let (inputs, active, better) = (
+            inputs(),
+            plan(&[(1, &[3, 4])]),
+            plan(&[(1, &[4]), (2, &[3])]),
+        );
+        let caps = NodeCapabilities {
+            adapter_usable: Some(Sourced::new(true, CapabilitySource::Measured)),
+            nap: Some(Sourced::new(true, CapabilitySource::Measured)),
+            connection_policy_ceiling: Some(Sourced::new(4, CapabilitySource::Measured)),
+            ..NodeCapabilities::default()
+        };
+        let admission = blueroute_core::NetworkNapAdmission::new(
+            blueroute_core::NetworkId::from_bytes([7; 16]),
+            caps.clone(),
+        )
+        .unwrap();
+        // Hub 2 already serves client 4 (say, from before), and nobody else.
+        let links = StandInLinks::default();
+        *links.sessions.lock().unwrap() = vec![session("bnep0", 4, BNEP_ROLE_NAP)];
+        let mut hub = TopologyActuator::new(
+            LocalNapOperator::new(node(2), policy(), 0).unwrap(),
+            RadioNapBackend::new(links, directory(&[])).with_plan_scope(admission.plan_scope()),
+        );
+        // Before the actuator's first tick the NAP is unrestricted.
+        assert!(admission.reserve(node(9)).is_ok());
+        hub.tick(&inputs, &better, &active, &|_| false, 20_000)
+            .unwrap();
+        assert!(
+            admission.reserve(node(4)).is_ok(),
+            "a linked client keeps its place"
+        );
+        assert!(admission.reserve(node(3)).is_err(), "not adopted yet");
+        assert!(admission.reserve(node(9)).is_err());
+        hub.tick(&inputs, &better, &active, &|_| false, 65_000)
+            .unwrap();
+        assert!(admission.reserve(node(3)).is_ok());
+        assert!(admission.reserve(node(9)).is_err());
+
+        // A hub with no clients and nothing to admit is restricted from its first tick too.
+        let empty = blueroute_core::NetworkNapAdmission::new(
+            blueroute_core::NetworkId::from_bytes([8; 16]),
+            caps,
+        )
+        .unwrap();
+        let mut idle = TopologyActuator::new(
+            LocalNapOperator::new(node(2), policy(), 0).unwrap(),
+            RadioNapBackend::new(StandInLinks::default(), directory(&[]))
+                .with_plan_scope(empty.plan_scope()),
+        );
+        idle.tick(&inputs, &better, &active, &|_| false, 20_000)
+            .unwrap();
+        assert!(empty.reserve(node(9)).is_err());
     }
 
     #[test]

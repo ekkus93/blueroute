@@ -48,7 +48,7 @@ pub use membership::{
 };
 pub use nap_admission::{NapAdmissionDecision, plan_nap_client_admission};
 pub use nap_admission_ledger::{NapAdmissionLedger, NapAdmissionTicket};
-pub use nap_admission_scope::{NetworkNapAdmission, NetworkNapTicket};
+pub use nap_admission_scope::{NapPlanScope, NetworkNapAdmission, NetworkNapTicket};
 pub use neighbor::{
     CANDIDATE_LIFETIME_MS, CandidateObservation, CandidateSource, MAX_CANDIDATES,
     NeighborObservations,
