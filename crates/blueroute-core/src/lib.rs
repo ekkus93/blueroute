@@ -23,6 +23,7 @@ mod topology;
 mod topology_connect;
 mod topology_executor;
 mod topology_loss;
+mod topology_operator;
 mod topology_plan;
 mod topology_policy;
 mod topology_rebuild;
@@ -68,6 +69,9 @@ pub use topology_connect::{
 };
 pub use topology_executor::{NapExecutionReport, NapTopologyOperator, execute_nap_plan};
 pub use topology_loss::HubLossTracker;
+pub use topology_operator::{
+    LocalNapOperator, MIN_AGREEMENT_PERSISTENCE_MS, OperatorDecision, OperatorTick, RELEASE_WAIT_MS,
+};
 pub use topology_plan::{NapLink, NapPlanDiff, NapPlanStep, diff_nap_topology};
 pub use topology_policy::{
     CandidateLink, NapAssignment, NapSelection, TopologyCandidate, TopologyPolicyInputs,
