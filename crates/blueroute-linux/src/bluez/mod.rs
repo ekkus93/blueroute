@@ -30,6 +30,8 @@ const BLUEZ_OBJECT_PREFIX: &str = "/org/bluez/";
 const ADAPTER_INTERFACE: &str = "org.bluez.Adapter1";
 
 const DEVICE_INTERFACE: &str = "org.bluez.Device1";
+const NETWORK_SERVER_INTERFACE: &str = "org.bluez.NetworkServer1";
+const LE_ADVERTISING_MANAGER_INTERFACE: &str = "org.bluez.LEAdvertisingManager1";
 
 const AGENT_MANAGER_INTERFACE: &str = "org.bluez.AgentManager1";
 
@@ -464,7 +466,13 @@ fn adapters_from_managed_objects(
             })
             .and_then(owned_value_to_bool)?;
         let handle = AdapterHandle::new(path.as_str())?;
-        adapters.push(BluetoothAdapter { handle, powered });
+        let offers = |interface: &str| interfaces.keys().any(|name| name.as_str() == interface);
+        adapters.push(BluetoothAdapter {
+            handle,
+            powered,
+            network_server: offers(NETWORK_SERVER_INTERFACE),
+            le_advertising: offers(LE_ADVERTISING_MANAGER_INTERFACE),
+        });
     }
     adapters.sort_by(|left, right| left.handle.cmp(&right.handle));
     Ok(adapters)
@@ -796,6 +804,8 @@ mod tests {
         BluetoothAdapter {
             handle: AdapterHandle::new(path).unwrap(),
             powered,
+            network_server: true,
+            le_advertising: true,
         }
     }
 
@@ -1003,5 +1013,34 @@ mod tests {
     fn unchanged_snapshot_produces_no_events() {
         let snapshot = vec![adapter("/org/bluez/hci0", true)];
         assert!(diff_adapter_snapshots(&snapshot, &snapshot).is_empty());
+    }
+
+    /// P13-004: what each adapter offers is read from its own object, not from any adapter.
+    #[test]
+    fn adapters_record_their_own_nap_server_and_le_advertising() {
+        let mut objects = ManagedObjects::new();
+        let mut add_adapter = |path: &str, extra: &[&str]| {
+            let mut interfaces = HashMap::new();
+            interfaces.insert(
+                OwnedInterfaceName::try_from(ADAPTER_INTERFACE).unwrap(),
+                HashMap::from([(POWERED_PROPERTY.to_owned(), OwnedValue::from(true))]),
+            );
+            for name in extra {
+                interfaces.insert(OwnedInterfaceName::try_from(*name).unwrap(), HashMap::new());
+            }
+            objects.insert(OwnedObjectPath::try_from(path).unwrap(), interfaces);
+        };
+        add_adapter("/org/bluez/hci1", &[NETWORK_SERVER_INTERFACE]);
+        add_adapter(
+            "/org/bluez/hci0",
+            &[NETWORK_SERVER_INTERFACE, LE_ADVERTISING_MANAGER_INTERFACE],
+        );
+        let adapters = adapters_from_managed_objects(&objects).unwrap();
+        assert_eq!(adapters.len(), 2);
+        assert_eq!(adapters[0].handle.as_str(), "/org/bluez/hci0");
+        assert!(adapters[0].network_server && adapters[0].le_advertising);
+        assert_eq!(adapters[1].handle.as_str(), "/org/bluez/hci1");
+        assert!(adapters[1].network_server && !adapters[1].le_advertising);
+        assert!(adapters[0].can_host() && !adapters[1].can_host());
     }
 }

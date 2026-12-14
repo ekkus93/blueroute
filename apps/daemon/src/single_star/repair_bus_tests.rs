@@ -76,6 +76,7 @@ impl ObjectManager {
                     "org.bluez.Adapter1".to_owned(),
                     HashMap::from([("Powered".to_owned(), powered)]),
                 ),
+                ("org.bluez.NetworkServer1".to_owned(), HashMap::new()),
                 ("org.bluez.LEAdvertisingManager1".to_owned(), HashMap::new()),
             ]),
         )])

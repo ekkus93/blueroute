@@ -2131,17 +2131,11 @@ fn local_star_address(
     })
 }
 
+/// The adapter a host starts on or moves to (P13-004, `select_hosting_adapter`).
 async fn select_powered_adapter(
     bluez: &BluezBackend,
 ) -> Result<blueroute_linux::AdapterHandle, CoreError> {
-    let adapters = bluez.adapters().await?;
-    if let Some(adapter) = adapters.into_iter().find(|adapter| adapter.powered) {
-        return Ok(adapter.handle);
-    }
-    Err(CoreError::new(
-        ErrorKind::AdapterDisabled,
-        "no powered Bluetooth adapter is available to host a BlueRoute NAP",
-    ))
+    blueroute_linux::select_hosting_adapter(&bluez.adapters().await?)
 }
 
 async fn select_powered_discovery_adapter(

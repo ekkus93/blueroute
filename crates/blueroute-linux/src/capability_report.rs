@@ -5,16 +5,13 @@ use std::process::Command;
 use blueroute_core::{
     CapabilitySource, CoreError, DaemonConfig, NetworkBackend, NodeCapabilities, Sourced,
 };
-use zbus::fdo::ObjectManagerProxy;
 
 use crate::{
-    BackendFuture, BluetoothBackend, BluezBackend, CapabilityProbe, NetworkManagerBackend,
-    RuntimeCapabilities,
+    BackendFuture, BluetoothAdapter, BluetoothBackend, BluezBackend, CapabilityProbe,
+    NetworkManagerBackend, RuntimeCapabilities,
 };
 
 const BLUEZ_SERVICE: &str = "org.bluez";
-const BLUEZ_ROOT_PATH: &str = "/";
-const NETWORK_SERVER_INTERFACE: &str = "org.bluez.NetworkServer1";
 const BNEP_MODULE_PATH: &str = "/sys/module/bnep";
 const BLUETOOTH_SYSFS_PATH: &str = "/sys/class/bluetooth";
 const IPV4_FORWARD_PATH: &str = "/proc/sys/net/ipv4/ip_forward";
@@ -126,6 +123,7 @@ impl SystemCapabilityProbe {
         };
         let bluez_available = bluez.is_some();
 
+        let mut adapters_known = bluez.is_some();
         let adapters = if let Some(backend) = &bluez {
             match backend.adapters().await {
                 Ok(adapters) => adapters,
@@ -135,6 +133,7 @@ impl SystemCapabilityProbe {
                         component: "bluetooth".into(),
                         message: format!("Bluetooth adapters could not be enumerated: {error}"),
                     });
+                    adapters_known = false;
                     Vec::new()
                 }
             }
@@ -169,20 +168,24 @@ impl SystemCapabilityProbe {
             });
         }
 
-        let nap_available = match &bluez {
-            Some(backend) => match has_bluez_interface(backend, NETWORK_SERVER_INTERFACE).await {
-                Ok(value) => Some(value && bnep_available && powered_adapter),
-                Err(error) => {
-                    diagnostics.push(CapabilityDiagnostic {
-                        level: CapabilityDiagnosticLevel::Warning,
-                        component: "nap".into(),
-                        message: format!("NAP capability could not be determined from BlueZ managed objects: {error}"),
-                    });
-                    None
-                }
-            },
-            None => Some(false),
-        };
+        // Hosting is judged per adapter, from the adapters BlueZ lists now (P13-004): one adapter
+        // must be powered and offer both the NAP server and LE advertising. Each probe reads the
+        // list again, so the capability follows an adapter that goes, returns or is replaced.
+        let nap_available =
+            hosting_capability(bluez_available, adapters_known, bnep_available, &adapters);
+        if nap_available == Some(false)
+            && powered_adapter
+            && bnep_available
+            && !adapters.iter().any(BluetoothAdapter::can_host)
+        {
+            diagnostics.push(CapabilityDiagnostic {
+                level: CapabilityDiagnosticLevel::Info,
+                component: "nap".into(),
+                message:
+                    "no powered Bluetooth adapter offers both BlueZ's NAP server and LE advertising"
+                        .into(),
+            });
+        }
         if nap_available == Some(false) && bluez_available && powered_adapter {
             diagnostics.push(CapabilityDiagnostic {
                 level: CapabilityDiagnosticLevel::Info,
@@ -360,31 +363,21 @@ impl CapabilityProbe for SystemCapabilityProbe {
     }
 }
 
-async fn has_bluez_interface(
-    backend: &BluezBackend,
-    interface_name: &str,
-) -> Result<bool, CoreError> {
-    let proxy = ObjectManagerProxy::new(&backend.connection, BLUEZ_SERVICE, BLUEZ_ROOT_PATH)
-        .await
-        .map_err(|error| {
-            CoreError::with_diagnostic(
-                blueroute_core::ErrorKind::BluezUnavailable,
-                "failed to inspect BlueZ managed objects for capability reporting",
-                error.to_string(),
-            )
-        })?;
-    let objects = proxy.get_managed_objects().await.map_err(|error| {
-        CoreError::with_diagnostic(
-            blueroute_core::ErrorKind::BluezUnavailable,
-            "failed to enumerate BlueZ managed objects for capability reporting",
-            error.to_string(),
-        )
-    })?;
-    Ok(objects.values().any(|interfaces| {
-        interfaces
-            .keys()
-            .any(|interface| interface.as_str() == interface_name)
-    }))
+/// The `nap` capability: `None` when the adapters could not be read, otherwise whether one
+/// adapter can host now (`BluetoothAdapter::can_host`) with BNEP present.
+fn hosting_capability(
+    bluez_available: bool,
+    adapters_known: bool,
+    bnep_available: bool,
+    adapters: &[BluetoothAdapter],
+) -> Option<bool> {
+    if !bluez_available {
+        return Some(false);
+    }
+    if !adapters_known {
+        return None;
+    }
+    Some(bnep_available && adapters.iter().any(BluetoothAdapter::can_host))
 }
 
 fn controller_report(handle: &str, powered: bool) -> BluetoothControllerReport {
@@ -557,5 +550,44 @@ mod tests {
         assert_eq!(report.handle, "/org/bluez/hci999999");
         assert!(report.address.is_none());
         assert!(report.driver.is_none());
+    }
+
+    fn adapter(path: &str, powered: bool, network_server: bool, le: bool) -> BluetoothAdapter {
+        BluetoothAdapter {
+            handle: crate::AdapterHandle::new(path).unwrap(),
+            powered,
+            network_server,
+            le_advertising: le,
+        }
+    }
+
+    /// P13-004: the hosting capability is judged per adapter and follows the adapters present.
+    #[test]
+    fn hosting_capability_follows_the_adapter_that_can_host() {
+        let able = adapter("/org/bluez/hci1", true, true, true);
+        // Powered, but this adapter alone offers no LE advertising: not a host.
+        let no_le = adapter("/org/bluez/hci0", true, true, false);
+        // Another adapter's NAP server and a third one's advertising do not add up to a host.
+        let no_nap = adapter("/org/bluez/hci2", true, false, true);
+        assert_eq!(
+            hosting_capability(true, true, true, &[no_le.clone(), no_nap.clone()]),
+            Some(false)
+        );
+        // The adapter that can host arrives: hosting is possible; it goes again: it is not.
+        assert_eq!(
+            hosting_capability(true, true, true, &[no_le.clone(), able.clone()]),
+            Some(true)
+        );
+        assert_eq!(hosting_capability(true, true, true, &[no_le]), Some(false));
+        // Unpowered, or without BNEP, it cannot host either.
+        let off = adapter("/org/bluez/hci1", false, true, true);
+        assert_eq!(hosting_capability(true, true, true, &[off]), Some(false));
+        assert_eq!(
+            hosting_capability(true, true, false, std::slice::from_ref(&able)),
+            Some(false)
+        );
+        // Unreadable adapters are unknown, not "cannot host"; no BlueZ at all cannot host.
+        assert_eq!(hosting_capability(true, false, true, &[]), None);
+        assert_eq!(hosting_capability(false, false, true, &[able]), Some(false));
     }
 }

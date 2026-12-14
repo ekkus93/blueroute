@@ -2921,8 +2921,8 @@ current network again after it (`6151bd1`). Rig: adapter repair at `8512c66`
   [join evidence 2026-12-11](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md).)
 - [x] adapter disappearance/reappearance. (2026-12-11, simulated by unbinding the USB driver: the
   client reconnects by itself; the host re-registers its NAP and advertisement, RIG-26.)
-- [ ] multiple adapters if present.
-- [ ] capability refresh if active adapter changes.
+- [x] multiple adapters if present. (2026-12-14, software only: see the note below.)
+- [x] capability refresh if active adapter changes.
   (2026-12-12 closeout review: if the adapter's object path disappears, e.g. hci0 replaced by
   hci1, the running host repair stops at the old advertisement or NAP check before choosing an
   adapter and repeats that every pass, so it never moves to the new adapter. Return on the same path
@@ -2937,6 +2937,22 @@ current network again after it (`6151bd1`). Rig: adapter repair at `8512c66`
   `a_nap_on_a_removed_adapter_is_forgotten_without_asking_bluez`; each fails without its change.
   Still open: a real adapter change to a second adapter on the rig, and the capability refresh
   itself.
+  *(2026-12-14: the capability refresh is done in software; see below.)*
+
+**Multiple adapters and capability refresh (software, 2026-12-14):** each `BluetoothAdapter` now
+records whether BlueZ offers `NetworkServer1` and `LEAdvertisingManager1` on that adapter's own
+object (both are listed on the adapter on this machine and on the rig). A host starts on, or moves
+to, the first adapter by object path that is powered and offers both (`select_hosting_adapter`);
+a powered adapter missing either is passed over, and none able to host fails as
+`CapabilityUnavailable`, distinct from `AdapterDisabled`. The `nap` capability is judged the same
+way per adapter (`hosting_capability`) instead of from any BlueZ object, is read again on every
+probe (each 15 s tick and each adapter appear, remove or property signal), and is unknown when the
+adapters cannot be read. A joined client already searches every powered adapter. Tests:
+`the_hosting_adapter_is_the_first_that_can_host`,
+`adapters_record_their_own_nap_server_and_le_advertising`,
+`hosting_capability_follows_the_adapter_that_can_host`. **Not hardware tested:** no machine with
+two adapters has been used, so moving between two real adapters stays open (P16-006); one
+adapter's result says nothing about others.
 
 **C-01 rig check (2026-12-12, `8512c66`)** ([record](BR-RIG-EVIDENCE-2026-12-12.md#c-01-advertisement-repair-after-the-adapter-goes-away-br-03-test-4-ccr-qualify-02-passed)): after the host's adapter was unbound
 and rebound, the running host repaired its NAP and advertisement in about 2 s without a restart,

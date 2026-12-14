@@ -116,7 +116,7 @@ use std::net::IpAddr;
 use std::pin::Pin;
 use std::time::SystemTime;
 
-use blueroute_core::{CoreError, IpPrefix, NetworkBackend, NetworkId, NodeCapabilities};
+use blueroute_core::{CoreError, ErrorKind, IpPrefix, NetworkBackend, NetworkId, NodeCapabilities};
 
 /// Boxed future used by Linux adapter traits without requiring an async-trait dependency.
 pub type BackendFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, CoreError>> + Send + 'a>>;
@@ -155,6 +155,40 @@ opaque_handle!(NetworkDeviceHandle);
 pub struct BluetoothAdapter {
     pub handle: AdapterHandle,
     pub powered: bool,
+    /// BlueZ offers its NAP server on this adapter (`org.bluez.NetworkServer1`).
+    pub network_server: bool,
+    /// This adapter can register LE advertisements (`org.bluez.LEAdvertisingManager1`).
+    pub le_advertising: bool,
+}
+
+impl BluetoothAdapter {
+    /// Whether a BlueRoute host can run on this adapter now: powered, with the NAP server its
+    /// clients connect to and the LE advertising that lets them find the network (P13-004).
+    pub fn can_host(&self) -> bool {
+        self.powered && self.network_server && self.le_advertising
+    }
+}
+
+/// The adapter a new or moved host uses (P13-004): the first adapter, in object-path order, that
+/// can host now. A powered adapter without the NAP server or LE advertising is passed over, so a
+/// second adapter that has both is used instead of failing on the first.
+pub fn select_hosting_adapter(adapters: &[BluetoothAdapter]) -> Result<AdapterHandle, CoreError> {
+    let mut sorted: Vec<&BluetoothAdapter> = adapters.iter().collect();
+    sorted.sort_by(|left, right| left.handle.cmp(&right.handle));
+    if let Some(adapter) = sorted.iter().find(|adapter| adapter.can_host()) {
+        return Ok(adapter.handle.clone());
+    }
+    if sorted.iter().any(|adapter| adapter.powered) {
+        return Err(CoreError::new(
+            ErrorKind::CapabilityUnavailable,
+            "no powered Bluetooth adapter offers both BlueZ's NAP server and LE advertising, \
+             which a BlueRoute host needs",
+        ));
+    }
+    Err(CoreError::new(
+        ErrorKind::AdapterDisabled,
+        "no powered Bluetooth adapter is available to host a BlueRoute NAP",
+    ))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -511,6 +545,8 @@ mod tests {
                 Ok(vec![BluetoothAdapter {
                     handle: AdapterHandle::new("fake0")?,
                     powered: true,
+                    network_server: true,
+                    le_advertising: true,
                 }])
             })
         }
@@ -714,5 +750,51 @@ mod tests {
             capabilities.network_backend,
             Some(NetworkBackend::SystemdNetworkd)
         );
+    }
+
+    fn adapter(
+        path: &str,
+        powered: bool,
+        network_server: bool,
+        le: bool,
+    ) -> super::BluetoothAdapter {
+        super::BluetoothAdapter {
+            handle: super::AdapterHandle::new(path).unwrap(),
+            powered,
+            network_server,
+            le_advertising: le,
+        }
+    }
+
+    /// P13-004: a host uses the first adapter, by object path, that can host; a powered adapter
+    /// missing the NAP server or LE advertising is passed over.
+    #[test]
+    fn the_hosting_adapter_is_the_first_that_can_host() {
+        let pick = |adapters: &[super::BluetoothAdapter]| {
+            super::select_hosting_adapter(adapters).map(|handle| handle.as_str().to_owned())
+        };
+        let hci0 = adapter("/org/bluez/hci0", true, true, true);
+        let hci1 = adapter("/org/bluez/hci1", true, true, true);
+        // Listed out of order: still the lowest path.
+        assert_eq!(pick(&[hci1.clone(), hci0]).unwrap(), "/org/bluez/hci0");
+        // hci0 lacks LE advertising, or the NAP server, or power: hci1 is used.
+        for hci0 in [
+            adapter("/org/bluez/hci0", true, true, false),
+            adapter("/org/bluez/hci0", true, false, true),
+            adapter("/org/bluez/hci0", false, true, true),
+        ] {
+            assert_eq!(pick(&[hci0, hci1.clone()]).unwrap(), "/org/bluez/hci1");
+        }
+        // Powered adapters, none able to host: a missing capability, not a disabled adapter.
+        let refused = pick(&[
+            adapter("/org/bluez/hci0", true, true, false),
+            adapter("/org/bluez/hci1", true, false, true),
+        ])
+        .unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::CapabilityUnavailable);
+        // Nothing powered, or nothing at all.
+        let off = pick(&[adapter("/org/bluez/hci0", false, true, true)]).unwrap_err();
+        assert_eq!(off.kind(), ErrorKind::AdapterDisabled);
+        assert_eq!(pick(&[]).unwrap_err().kind(), ErrorKind::AdapterDisabled);
     }
 }
