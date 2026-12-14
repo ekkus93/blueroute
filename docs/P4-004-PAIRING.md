@@ -1,5 +1,7 @@
 # P4-004 BlueZ Pairing and Trust
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 BlueRoute performs pairing directly through `org.bluez.Device1.Pair` and changes BlueZ trust through the `org.bluez.Device1.Trusted` property. Production code does not invoke or parse `bluetoothctl`.
 
 BlueZ pairing-agent management is performed through `org.bluez.AgentManager1` at `/org/bluez`; `/` remains reserved for BlueZ's `org.freedesktop.DBus.ObjectManager`.
@@ -35,7 +37,7 @@ The acceptor temporarily registers BlueRoute as the BlueZ default `NoInputNoOutp
 Then, while that window is open, run the initiator from the other Linux node. The probe discovers a peer by exact BlueZ object path or exact display name, invokes the Rust pairing adapter, explicitly sets trust, and verifies the refreshed `Device1` state:
 
 ```bash
-cargo run -p blueroute-linux --example bluez_pair_probe --locked -- debiancb1
+cargo run -p blueroute-linux --example bluez_pair_probe --locked -- test-node-1
 ```
 
 `RequestDefaultAgent` may require additional system policy authorization on some Linux distributions. BlueRoute reports that as a typed capability/authentication failure rather than falling back to a graphical agent or `bluetoothctl`.

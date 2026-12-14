@@ -1,10 +1,12 @@
 # P4-007 Hardware NetworkManager Evidence — 2026-09-01
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 This record captures physical-host acceptance of the P4-007 NetworkManager backend.
 
 ## Environment
 
-- Host: `debiancb1`.
+- Host: `test-node-1`.
 - OS: Debian GNU/Linux 13 (trixie).
 - Kernel: `6.12.86+deb13-amd64`.
 - BlueZ: `5.82`.
@@ -54,7 +56,7 @@ The live kernel inspection during the hold window independently showed that Netw
 
 ```text
 7: br-blue-nm: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 ... state DOWN ...
-    link/ether ce:99:df:04:84:28 brd ff:ff:ff:ff:ff:ff
+    link/ether MAC-3 brd ff:ff:ff:ff:ff:ff
     inet 10.254.89.1/30 brd 10.254.89.3 scope global noprefixroute br-blue-nm
        valid_lft forever preferred_lft forever
 ```

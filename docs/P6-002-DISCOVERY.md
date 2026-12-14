@@ -1,5 +1,7 @@
 # P6-002 — Discoverable BlueRoute network identity
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 ## Scope
 
 P6-002 makes one hosted single-star BlueRoute network discoverable by a second compatible Linux node without requiring a manually entered Bluetooth MAC address.
@@ -91,4 +93,4 @@ Consequently:
 
 Deterministic tests cover payload round-trip, malformed/unknown advertisement rejection, independence from Bluetooth names, remembered-network precedence, and authorized daemon dispatch.
 
-Physical acceptance passed on 2026-09-02. `debiancb1` created and advertised network `4bc4e5b829838b47c985ec66881306fa`; the production `network_discovery_probe` on `arisu` discovered that exact logical `NetworkId` during its bounded scan without being given a Bluetooth MAC address. The complete transcript and acceptance boundary are recorded in `docs/P6-002-HARDWARE-EVIDENCE-2026-09-02.md`.
+Physical acceptance passed on 2026-09-02. `test-node-1` created and advertised network `4bc4e5b829838b47c985ec66881306fa`; the production `network_discovery_probe` on `test-node-2` discovered that exact logical `NetworkId` during its bounded scan without being given a Bluetooth MAC address. The complete transcript and acceptance boundary are recorded in `docs/P6-002-HARDWARE-EVIDENCE-2026-09-02.md`.

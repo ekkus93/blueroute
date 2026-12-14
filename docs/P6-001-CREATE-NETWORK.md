@@ -1,5 +1,7 @@
 # P6-001 — Create-network lifecycle
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 ## Scope
 
 P6-001 is the first operation in the single-star BlueRoute LAN product slice. `CreateNetwork` turns a logical BlueRoute network into one locally hosted PAN star on a NAP-capable Linux node.
@@ -98,6 +100,6 @@ The real-broker authorization integration test verifies that an unauthorized cre
 
 Deterministic CI proves ordering, capability rejection, no durable commit after runtime failure, duplicate-create rejection, deterministic bridge/subnet derivation, D-Bus dispatch, and PolicyKit ordering.
 
-Physical acceptance is recorded in `docs/P6-001-HARDWARE-EVIDENCE-2026-09-01.md`. On `debiancb1`, the production `CreateNetwork` path persisted network `26ed3f29d622ae9c5c68635f4d548bbe`, created `brb-26ed3f29` with `10.201.41.1/24`, registered the NAP, and accepted the real `arisu` PANU so server interface `enxf4d10870b786` became a kernel member of that exact bridge.
+Physical acceptance is recorded in `docs/P6-001-HARDWARE-EVIDENCE-2026-09-01.md`. On `test-node-1`, the production `CreateNetwork` path persisted network `26ed3f29d622ae9c5c68635f4d548bbe`, created `brb-26ed3f29` with `10.201.41.1/24`, registered the NAP, and accepted the real `test-node-2` PANU so server interface `enxMAC-1` became a kernel member of that exact bridge.
 
 P6-001 is complete. Discovery, approval, join orchestration, automatic client addressing, leave, reconciliation, and reconnect remain later P6 tasks.

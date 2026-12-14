@@ -1,5 +1,7 @@
 # BlueRoute TODO
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 **Project:** BlueRoute  
 **Repository:** `ekkus93/blueroute`  
 **Companion specification:** `docs/SPEC.md`  
@@ -84,7 +86,7 @@ authority for those (RLC-01/02).
 | P3-005 | `[x]` | Persistent-secret policy, redacting secret wrapper, and restrictive Linux secret storage are implemented with permission/redaction tests. |
 | P4-001 | `[x]` | Backend-neutral adapter boundaries and fake-backend tests are implemented and green in CI. |
 | P4-002 | `[x]` | Direct system-D-Bus BlueZ service/adapter discovery, Powered-state mapping, and adapter-change subscriptions are implemented and green in locked CI; physical-controller validation remains in P1. |
-| P4-003 | `[x]` | BlueZ discovery lifecycle, Device1 mapping, peer events, and real nearby-Linux-node hardware acceptance are complete; `debiancb1` was observed through the Rust adapter. |
+| P4-003 | `[x]` | BlueZ discovery lifecycle, Device1 mapping, peer events, and real nearby-Linux-node hardware acceptance are complete; `test-node-1` was observed through the Rust adapter. |
 | P4-004 | `[x]` | BlueZ pairing/trust, Rust-controlled Agent1 callbacks, typed rejection/timeout handling, and real two-node Rust-controlled hardware acceptance are complete. |
 | P4-005 | `[x]` | BlueZ Network1 PANU connect/interface mapping (including udev rename reconciliation), bounded connect timeout/cancellation, loss observation, idempotent disconnect, and real two-node PANU data-plane hardware acceptance are complete. |
 | P4-006 | `[x]` | BlueZ NetworkServer1 NAP registration, client attach/detach observation, ownership-aware idempotent cleanup, typed capability failures, and real two-node Rust NAP/PANU data-plane hardware acceptance are complete. |
@@ -101,8 +103,8 @@ authority for those (RLC-01/02).
 | P5-006 | `[x]` | System-level systemd service packaging, D-Bus name ownership, bounded restart policy, journald integration, boot activation, and GUI-logout independence are proven on Debian 13 hardware. |
 | P5-007 | `[x]` | Least-privilege D-Bus/PolicyKit authorization is implemented and live Debian acceptance proves unprivileged read-only inspection plus fail-closed unauthorized mutation denial. |
 | P6-001 | `[x]` | CreateNetwork establishes durable member state, a deterministic BlueRoute-owned NetworkManager bridge/address, a live BlueZ NAP, and real PANU attachment on physical hardware. **Code review (2026-11-13):** CR-F4: hosting checks the latest capability observation (`6025bbf`); adapter-reset hardware acceptance stays open. |
-| P6-002 | `[x]` | Hosted networks advertise the full logical `NetworkId` through BlueZ LE manufacturer data; `arisu` discovered the exact `debiancb1` network without manual MAC entry, with discovery metadata explicitly non-authoritative for security. |
-| P6-003 | `[x]` | Explicit BlueRoute peer approval/revocation is PolicyKit-gated and durable; live acceptance persisted `arisu` as trusted but non-member, proved idempotent reapproval, and removed the approval without disturbing network state. |
+| P6-002 | `[x]` | Hosted networks advertise the full logical `NetworkId` through BlueZ LE manufacturer data; `test-node-2` discovered the exact `test-node-1` network without manual MAC entry, with discovery metadata explicitly non-authoritative for security. |
+| P6-003 | `[x]` | Explicit BlueRoute peer approval/revocation is PolicyKit-gated and durable; live acceptance persisted `test-node-2` as trusted but non-member, proved idempotent reapproval, and removed the approval without disturbing network state. |
 | P6-004 | `[-]` | **IN PROGRESS**: transaction coordinator, rollback and PolicyKit authorization are merged. Production join preflight intentionally fails closed pending P7 authenticated control sessions, PANU/control wiring, and physical end-to-end acceptance. **Code review (2026-11-13):** Superseded summary: production wiring is implemented in software behind the closed `experimental-join` gate; no hardware join yet. |
 | P6-005 | `[x]` | **COMPLETE** in `master` at `c2db781`. Deterministic RFC1918 subnet, live conflict detection, NAP/PANU addresses, cleanup and two real NetworkManager apply/remove cycles; see `docs/P6-005-HARDWARE-EVIDENCE-2026-09-02.md`. |
 | P6-006 | `[-]` | **SOFTWARE COMPLETE / HARDWARE DEFERRED:** Existing PR #41 acceptance tooling (host/client probes, kernel-address helper, standard socket transfer tests and runbook) was reconciled directly onto `master` at `eca4a3bed8d29d484f8ac35b46601580fbe3cea6` ([CI 38688388357](https://github.com/ekkus93/blueroute/actions/runs/38688388357) passed). Mock TCP/UDP tests passed [CI 38689429987](https://github.com/ekkus93/blueroute/actions/runs/38689429987), localhost socket tests [CI 38689620724](https://github.com/ekkus93/blueroute/actions/runs/38689620724), and adversarial UDP source-isolation checks [CI 38690957388](https://github.com/ekkus93/blueroute/actions/runs/38690957388). [PR #41](https://github.com/ekkus93/blueroute/pull/41) remains open but stale and conflicting; its software changes are on master, with later fixes not present on the PR branch. Physical ping/SSH/TCP/UDP/DNS/cleanup and Wi-Fi isolation remain deferred; production JoinNetwork stays fail-closed. |
@@ -580,7 +582,7 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 **Acceptance**
 
 - Nearby compatible Linux test nodes appear through Rust adapter.
-- Hardware acceptance is recorded in `docs/P4-003-HARDWARE-EVIDENCE-2026-08-29.md`; the known Linux node `debiancb1` appeared through the Rust adapter.
+- Hardware acceptance is recorded in `docs/P4-003-HARDWARE-EVIDENCE-2026-08-29.md`; the known Linux node `test-node-1` appeared through the Rust adapter.
 
 ## P4-004 — Implement pairing/trust adapter
 
@@ -592,7 +594,7 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 **Acceptance**
 
 - Two test nodes complete pairing through Rust-controlled flow.
-- Hardware acceptance is recorded in `docs/P4-004-HARDWARE-EVIDENCE-2026-08-30.md`; `arisu` paired with `debiancb1` through the Rust-controlled acceptor/initiator flow, and the initiator verified `paired=true` and `trusted=true`.
+- Hardware acceptance is recorded in `docs/P4-004-HARDWARE-EVIDENCE-2026-08-30.md`; `test-node-2` paired with `test-node-1` through the Rust-controlled acceptor/initiator flow, and the initiator verified `paired=true` and `trusted=true`.
 
 ## P4-005 — Implement PANU connection adapter
 
@@ -604,7 +606,7 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 **Acceptance**
 
 - Hardware integration path creates a working PANU data plane on supported test hardware.
-- Hardware acceptance is recorded in `docs/P4-005-HARDWARE-EVIDENCE-2026-08-30.md`; `arisu` established a Rust-controlled PANU link to `debiancb1` and carried IPv4/ICMP traffic over BNEP with 0% packet loss.
+- Hardware acceptance is recorded in `docs/P4-005-HARDWARE-EVIDENCE-2026-08-30.md`; `test-node-2` established a Rust-controlled PANU link to `test-node-1` and carried IPv4/ICMP traffic over BNEP with 0% packet loss.
 - Implementation/design notes and the hardware probe are documented in `docs/P4-005-PANU.md`.
 
 ## P4-006 — Implement NAP lifecycle adapter
@@ -618,7 +620,7 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 **Acceptance**
 
 - Rust path replaces manual P1 setup for a supported NAP/PANU pair.
-- Hardware acceptance is recorded in `docs/P4-006-HARDWARE-EVIDENCE-2026-08-31.md`; the Rust NAP on `debiancb1` accepted the Rust PANU from `arisu`, observed attach/detach, carried IPv4/ICMP traffic over BNEP with 0% packet loss, and completed repeated idempotent NAP teardown.
+- Hardware acceptance is recorded in `docs/P4-006-HARDWARE-EVIDENCE-2026-08-31.md`; the Rust NAP on `test-node-1` accepted the Rust PANU from `test-node-2`, observed attach/detach, carried IPv4/ICMP traffic over BNEP with 0% packet loss, and completed repeated idempotent NAP teardown.
 - Implementation/design notes and the hardware probe are documented in `docs/P4-006-NAP.md`.
 
 ## P4-007 — Implement NetworkManager backend
@@ -631,7 +633,7 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 **Acceptance**
 
 - No production operation parses `nmcli` output.
-- Hardware acceptance is recorded in `docs/P4-007-HARDWARE-EVIDENCE-2026-09-01.md`; the Rust NetworkManager backend on `debiancb1` enumerated live state, observed bridge/profile events, applied `10.254.89.1/30`, rejected cross-owner takeover without leaking state, completed repeated idempotent cleanup, and preserved all 15 baseline foreign NetworkManager profiles.
+- Hardware acceptance is recorded in `docs/P4-007-HARDWARE-EVIDENCE-2026-09-01.md`; the Rust NetworkManager backend on `test-node-1` enumerated live state, observed bridge/profile events, applied `10.254.89.1/30`, rejected cross-owner takeover without leaking state, completed repeated idempotent cleanup, and preserved all 15 baseline foreign NetworkManager profiles.
 - Implementation/design notes and the hardware probe are documented in `docs/P4-007-NETWORKMANAGER.md`.
 
 ## P4-008 — Implement route adapter
@@ -645,7 +647,7 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 
 - Repeated application is idempotent and foreign routes are preserved.
 - Implementation/design notes and the live route probe are documented in `docs/P4-008-ROUTES.md`.
-- Hardware acceptance is recorded in `docs/P4-008-HARDWARE-EVIDENCE-2026-09-01.md`; the Rust NetworkManager backend on `debiancb1` installed and rediscovered `10.254.91.0/24 via 10.254.90.2 dev br-blue-rt` at metric 77 in the live kernel, reconciled a stale metric-177 variant without duplication, rejected cross-owner mutation without leaked state, completed repeated idempotent cleanup, preserved all 15 baseline foreign NetworkManager profiles, and left the pre-existing default route unchanged.
+- Hardware acceptance is recorded in `docs/P4-008-HARDWARE-EVIDENCE-2026-09-01.md`; the Rust NetworkManager backend on `test-node-1` installed and rediscovered `10.254.91.0/24 via 10.254.90.2 dev br-blue-rt` at metric 77 in the live kernel, reconciled a stale metric-177 variant without duplication, rejected cross-owner mutation without leaked state, completed repeated idempotent cleanup, preserved all 15 baseline foreign NetworkManager profiles, and left the pre-existing default route unchanged.
 
 ## P4-009 — Implement forwarding adapter
 
@@ -657,7 +659,7 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 
 - Routed implementation can enable forwarding without coupling to Internet NAT.
 - Implementation/design notes and the live forwarding probe are documented in `docs/P4-009-FORWARDING.md`.
-- Hardware acceptance is recorded in `docs/P4-009-HARDWARE-EVIDENCE-2026-09-01.md`; `debiancb1` completed a live kernel `0 -> 1 -> 0` forwarding lifecycle with a restrictive BlueRoute runtime lease, fresh-backend reconciliation, repeated idempotent release, lease removal, and default-route preservation, while a supplementary `arisu` run proved pre-existing forwarding remains enabled after BlueRoute releases its lease.
+- Hardware acceptance is recorded in `docs/P4-009-HARDWARE-EVIDENCE-2026-09-01.md`; `test-node-1` completed a live kernel `0 -> 1 -> 0` forwarding lifecycle with a restrictive BlueRoute runtime lease, fresh-backend reconciliation, repeated idempotent release, lease removal, and default-route preservation, while a supplementary `test-node-2` run proved pre-existing forwarding remains enabled after BlueRoute releases its lease.
 
 ## P4-010 — Implement system capability report
 
@@ -672,7 +674,7 @@ Do this early. Architecture must be informed by real Bluetooth PAN behavior, but
 **Acceptance**
 
 - Diagnostics explain why a system is fully supported, client-only, degraded, or unsupported.
-- Hardware acceptance is recorded in `docs/P4-010-HARDWARE-EVIDENCE-2026-09-01.md`; `debiancb1` was correctly classified as fully supported from live BlueZ, NetworkManager, controller/driver, PANU/NAP, BNEP, forwarding, peer-ceiling, kernel, and runtime-prerequisite observations.
+- Hardware acceptance is recorded in `docs/P4-010-HARDWARE-EVIDENCE-2026-09-01.md`; `test-node-1` was correctly classified as fully supported from live BlueZ, NetworkManager, controller/driver, PANU/NAP, BNEP, forwarding, peer-ceiling, kernel, and runtime-prerequisite observations.
 - Implementation/design notes and the read-only probe are documented in `docs/P4-010-CAPABILITIES.md`.
 
 ## P4-011 — Define network-backend abstraction tests
@@ -800,7 +802,7 @@ This is the first complete product slice.
 
 - `CreateNetwork` yields stable daemon state on a NAP-capable Linux node.
 - Unsupported NAP capability produces a clear error rather than a model-name special case.
-- Hardware acceptance is recorded in `docs/P6-001-HARDWARE-EVIDENCE-2026-09-01.md`; the production daemon created network `26ed3f29d622ae9c5c68635f4d548bbe`, persisted stable member state, created `brb-26ed3f29` with `10.201.41.1/24`, registered a live NAP, and accepted `arisu` so the server-side Bluetooth interface `enxf4d10870b786` became a kernel member of that exact bridge.
+- Hardware acceptance is recorded in `docs/P6-001-HARDWARE-EVIDENCE-2026-09-01.md`; the production daemon created network `26ed3f29d622ae9c5c68635f4d548bbe`, persisted stable member state, created `brb-26ed3f29` with `10.201.41.1/24`, registered a live NAP, and accepted `test-node-2` so the server-side Bluetooth interface `enxMAC-1` became a kernel member of that exact bridge.
 
 ## P6-002 — Implement discoverable BlueRoute network identity
 
@@ -811,7 +813,7 @@ This is the first complete product slice.
 **Acceptance**
 
 - Second compatible Linux node discovers a candidate network without manual MAC entry.
-- Hardware acceptance is recorded in `docs/P6-002-HARDWARE-EVIDENCE-2026-09-02.md`; `debiancb1` created network `4bc4e5b829838b47c985ec66881306fa` and `arisu` discovered that exact logical `NetworkId` through the production discovery probe without receiving a Bluetooth MAC address.
+- Hardware acceptance is recorded in `docs/P6-002-HARDWARE-EVIDENCE-2026-09-02.md`; `test-node-1` created network `4bc4e5b829838b47c985ec66881306fa` and `test-node-2` discovered that exact logical `NetworkId` through the production discovery probe without receiving a Bluetooth MAC address.
 
 ## P6-003 — Implement join approval/trust workflow
 
@@ -823,7 +825,7 @@ This is the first complete product slice.
 **Acceptance**
 
 - Joining requires intended trust under initial security model.
-- Hardware acceptance is recorded in `docs/P6-003-HARDWARE-EVIDENCE-2026-09-02.md`; the production daemon on `debiancb1` approved `arisu` node `4d5f049ad9b6ea51d782250478fa3ebf` for network `4bc4e5b829838b47c985ec66881306fa` as `member=0, trusted=1`, repeated approval without changing the durable file hash, and then revoked the peer while preserving the network record.
+- Hardware acceptance is recorded in `docs/P6-003-HARDWARE-EVIDENCE-2026-09-02.md`; the production daemon on `test-node-1` approved `test-node-2` node `4d5f049ad9b6ea51d782250478fa3ebf` for network `4bc4e5b829838b47c985ec66881306fa` as `member=0, trusted=1`, repeated approval without changing the durable file hash, and then revoked the peer while preserving the network record.
 
 ## P6-004 — Implement join-network operation
 

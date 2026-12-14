@@ -1,5 +1,7 @@
 # P5-007 Hardware Acceptance — 2026-09-01
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 ## Scope
 
 This record closes the physical Debian acceptance for **P5-007 — Define D-Bus/Polkit authorization policy**. The test validates that ordinary local users can inspect BlueRoute status without elevation, that mutating operations cross the PolicyKit boundary using the original D-Bus caller identity, that an unauthorized local process is denied before mutation dispatch, and that denial does not destabilize the daemon.
@@ -8,7 +10,7 @@ The test does not claim that every future mutation is implemented. At P5-007, th
 
 ## Test system
 
-- Host: `debiancb1`
+- Host: `test-node-1`
 - Distribution: Debian GNU/Linux 13 (trixie)
 - Kernel: `6.12.86+deb13-amd64`
 - BlueZ: `5.82`

@@ -1,24 +1,26 @@
 # P6-001 hardware acceptance evidence — 2026-09-01
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 ## Scope
 
 This record captures the physical two-node acceptance for **P6-001 — Implement create-network operation**. The acceptance objective was to prove the complete production path from the daemon API through durable membership, NetworkManager-owned bridge/address creation, BlueZ NAP registration, and a real PANU attachment into the exact daemon-created bridge.
 
 ## Test topology
 
-- NAP/server: `debiancb1`.
-- PANU/client: `arisu`.
+- NAP/server: `test-node-1`.
+- PANU/client: `test-node-2`.
 - Candidate branch: `P6-001_create_network`.
 - Hardware-tested candidate before evidence-only closeout commits: `c16c5273bf56b5cb99d047f1bf724b4d1820dc36`.
 - Server BlueZ adapter: `/org/bluez/hci0`, Linux driver `btusb`.
-- Server Bluetooth address observed by the PANU peer path: `F4:D1:08:70:B7:86`.
-- Client Bluetooth controller identity from prior accepted PANU evidence: `E8:FB:1C:25:E4:C2` (`arisu`).
+- Server Bluetooth address observed by the PANU peer path: `MAC-1`.
+- Client Bluetooth controller identity from prior accepted PANU evidence: `MAC-2` (`test-node-2`).
 - Server baseline: Debian GNU/Linux 13, kernel `6.12.86+deb13-amd64`, BlueZ `5.82`, NetworkManager `1.52.1`, systemd `257`.
-- The PANU client is the same `arisu` hardware path already accepted in P4-005/P4-006; this P6-001 record uses it only to prove the daemon-created NAP attaches a real BNEP port to the exact generated bridge.
+- The PANU client is the same `test-node-2` hardware path already accepted in P4-005/P4-006; this P6-001 record uses it only to prove the daemon-created NAP attaches a real BNEP port to the exact generated bridge.
 
 ## Clean pre-create baseline
 
-Before `CreateNetwork`, `debiancb1` had no durable BlueRoute membership and no `brb-*` interface/profile:
+Before `CreateNetwork`, `test-node-1` had no durable BlueRoute membership and no `brb-*` interface/profile:
 
 ```text
 --- pre-create baseline ---
@@ -72,7 +74,7 @@ The generated network ID deterministically produced bridge `brb-26ed3f29` and ho
 Kernel state:
 
 ```text
-brb-26ed3f29     DOWN           7e:56:20:8e:ec:5d <NO-CARRIER,BROADCAST,MULTICAST,UP>
+brb-26ed3f29     DOWN           MAC-4 <NO-CARRIER,BROADCAST,MULTICAST,UP>
 
 3: brb-26ed3f29: <NO-CARRIER,BROADCAST,MULTICAST,UP> ...
     inet 10.201.41.1/24 brd 10.201.41.255 scope global noprefixroute brb-26ed3f29
@@ -91,36 +93,36 @@ The bridge being `NO-CARRIER` before a PAN client attached was expected.
 
 ## Real PANU attachment into the exact daemon-created bridge
 
-On `arisu`, the existing Rust PANU probe connected to the paired/trusted `debiancb1` peer while the daemon-created NAP remained active:
+On `test-node-2`, the existing Rust PANU probe connected to the paired/trusted `test-node-1` peer while the daemon-created NAP remained active:
 
 ```text
 adapter: /org/bluez/hci0
 discovering for 10 seconds...
-target: /org/bluez/hci0/dev_F4_D1_08_70_B7_86 name=debiancb1 paired=true trusted=true
-PANU connected: interface=enxe8fb1c25e4c2 hold=300s
+target: /org/bluez/hci0/dev_MAC-1 name=test-node-1 paired=true trusted=true
+PANU connected: interface=enxMAC-2 hold=300s
 The BNEP link is up. IP addressing is intentionally outside P4-005; configure test addresses separately if validating the data plane.
 ```
 
-During that same live 300-second PANU hold, `debiancb1` showed the corresponding server-side Bluetooth/BNEP interface `enxf4d10870b786` with `LOWER_UP` and, critically, with `master brb-26ed3f29`:
+During that same live 300-second PANU hold, `test-node-1` showed the corresponding server-side Bluetooth/BNEP interface `enxMAC-1` with `LOWER_UP` and, critically, with `master brb-26ed3f29`:
 
 ```text
-brb-26ed3f29      DOWN     7e:56:20:8e:ec:5d <NO-CARRIER,BROADCAST,MULTICAST,UP>
-enxf4d10870b786   UNKNOWN  f4:d1:08:70:b7:86 <BROADCAST,MULTICAST,UP,LOWER_UP>
+brb-26ed3f29      DOWN     MAC-4 <NO-CARRIER,BROADCAST,MULTICAST,UP>
+enxMAC-1   UNKNOWN  MAC-1 <BROADCAST,MULTICAST,UP,LOWER_UP>
 
-5: enxf4d10870b786: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 master brb-26ed3f29 state listening priority 32 cost 100
+5: enxMAC-1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 master brb-26ed3f29 state listening priority 32 cost 100
 ```
 
 The kernel bridge membership directory independently confirmed the same attachment:
 
 ```text
-/sys/class/net/brb-26ed3f29/brif/enxf4d10870b786
-  -> .../bluetooth/hci0/.../net/enxf4d10870b786/brport
+/sys/class/net/brb-26ed3f29/brif/enxMAC-1
+  -> .../bluetooth/hci0/.../net/enxMAC-1/brport
 ```
 
 and the explicit master scan returned:
 
 ```text
-enxf4d10870b786
+enxMAC-1
 ```
 
 This is direct physical proof that the NAP registered by the production `CreateNetwork` path accepted a real PANU and attached the resulting Bluetooth netdev to the exact NetworkManager bridge created for network `26ed3f29d622ae9c5c68635f4d548bbe`.

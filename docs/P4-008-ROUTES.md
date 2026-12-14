@@ -1,5 +1,7 @@
 # P4-008 — NetworkManager route adapter
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 P4-008 implements BlueRoute-owned route inspection and lifecycle through the existing NetworkManager system D-Bus backend. Production route operations do **not** invoke or parse `nmcli`, `ip route`, or other shell-command output.
 
 ## Scope
@@ -135,6 +137,6 @@ The temporary bridge must be absent, the probe route must be absent, and the pre
 
 ## Acceptance status
 
-P4-008 physical acceptance passed on `debiancb1` on 2026-09-01 using accepted branch revision `c800c08e7e1e8cd3e8bfff4a3e8a8e304137f4c4`. The Rust backend installed `10.254.91.0/24 via 10.254.90.2 dev br-blue-rt` with metric 77 into the live kernel, a fresh backend rediscovered the durable route, cross-owner mutation failed closed, repeated ensure/remove operations were idempotent, all 15 baseline foreign NetworkManager profiles were preserved, and the host's pre-existing default route remained unchanged before, during, and after cleanup.
+P4-008 physical acceptance passed on `test-node-1` on 2026-09-01 using accepted branch revision `c800c08e7e1e8cd3e8bfff4a3e8a8e304137f4c4`. The Rust backend installed `10.254.91.0/24 via 10.254.90.2 dev br-blue-rt` with metric 77 into the live kernel, a fresh backend rediscovered the durable route, cross-owner mutation failed closed, repeated ensure/remove operations were idempotent, all 15 baseline foreign NetworkManager profiles were preserved, and the host's pre-existing default route remained unchanged before, during, and after cleanup.
 
 Full hardware evidence is recorded in `docs/P4-008-HARDWARE-EVIDENCE-2026-09-01.md`.

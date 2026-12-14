@@ -1,8 +1,10 @@
 # P4-010 Hardware Acceptance — System Capability Report
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 **Task:** P4-010 — Implement system capability report  
 **Test date:** 2026-09-01 (local PDT)  
-**Host:** `debiancb1`  
+**Host:** `test-node-1`  
 **Candidate commit:** `90244456658e61d983cd5ca3c8452fb4a49dc4e8`  
 **Probe:** `blueroute-linux/examples/system_capability_probe.rs`
 

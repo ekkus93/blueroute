@@ -1,11 +1,13 @@
 # P4-004 Hardware Pairing Evidence — 2026-08-30
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 This record captures the real-radio two-node acceptance of the P4-004 BlueZ pairing/trust adapter.
 
 ## Test topology
 
-- Receiving Linux test node: `debiancb1`.
-- Initiating Linux test node: `arisu`.
+- Receiving Linux test node: `test-node-1`.
+- Initiating Linux test node: `test-node-2`.
 - BlueRoute revision under test: `master` after `ab6b577f773e650a930d07064adcd8556cb55248` (`fix: use BlueZ AgentManager object path`).
 - Both Rust probes selected `/org/bluez/hci0` as the powered Bluetooth adapter.
 - Receiver probe: `crates/blueroute-linux/examples/bluez_pair_accept.rs`.
@@ -15,7 +17,7 @@ The broader platform/version inventory remains tracked by P1-001; this focused r
 
 ## Receiver-side evidence
 
-On `debiancb1`, the Rust acceptor was started with:
+On `test-node-1`, the Rust acceptor was started with:
 
 ```bash
 cargo run -p blueroute-linux --example bluez_pair_accept --locked
@@ -33,18 +35,18 @@ This validates the receiver-side default-agent registration and temporary incomi
 
 ## Initiator-side evidence
 
-While the `debiancb1` receive window was open, `arisu` ran:
+While the `test-node-1` receive window was open, `test-node-2` ran:
 
 ```bash
-cargo run -p blueroute-linux --example bluez_pair_probe --locked -- debiancb1
+cargo run -p blueroute-linux --example bluez_pair_probe --locked -- test-node-1
 ```
 
-One initial discovery attempt did not observe `debiancb1` within the 10-second discovery window. A subsequent attempt discovered the known Linux test node and reported its pre-pairing state as `paired=false` and `trusted=false`.
+One initial discovery attempt did not observe `test-node-1` within the 10-second discovery window. A subsequent attempt discovered the known Linux test node and reported its pre-pairing state as `paired=false` and `trusted=false`.
 
 The Rust probe then invoked the BlueRoute pairing adapter, explicitly enabled BlueZ trust, refreshed the Device1 state, and completed successfully:
 
 ```text
-target: <BlueZ Device1 path> name=debiancb1 paired=false trusted=false
+target: <BlueZ Device1 path> name=test-node-1 paired=false trusted=false
 pairing complete: paired=true trusted=true
 ```
 

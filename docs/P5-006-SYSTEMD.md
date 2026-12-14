@@ -1,5 +1,7 @@
 # P5-006 — systemd Service
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 P5-006 packages `blueroute-daemon` as a system-level systemd service on the initial Debian 13 baseline. The service is intentionally independent of graphical/user sessions: BlueRoute owns a system D-Bus API and its networking state must remain alive when a desktop user logs out.
 
 ## Installed layout
@@ -129,7 +131,7 @@ Static/CI acceptance verifies the unit syntax, critical systemd policy settings,
 
 ## Hardware acceptance result
 
-P5-006 passed all five live acceptance checks on `debiancb1` running Debian 13, kernel `6.12.86+deb13-amd64`, BlueZ `5.82`, NetworkManager `1.52.1`, and systemd `257 (257.9-1~deb13u1)`.
+P5-006 passed all five live acceptance checks on `test-node-1` running Debian 13, kernel `6.12.86+deb13-amd64`, BlueZ `5.82`, NetworkManager `1.52.1`, and systemd `257 (257.9-1~deb13u1)`.
 
 The forced-crash test changed the daemon PID from `11248` to `11295`, incremented `NRestarts` to `1`, and returned the service to `active`. After reboot, systemd automatically started the enabled service at `20:02:16 PDT` with `MainPID=810`, `NRestarts=0`, and `InvocationID=a6d7da075daa45d98c33122aacccbf08`. A subsequent GUI logout/login left that same PID and InvocationID unchanged with no restart, proving the daemon is independent of the graphical user session.
 

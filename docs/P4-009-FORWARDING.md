@@ -1,5 +1,7 @@
 # P4-009 — IPv4 forwarding adapter
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 P4-009 implements the node-global IPv4 forwarding primitive behind the existing backend-neutral `IpNetworkBackend`. It enables routed BlueRoute topologies to request kernel forwarding without coupling local routing to Internet sharing, NAT, firewall policy, or NetworkManager shared mode.
 
 ## Scope
@@ -164,4 +166,4 @@ The final forwarding value must equal the baseline printed by the probe, the lea
 
 **Complete.** Hardware acceptance is recorded in `P4-009-HARDWARE-EVIDENCE-2026-09-01.md`.
 
-On `debiancb1`, the exact candidate revision performed the live kernel `0 -> 1 -> 0` transition, recorded `baseline=0` in a `0600` root-owned runtime lease, rediscovered the lease through a fresh backend instance, completed repeated idempotent release, removed the lease, and preserved the pre-existing default route. A supplementary `arisu` run started with forwarding already enabled and proved release preserves that pre-existing/foreign state (`1 -> 1`) rather than blindly disabling it.
+On `test-node-1`, the exact candidate revision performed the live kernel `0 -> 1 -> 0` transition, recorded `baseline=0` in a `0600` root-owned runtime lease, rediscovered the lease through a fresh backend instance, completed repeated idempotent release, removed the lease, and preserved the pre-existing default route. A supplementary `test-node-2` run started with forwarding already enabled and proved release preserves that pre-existing/foreign state (`1 -> 1`) rather than blindly disabling it.

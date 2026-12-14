@@ -1,5 +1,7 @@
 # P4-007 — NetworkManager backend
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 P4-007 implements BlueRoute's initial Linux network backend through the NetworkManager system D-Bus API. Production code does **not** invoke or parse `nmcli`.
 
 ## Scope
@@ -152,4 +154,4 @@ ip link show br-blue-nm
 
 ## Acceptance evidence
 
-Physical acceptance is recorded in `docs/P4-007-HARDWARE-EVIDENCE-2026-09-01.md`. On `debiancb1` (Debian 13, kernel `6.12.86+deb13-amd64`, BlueZ 5.82, NetworkManager 1.52.1), the Rust probe created and observed `br-blue-nm`, applied `10.254.89.1/30`, proved idempotent ensure/remove behavior, rejected a second BlueRoute owner without leaking a profile, treated wrong-owner cleanup as a no-op, and preserved all 15 baseline foreign NetworkManager profiles. The accepted run ended with `P4-007 NetworkManager probe PASS`.
+Physical acceptance is recorded in `docs/P4-007-HARDWARE-EVIDENCE-2026-09-01.md`. On `test-node-1` (Debian 13, kernel `6.12.86+deb13-amd64`, BlueZ 5.82, NetworkManager 1.52.1), the Rust probe created and observed `br-blue-nm`, applied `10.254.89.1/30`, proved idempotent ensure/remove behavior, rejected a second BlueRoute owner without leaking a profile, treated wrong-owner cleanup as a no-op, and preserved all 15 baseline foreign NetworkManager profiles. The accepted run ended with `P4-007 NetworkManager probe PASS`.

@@ -1,5 +1,7 @@
 # P5-006 Hardware Acceptance — 2026-09-01
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 ## Scope
 
 This record closes the physical Debian acceptance for **P5-006 — Add systemd service**. The test validates the shipped system-level `blueroute.service`, its system D-Bus ownership policy, restart behavior, boot activation, journald integration, systemd-managed directories, and independence from the graphical login session.
@@ -8,7 +10,7 @@ The test does not claim that P5-007 caller authorization/Polkit policy is comple
 
 ## Test system
 
-- Host: `debiancb1`
+- Host: `test-node-1`
 - Distribution: Debian GNU/Linux 13 (trixie)
 - Kernel: `6.12.86+deb13-amd64`
 - BlueZ: `5.82`
@@ -98,7 +100,7 @@ This proves the shipped `Restart=on-failure` policy restarts an unexpectedly ter
 
 ## Boot activation
 
-`debiancb1` was rebooted after the service had been enabled. No manual `systemctl start` or restart was issued after boot before inspection.
+`test-node-1` was rebooted after the service had been enabled. No manual `systemctl start` or restart was issued after boot before inspection.
 
 The service reported:
 
@@ -115,8 +117,8 @@ InvocationID=a6d7da075daa45d98c33122aacccbf08
 The current-boot journal contained only the automatic boot startup:
 
 ```text
-Sep 01 20:02:16 debiancb1 systemd[1]: Starting blueroute.service - BlueRoute Bluetooth PAN networking daemon...
-Sep 01 20:02:16 debiancb1 systemd[1]: Started blueroute.service - BlueRoute Bluetooth PAN networking daemon.
+Sep 01 20:02:16 test-node-1 systemd[1]: Starting blueroute.service - BlueRoute Bluetooth PAN networking daemon...
+Sep 01 20:02:16 test-node-1 systemd[1]: Started blueroute.service - BlueRoute Bluetooth PAN networking daemon.
 ```
 
 `busctl --system status org.blueroute.Service1` again showed the service owner in `system.slice`, not a user session.

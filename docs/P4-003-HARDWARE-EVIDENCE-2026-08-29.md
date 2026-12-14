@@ -1,5 +1,7 @@
 # P4-003 Hardware Discovery Evidence — 2026-08-29
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 This record captures the real-radio hardware validation of the P4-003 BlueZ discovery adapter.
 
 ## Environment
@@ -21,12 +23,12 @@ The Rust BlueRoute adapter successfully:
 - mapped both trusted and untrusted devices;
 - stopped discovery cleanly and returned control to the probe.
 
-A follow-up acceptance run discovered 13 device objects, including the known nearby Linux test node `debiancb1` as `/org/bluez/hci0/dev_F4_D1_08_70_B7_86` with `paired=false` and `trusted=false`.
+A follow-up acceptance run discovered 13 device objects, including the known nearby Linux test node `test-node-1` as `/org/bluez/hci0/dev_MAC-1` with `paired=false` and `trusted=false`.
 
-The operator explicitly identified `debiancb1` as the Linux test node used for this acceptance run.
+The operator explicitly identified `test-node-1` as the Linux test node used for this acceptance run.
 
 The raw scans also contained nearby third-party device addresses and names, so unrelated identifiers are intentionally not copied into the repository.
 
 ## Acceptance status
 
-P4-003 acceptance is satisfied. A known nearby compatible Linux test node (`debiancb1`) appeared through the Rust BlueRoute discovery adapter during a real 10-second BlueZ discovery run.
+P4-003 acceptance is satisfied. A known nearby compatible Linux test node (`test-node-1`) appeared through the Rust BlueRoute discovery adapter during a real 10-second BlueZ discovery run.

@@ -1,5 +1,7 @@
 # P6-003 hardware acceptance evidence — 2026-09-02
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 ## Scope
 
 This record captures physical acceptance for **P6-003 — Implement join approval/trust workflow**.
@@ -17,23 +19,23 @@ Bluetooth pairing/trust itself was already proven on these physical nodes by P4-
 
 ## Test topology and baseline
 
-- Hosted BlueRoute network / approval authority: `debiancb1`.
-- Intended peer: `arisu`.
+- Hosted BlueRoute network / approval authority: `test-node-1`.
+- Intended peer: `test-node-2`.
 - Current network: `4bc4e5b829838b47c985ec66881306fa` (`P6 Discovery Test`), created during accepted P6-002 hardware validation.
-- `arisu` stable BlueRoute `NodeId`: `4d5f049ad9b6ea51d782250478fa3ebf`, read directly from `/var/lib/blueroute/node-id`.
-- `debiancb1` uses the existing BlueRoute hardware path through BlueZ adapter `/org/bluez/hci0` and Linux `btusb`.
-- The immediately preceding P6 hardware baseline on `debiancb1` recorded Debian GNU/Linux 13, kernel `6.12.86+deb13-amd64`, BlueZ `5.82`, NetworkManager `1.52.1`, and systemd `257`.
-- `arisu` is the same physical peer used in accepted P4-003 through P4-006, P6-001, and P6-002 runs; its previously recorded Bluetooth controller address is `E8:FB:1C:25:E4:C2`.
+- `test-node-2` stable BlueRoute `NodeId`: `4d5f049ad9b6ea51d782250478fa3ebf`, read directly from `/var/lib/blueroute/node-id`.
+- `test-node-1` uses the existing BlueRoute hardware path through BlueZ adapter `/org/bluez/hci0` and Linux `btusb`.
+- The immediately preceding P6 hardware baseline on `test-node-1` recorded Debian GNU/Linux 13, kernel `6.12.86+deb13-amd64`, BlueZ `5.82`, NetworkManager `1.52.1`, and systemd `257`.
+- `test-node-2` is the same physical peer used in accepted P4-003 through P4-006, P6-001, and P6-002 runs; its previously recorded Bluetooth controller address is `MAC-2`.
 - Candidate branch: `P6-003_join_approval_trust`.
 - Hardware-tested candidate head: `71b4456b546c3fbfbb8082e57960a87d8be892c3`.
 - PR: #38.
 - CI run `33666049233` passed formatting, workspace check, Clippy, all tests, daemon D-Bus integration, daemon authorization integration, client D-Bus integration, systemd validation, and D-Bus/PolicyKit packaging before hardware acceptance.
 
-The focused P6-003 run did not re-collect a complete client distribution/kernel/BlueZ/NetworkManager inventory from `arisu`; the broader per-host inventory remains owned by P1-001. No unobserved client version values are inferred here.
+The focused P6-003 run did not re-collect a complete client distribution/kernel/BlueZ/NetworkManager inventory from `test-node-2`; the broader per-host inventory remains owned by P1-001. No unobserved client version values are inferred here.
 
 ## Real peer identity
 
-On `arisu`, the persisted BlueRoute node identity was read directly:
+On `test-node-2`, the persisted BlueRoute node identity was read directly:
 
 ```bash
 sudo cat /var/lib/blueroute/node-id
@@ -49,7 +51,7 @@ That exact `NodeId`, rather than a Bluetooth MAC address, display name, alias, o
 
 ## Candidate daemon and existing network
 
-The P6-003 candidate daemon was built and installed on `debiancb1`. The production system service reported active.
+The P6-003 candidate daemon was built and installed on `test-node-1`. The production system service reported active.
 
 Before approval, durable membership state contained only the existing P6-002 network:
 
@@ -62,7 +64,7 @@ The network record was deliberately preserved; P6-003 tests trust mutation insid
 
 ## Explicit approval
 
-`debiancb1` invoked the versioned production D-Bus API with the real `arisu` `NodeId`:
+`test-node-1` invoked the versioned production D-Bus API with the real `test-node-2` `NodeId`:
 
 ```bash
 sudo busctl --system call \
@@ -163,6 +165,6 @@ P6-003 acceptance requirement:
 
 The physical chain demonstrated was:
 
-**real persisted `arisu` NodeId → PolicyKit-gated `TrustPeer` → durable `trusted=1, member=0` → idempotent repeated approval with unchanged file hash → `ForgetPeer` → approval removed while the network remains.**
+**real persisted `test-node-2` NodeId → PolicyKit-gated `TrustPeer` → durable `trusted=1, member=0` → idempotent repeated approval with unchanged file hash → `ForgetPeer` → approval removed while the network remains.**
 
 Combined with the already-green CI coverage and the previously accepted P4-004 physical Bluetooth pairing/trust evidence, all P6-003 subtasks and acceptance requirements are satisfied.

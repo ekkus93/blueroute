@@ -1,10 +1,12 @@
 # P6-005 hardware evidence — one-star IPv4 allocation
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 Date: 2026-09-02
 
 ## Scope
 
-This record captures live Debian hardware acceptance for the P6-005 IPv4 allocation implementation on `debiancb1` using the production `NetworkManagerBackend` through `ipv4_allocation_probe`.
+This record captures live Debian hardware acceptance for the P6-005 IPv4 allocation implementation on `test-node-1` using the production `NetworkManagerBackend` through `ipv4_allocation_probe`.
 
 This evidence covers deterministic one-star address planning plus repeated apply/remove cleanup. It does not claim that P6-004 authenticated `JoinNetwork` is complete; the remaining authenticated control-session prerequisite is owned by P7.
 
@@ -26,7 +28,7 @@ The checkout was verified with `git rev-parse HEAD` before building the probe.
 
 ## Build and execution
 
-The probe was built and run on `debiancb1` with:
+The probe was built and run on `test-node-1` with:
 
 ```bash
 cargo build --release \

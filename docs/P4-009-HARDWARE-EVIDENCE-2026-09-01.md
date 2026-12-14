@@ -1,5 +1,7 @@
 # P4-009 — IPv4 forwarding hardware evidence
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 **Date:** 2026-09-01  
 **Task:** P4-009 — Implement forwarding adapter  
 **Candidate revision:** `ebe460d426893458fd27e8e8a6a7ffef88508284` (`style: format P4-009 forwarding probe`)
@@ -10,9 +12,9 @@ This acceptance validates the Linux implementation of `IpNetworkBackend::set_ipv
 
 The primary acceptance host exercises the actual `0 -> 1 -> 0` kernel transition. A supplementary second-host run starts with forwarding already enabled and verifies that BlueRoute does not disable pre-existing/foreign forwarding state when its lease is released.
 
-## Primary host: `debiancb1`
+## Primary host: `test-node-1`
 
-- Computer: `debiancb1`
+- Computer: `test-node-1`
 - Linux distribution: Debian GNU/Linux 13 (trixie)
 - Kernel: `6.12.86+deb13-amd64`
 - BlueZ: `5.82`
@@ -82,11 +84,11 @@ default via 100.64.64.1 dev wlp1s0 proto dhcp src 100.64.67.42 metric 600
 
 The live kernel therefore completed the required `0 -> 1 -> 0` lifecycle, the BlueRoute lease was removed, repeated release succeeded, and the pre-existing default route was preserved.
 
-## Supplementary host: `arisu`
+## Supplementary host: `test-node-2`
 
 A second run validated the complementary ownership case where IPv4 forwarding was already enabled before BlueRoute acquired a lease.
 
-- Computer: `arisu`
+- Computer: `test-node-2`
 - Network backend observed by the probe: NetworkManager `1.36.6`
 - Git revision: `ebe460d426893458fd27e8e8a6a7ffef88508284`
 - Pre-test forwarding: `1`
@@ -112,7 +114,7 @@ BlueRoute lease removed
 default via 100.64.64.1 dev wlo1 proto dhcp metric 600
 ```
 
-This supplementary run proves that release does not blindly write `0` when forwarding pre-dated BlueRoute. It is ownership evidence, not a broad platform-support claim; the primary fully inventoried acceptance host remains `debiancb1`.
+This supplementary run proves that release does not blindly write `0` when forwarding pre-dated BlueRoute. It is ownership evidence, not a broad platform-support claim; the primary fully inventoried acceptance host remains `test-node-1`.
 
 ## CI evidence
 

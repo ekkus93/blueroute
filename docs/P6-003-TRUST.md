@@ -1,5 +1,7 @@
 # P6-003 — Join approval and trust workflow
 
+*Redacted 2026-12-13: test-host names are replaced by `test-node-1` and `test-node-2`, and hardware addresses by `MAC-1` to `MAC-4` (one label per address, the same in every document). The evidence is otherwise as recorded.*
+
 ## Scope
 
 P6-003 establishes the initial explicit trust boundary used before a BlueRoute peer may join a network. It deliberately keeps Bluetooth transport trust separate from BlueRoute network authorization.
@@ -96,4 +98,4 @@ Tests cover:
 - PolicyKit denial preventing `TrustPeer` dispatch;
 - authorized `TrustPeer` and `ForgetPeer` dispatch.
 
-Physical P6-003 acceptance reused the already-proven P4-004 Bluetooth pairing backend and passed on real hardware. The production daemon on `debiancb1` approved `arisu` node `4d5f049ad9b6ea51d782250478fa3ebf` for network `4bc4e5b829838b47c985ec66881306fa`, persisted it as trusted while leaving it non-member, proved repeated approval idempotent by an unchanged durable-file SHA-256, and removed the approval through `ForgetPeer` while preserving the network record. Full evidence is recorded in `docs/P6-003-HARDWARE-EVIDENCE-2026-09-02.md`.
+Physical P6-003 acceptance reused the already-proven P4-004 Bluetooth pairing backend and passed on real hardware. The production daemon on `test-node-1` approved `test-node-2` node `4d5f049ad9b6ea51d782250478fa3ebf` for network `4bc4e5b829838b47c985ec66881306fa`, persisted it as trusted while leaving it non-member, proved repeated approval idempotent by an unchanged durable-file SHA-256, and removed the approval through `ForgetPeer` while preserving the network record. Full evidence is recorded in `docs/P6-003-HARDWARE-EVIDENCE-2026-09-02.md`.

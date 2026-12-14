@@ -1989,6 +1989,8 @@ CCR-R3-07 verdicts. Nothing changed since then contradicts them:
   adapter addresses and two test-host names in older public documents: P4 to P6 hardware
   evidence and design notes from 2026-08 and 2026-09, and `TODO.md`. They are also in the
   history. Whether to redact them is a maintainer decision, recorded here for CCF-CLOSEOUT.
+  *Later (2026-12-13): at the maintainer's request they are redacted in the current files (24
+  documents, 156 replacements, each with a dated note); the git history is unchanged.*
 
 **Parent.** CCF-VALIDATE is accepted for candidate `50b5161`. Every applicable check passed with
 exact source attribution. Each missing execution condition names its affected requirements and
