@@ -9,9 +9,6 @@
 mod certificate;
 mod enrollment;
 mod identity;
-// Topology record signing (P9-004 T2) is compiled and tested ahead of its caller, which arrives
-// with stage T5; nothing sends or accepts records yet.
-#[allow(dead_code)]
 mod records;
 mod session;
 mod transport;
@@ -21,6 +18,7 @@ pub use self::certificate::{
 };
 pub use self::enrollment::{exchange_control_tls_candidate, exchange_control_tls_certificate};
 pub use self::identity::{ControlTlsIdentityStore, LocalControlTlsIdentity};
+pub use self::records::{ControlRecordSigner, ControlRecordVerifier};
 pub use self::session::{
     ActiveControlSession, AuthenticatedControlPeer, ControlSessionError, ControlSessionRead,
     export_control_session_id,

@@ -133,6 +133,11 @@ impl ObservedControlListener {
         self.network
     }
 
+    /// The host's own address on its segment, from the same NAP observation.
+    pub(crate) const fn endpoint(&self) -> SocketAddrV4 {
+        self.endpoint
+    }
+
     /// Whether a TCP connection is waiting to be accepted, without accepting it: one `poll(2)`
     /// that does not wait. It lets the worker skip the ownership observations that guard an
     /// accept while nobody is connecting, which otherwise cost several D-Bus calls per tick.

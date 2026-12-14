@@ -56,8 +56,13 @@ const ACTIVE_CLOCK_BASE_MS: u64 = 3;
 /// The peers that currently hold an authenticated control session with this computer: a host's
 /// clients (P6-007 diagnostics; updated by the worker every tick, empty when no listener is
 /// bound) and a joined client's host (while its supervised session is up).
+///
+/// It also carries the network's topology record exchange (P9-004 T5b), which both sides feed.
 #[derive(Clone, Default)]
-pub struct AuthenticatedControlPeers(Arc<Mutex<PeerBoard>>);
+pub struct AuthenticatedControlPeers(
+    Arc<Mutex<PeerBoard>>,
+    Arc<crate::topology_exchange::TopologyExchange>,
+);
 
 /// Peers with a live mutually authenticated control session, with what each reported about
 /// itself in its Hello (display only; nothing is decided from it).
@@ -164,6 +169,11 @@ pub(crate) fn network_closed_budget(sessions: usize) -> Duration {
 }
 
 impl AuthenticatedControlPeers {
+    /// The network's topology record exchange (P9-004 T5b).
+    pub fn topology(&self) -> &crate::topology_exchange::TopologyExchange {
+        &self.1
+    }
+
     /// A host's authenticated clients, sorted and without duplicates. A poisoned lock reads as
     /// empty rather than stale.
     pub fn snapshot(&self) -> Vec<NodeId> {
@@ -589,6 +599,20 @@ pub(crate) fn control_setup(
     }
 }
 
+/// The segment prefix this host serves, if the listener's address is the host address the
+/// network's address plan gives it; otherwise none is reported (fail closed).
+fn hosted_segment(
+    network: NetworkId,
+    endpoint: std::net::SocketAddrV4,
+) -> Option<blueroute_core::IpPrefix> {
+    let plan = blueroute_core::Ipv4StarAddressPlan::for_network(
+        network,
+        blueroute_core::Ipv4AddressPool::default(),
+    )
+    .ok()?;
+    (plan.host.address == std::net::IpAddr::V4(*endpoint.ip())).then_some(plan.segment)
+}
+
 // Map each verified generation's admission Instant onto the Active
 // ConnectionDeadline's logical clock. A regressed or overflowing clock
 // cannot grant extra session lifetime.
@@ -687,6 +711,7 @@ fn run_worker(
         let mut sessions: Vec<RegisteredControlSession<'_>> = Vec::new();
         let mut registered_at: BTreeMap<[u8; 16], Instant> = BTreeMap::new();
         let mut heartbeat_sent_at: BTreeMap<[u8; 16], Instant> = BTreeMap::new();
+        let mut records_offered_at: BTreeMap<[u8; 16], Option<Instant>> = BTreeMap::new();
         let mut supervised_at: Option<Instant> = None;
         let (finished_tx, finished) = mpsc::channel::<FinishedHandshake<'_>>();
         let mut pending: Vec<PendingHandshake> = Vec::new();
@@ -833,6 +858,27 @@ fn run_worker(
                     .iter()
                     .any(|session| session.session_id() == session_id)
             });
+            records_offered_at.retain(|session_id, _| {
+                sessions
+                    .iter()
+                    .any(|session| session.session_id() == session_id)
+            });
+            // P9-004 T5b: re-sign this host's records (and its vouches for its clients) when due.
+            if !sessions.is_empty() {
+                let network = owner.network();
+                let topology = crate::topology_exchange::LocalTopology {
+                    network,
+                    node: local.node(),
+                    capabilities: capabilities.clone(),
+                    hosted: hosted_segment(network, owner.endpoint()),
+                    uplink: None,
+                    peers: sessions
+                        .iter()
+                        .map(|session| (session.peer(), session.peer_key()))
+                        .collect(),
+                };
+                crate::topology_exchange::refresh_if_sending(peers.topology(), &topology, &local);
+            }
             // Validate durable NAP ownership before any authenticated peer I/O.
             // A retired listener must close its sessions before the worker can
             // consume or emit a Heartbeat on an obsolete network interface.
@@ -852,6 +898,12 @@ fn run_worker(
                 };
                 match session.receive_next_with_budget_at(now_ms, SESSION_READ_SLICE) {
                     Ok(ControlSessionRead::Frames(frames)) => {
+                        crate::topology_exchange::receive_frames(
+                            peers.topology(),
+                            &frames,
+                            session.peer(),
+                            session.peer_key(),
+                        );
                         if frames.iter().any(|frame| frame.message.is_terminal()) {
                             // A peer-requested shutdown is terminal for this
                             // generation. Reply best-effort, then close and retire.
@@ -878,7 +930,14 @@ fn run_worker(
                     }
                     heartbeat_sent_at.insert(id, Instant::now());
                 }
-                true
+                let offered_at = records_offered_at.entry(id).or_default();
+                crate::topology_exchange::offer_records_if_due(
+                    peers.topology(),
+                    session,
+                    offered_at,
+                    HEARTBEAT_WRITE_BUDGET,
+                )
+                .is_ok()
             });
             registered_at.retain(|session_id, _| {
                 sessions
@@ -2482,6 +2541,150 @@ mod tests {
         worker.shutdown().unwrap();
         drop(recovered);
         assert!(std::net::TcpListener::bind(endpoint).is_ok());
+    }
+
+    /// P9-004 T5b over real mutual TLS with the running host worker: with sending on, the host
+    /// offers its client its own signed record and a vouch for the client; the client's record,
+    /// sent back, is verified with the client's session pin and stored by the host. Nothing else
+    /// changes: the session stays up and approvals are untouched.
+    #[test]
+    fn running_worker_exchanges_signed_topology_records_with_its_client() {
+        use crate::topology_exchange::{
+            LocalTopology, TopologyExchange, offer_records_if_due, receive_frames,
+        };
+        use crate::{PeerPinStore, PeerTrustOperations, PinnedControlTlsPeer};
+        use blueroute_core::NodeId;
+
+        let temp = tempfile::Builder::new()
+            .prefix("blueroute-worker-topology-records-")
+            .tempdir()
+            .unwrap();
+        let root = temp.path().join("state");
+        let host_path = root.join("host-membership");
+        let client_path = root.join("client-membership");
+        save_host_membership(&host_path);
+        save_host_membership(&client_path);
+        let network = NetworkId::from_bytes([7; 16]);
+        let host = LocalControlTlsIdentity::generate(NodeId::from_bytes([8; 16])).unwrap();
+        let client = LocalControlTlsIdentity::generate(NodeId::from_bytes([9; 16])).unwrap();
+        let host_node = host.node();
+        let host_pin = PinnedControlTlsPeer::new(network, host.node(), host.fingerprint()).unwrap();
+        let host_trust = Arc::new(DurablePeerTrustOperations::with_peer_pin_store(
+            NetworkMembershipStore::new(host_path.clone()),
+            PeerPinStore::new(root.join("host-pins")),
+        ));
+        let client_trust = DurablePeerTrustOperations::with_peer_pin_store(
+            NetworkMembershipStore::new(client_path),
+            PeerPinStore::new(root.join("client-pins")),
+        );
+        future::block_on(host_trust.trust_peer(client.node())).unwrap();
+        host_trust
+            .enroll_verified_key(
+                network,
+                client.node(),
+                client.fingerprint(),
+                client.fingerprint(),
+            )
+            .unwrap();
+        future::block_on(client_trust.trust_peer(host.node())).unwrap();
+        client_trust
+            .enroll_verified_key(network, host.node(), host.fingerprint(), host.fingerprint())
+            .unwrap();
+
+        let peers = AuthenticatedControlPeers::default();
+        peers.topology().enable_sending();
+        let operations = Arc::new(HostedNapOperations::default());
+        let worker = spawn_daemon_control_worker_with_peers(
+            NetworkMembershipStore::new(host_path),
+            operations.clone(),
+            Arc::clone(&host_trust),
+            host,
+            worker_capabilities(),
+            peers.clone(),
+        )
+        .unwrap();
+        let ready_before = Instant::now() + Duration::from_secs(3);
+        let endpoint = loop {
+            if let Some(endpoint) = *operations.endpoint.lock().unwrap() {
+                break endpoint;
+            }
+            assert!(Instant::now() < ready_before, "guarded NAP did not bind");
+            thread::sleep(Duration::from_millis(5));
+        };
+        let registry = Arc::new(Mutex::new(ControlSessionRegistry::new()));
+        let socket = std::net::TcpStream::connect(endpoint).unwrap();
+        let mut session = crate::connect_registered_control_session(
+            socket,
+            &client,
+            host_pin,
+            &client_trust,
+            control_setup(network, NodeCapabilities::default()),
+            Arc::clone(&registry),
+        )
+        .expect("pinned TLS/Hello session");
+
+        // The client's own exchange, as its joiner supervision keeps it.
+        let exchange = TopologyExchange::default();
+        exchange.enable_sending();
+        let signer = crate::control_tls::ControlRecordSigner::new(&client).unwrap();
+        let local = LocalTopology {
+            network,
+            node: client.node(),
+            capabilities: NodeCapabilities::default(),
+            hosted: None,
+            uplink: Some(host_node),
+            peers: [(host_node, session.peer_key())].into(),
+        };
+        exchange
+            .refresh(&local, &signer, crate::unix_time_ms())
+            .unwrap();
+
+        let read_start = Instant::now();
+        let until = read_start + Duration::from_secs(5);
+        let mut offered_at = None;
+        loop {
+            let now_ms =
+                ACTIVE_CLOCK_BASE_MS + u64::try_from(read_start.elapsed().as_millis()).unwrap();
+            match session.receive_next_with_budget_at(now_ms, Duration::from_millis(50)) {
+                Ok(ControlSessionRead::Frames(frames)) => {
+                    receive_frames(&exchange, &frames, session.peer(), session.peer_key());
+                }
+                Ok(ControlSessionRead::Idle) => {}
+                Ok(ControlSessionRead::Closed) | Err(_) => panic!("the host ended the session"),
+            }
+            offer_records_if_due(
+                &exchange,
+                &mut session,
+                &mut offered_at,
+                Duration::from_secs(1),
+            )
+            .unwrap();
+            let client_holds_host = exchange
+                .current_reports(crate::unix_time_ms())
+                .iter()
+                .any(|report| report.origin == host_node);
+            let host_holds_client = peers
+                .topology()
+                .current_reports(crate::unix_time_ms())
+                .iter()
+                .any(|report| report.origin == client.node());
+            if client_holds_host && host_holds_client {
+                break;
+            }
+            assert!(Instant::now() < until, "records were not exchanged");
+        }
+        // The host's record names this client as a peer.
+        let reports = exchange.current_reports(crate::unix_time_ms());
+        let host_report = reports.iter().find(|r| r.origin == host_node).unwrap();
+        assert!(host_report.candidates.contains_key(&client.node()));
+        // The session is still up, and nothing durable changed.
+        session
+            .send_heartbeat_until(Instant::now() + Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(host_trust.approved_control_pins(network).unwrap().len(), 1);
+
+        worker.shutdown().unwrap();
+        drop(session);
     }
 
     #[test]

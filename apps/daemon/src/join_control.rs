@@ -99,5 +99,10 @@ pub fn run_join_control(
         &config.trust,
         &expected,
         stop,
+        crate::JoinerTopology {
+            exchange: config.peers.topology(),
+            identity: &config.local,
+            capabilities: &config.capabilities,
+        },
     )
 }

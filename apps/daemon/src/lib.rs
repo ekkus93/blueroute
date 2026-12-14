@@ -35,6 +35,7 @@ mod removal;
 mod runtime_health;
 mod single_star;
 mod state_publisher;
+mod topology_exchange;
 
 use std::fmt;
 use std::sync::atomic::AtomicU64;
@@ -102,8 +103,9 @@ pub use join_network::{
     JoinPanLink, JoinRuntime, LinuxJoinRuntime, TransactionalJoinNetworkOperations,
 };
 pub use outbound_control::{
-    PanuControlRoute, connect_registered_panu_control_session, planned_panu_control_endpoint,
-    run_registered_panu_supervision_until_stopped, supervise_registered_panu_control_session,
+    JoinerTopology, PanuControlRoute, connect_registered_panu_control_session,
+    planned_panu_control_endpoint, run_registered_panu_supervision_until_stopped,
+    supervise_registered_panu_control_session,
 };
 pub use peer_locator::{BluezPeerLocator, PeerLocator, select_single_peer};
 pub use peer_pin_store::PeerPinStore;
@@ -136,6 +138,7 @@ pub use state_publisher::{
     NETWORK_RECHECK, SAMPLE_DEADLINE, STATE_RECHECK, STOP_POLL, StatePublisher,
     StatePublisherWorker, spawn_state_publisher,
 };
+pub use topology_exchange::{TopologyExchange, sending_requested as topology_records_requested};
 use zbus::fdo;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;

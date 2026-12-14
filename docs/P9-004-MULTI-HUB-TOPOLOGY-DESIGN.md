@@ -1,7 +1,8 @@
 # P9-004 — Multi-hub topology in the daemon (design, PROPOSED)
 
-**Status:** ACCEPTED 2026-12-14 (maintainer answers at the end). The pure stages T1 to T3 are built
-(see the P9-004 entry in [TODO.md](TODO.md)); nothing runs in the daemon yet. It builds on the accepted direction in
+**Status:** ACCEPTED 2026-12-14 (maintainer answers at the end). The pure stages T1 to T3 are built,
+and T5a (the wire) and T5b (the read-only record exchange, sending opt-in) are in the daemon
+(see the P9-004 entry in [TODO.md](TODO.md)); nothing acts on the records yet. It builds on the accepted direction in
 [P8-005-TOPOLOGY-DISTRIBUTION.md](P8-005-TOPOLOGY-DISTRIBUTION.md) and the maintainer's answers
 recorded there on 2026-11-12. Production `JoinNetwork` stays closed throughout: every node that
 attaches to a hub is joining, so everything here runs only in `experimental-join` builds.

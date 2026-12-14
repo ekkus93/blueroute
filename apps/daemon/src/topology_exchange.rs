@@ -1,0 +1,649 @@
+//! P9-004 T5b: exchanging origin-signed topology records over control sessions.
+//!
+//! Each node signs a `LinkState` record about itself every [`RECORD_REFRESH`]. A host also signs
+//! a `MemberVouch` for every client it serves (D6). Every session offers the peer this node's
+//! records and every record it has verified from others, unchanged (P8-005 D2, D3). Received
+//! records count only after their signature verifies against the key pinned for their signer (a
+//! session peer) or vouched for it through a bounded chain; then they go into forward-only stores.
+//!
+//! Read-only: nothing here changes a link, route or membership. What the stores hold is shown
+//! in diagnostics (T5c) and planned from later (T6). Sending is off unless the daemon enables it
+//! ([`TopologyExchange::enable_sending`]), which only an `experimental-join` build with
+//! `BLUEROUTE_TOPOLOGY_RECORDS=1` does: a peer from before T5a ends the session on a record.
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use blueroute_core::{
+    IpPrefix, LinkHealth, LocalApproval, MemberReport, NetworkId, NodeCapabilities, NodeId,
+    ReportOutcome, ReportStore, SegmentId, VouchStore,
+};
+use blueroute_protocol::control::ControlMessage;
+use blueroute_protocol::peer_pin::SpkiSha256;
+use blueroute_protocol::topology_record::{
+    LinkStateBody, MAX_RECORD_ENTRIES, MemberVouchBody, RecordCandidate, RecordCapabilities,
+    RecordError, RecordLink, RecordSigner, SignedLinkState, SignedMemberVouch, sign_record,
+    verify_record,
+};
+use sha2::{Digest, Sha256};
+
+use crate::control_tls::ControlRecordVerifier;
+
+/// How often a node re-signs its records and offers them to each peer.
+pub const RECORD_REFRESH: Duration = Duration::from_secs(20);
+/// The lifetime each record claims: three refreshes, so one lost refresh does not drop it.
+pub const RECORD_LIFETIME_SECONDS: u16 = 60;
+/// Record frames accepted from one session per refresh interval; the rest are ignored.
+pub const MAX_RECORDS_PER_SENDER: u32 = 128;
+/// Path cost reported for a peer with a live session, until radio metrics exist.
+pub const SESSION_PATH_COST: u32 = 100;
+/// The switch an `experimental-join` build reads to enable sending.
+pub const TOPOLOGY_RECORDS_ENV: &str = "BLUEROUTE_TOPOLOGY_RECORDS";
+
+/// The segment a hub hosts in a network: the same on every node, so a client names its hub's
+/// segment without being told.
+pub fn segment_id(network: NetworkId, hub: NodeId) -> SegmentId {
+    let mut digest = Sha256::new();
+    digest.update(b"blueroute/segment/v1\0");
+    digest.update(network.as_bytes());
+    digest.update(hub.as_bytes());
+    let digest = digest.finalize();
+    let mut id = [0_u8; 16];
+    id.copy_from_slice(&digest[..16]);
+    SegmentId::from_bytes(id)
+}
+
+/// What this node knows about itself, from local state and its live authenticated sessions.
+#[derive(Clone, Debug)]
+pub struct LocalTopology {
+    pub network: NetworkId,
+    pub node: NodeId,
+    pub capabilities: NodeCapabilities,
+    /// The prefix of the segment this node hosts, if it is a host.
+    pub hosted: Option<IpPrefix>,
+    /// The hub this node is attached to as a client.
+    pub uplink: Option<NodeId>,
+    /// Peers with a live mutually authenticated session, and the key TLS verified for each.
+    pub peers: BTreeMap<NodeId, SpkiSha256>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    network: Option<NetworkId>,
+    node: Option<NodeId>,
+    reports: ReportStore,
+    vouches: VouchStore,
+    signed_reports: BTreeMap<NodeId, (SignedLinkState, u64)>,
+    signed_vouches: BTreeMap<(NodeId, NodeId), (SignedMemberVouch, u64)>,
+    /// This node's session peers and their verified keys: its local approvals for vouch chains.
+    approvals: BTreeMap<NodeId, LocalApproval>,
+    last_sequence: u64,
+    refreshed_at_ms: Option<u64>,
+    /// Per sending peer: the start of its current window and the frames counted in it.
+    windows: BTreeMap<NodeId, (u64, u32)>,
+}
+
+/// One network's record exchange, shared by the host worker, the joiner and diagnostics.
+#[derive(Debug, Default)]
+pub struct TopologyExchange {
+    sending: AtomicBool,
+    state: Mutex<State>,
+}
+
+fn claims(capabilities: &NodeCapabilities) -> RecordCapabilities {
+    let value = |claim: &Option<blueroute_core::Sourced<bool>>| claim.as_ref().map(|c| c.value);
+    RecordCapabilities {
+        adapter_usable: value(&capabilities.adapter_usable),
+        nap: value(&capabilities.nap),
+        panu: value(&capabilities.panu),
+        routing: value(&capabilities.routing),
+        ceiling: capabilities
+            .connection_policy_ceiling
+            .as_ref()
+            .map(|ceiling| ceiling.value)
+            .filter(|ceiling| *ceiling != 0),
+        power: capabilities.power_state.as_ref().map(|power| power.value),
+    }
+}
+
+impl TopologyExchange {
+    /// Turn sending on (daemon start-up, `experimental-join` builds with the switch set).
+    pub fn enable_sending(&self) {
+        self.sending.store(true, Ordering::Release);
+    }
+
+    pub fn sending(&self) -> bool {
+        self.sending.load(Ordering::Acquire)
+    }
+
+    fn lock(&self) -> Option<std::sync::MutexGuard<'_, State>> {
+        self.state.lock().ok()
+    }
+
+    /// Bind the exchange to `network` and `node`, clearing everything held for another.
+    fn bind(state: &mut State, network: NetworkId, node: NodeId) -> &mut State {
+        if state.network != Some(network) || state.node != Some(node) {
+            *state = State {
+                network: Some(network),
+                node: Some(node),
+                ..State::default()
+            };
+        }
+        state
+    }
+
+    /// Re-sign this node's record, and a vouch for each peer it hosts, when a refresh is due, and
+    /// store them like any verified record. Returns whether anything was signed.
+    pub fn refresh(
+        &self,
+        local: &LocalTopology,
+        signer: &impl RecordSigner,
+        now_ms: u64,
+    ) -> Result<bool, RecordError> {
+        let mut guard = self.lock().ok_or(RecordError::Signing)?;
+        let state = Self::bind(&mut guard, local.network, local.node);
+        state.approvals = local
+            .peers
+            .iter()
+            .map(|(peer, key)| {
+                (
+                    *peer,
+                    LocalApproval {
+                        key: *key.as_bytes(),
+                        router: false,
+                    },
+                )
+            })
+            .collect();
+        let refresh_ms = RECORD_REFRESH.as_millis() as u64;
+        if state
+            .refreshed_at_ms
+            .is_some_and(|at| now_ms >= at && now_ms - at < refresh_ms)
+        {
+            return Ok(false);
+        }
+        // Sequences only move forward, across restarts too while the clock does; a clock that
+        // went back makes peers refuse records until it catches up (fail closed).
+        let sequence = state.last_sequence.saturating_add(1).max(now_ms);
+        state.last_sequence = sequence;
+        let own_segment = local.hosted.map(|_| segment_id(local.network, local.node));
+        let link_segment = own_segment.or(local.uplink.map(|hub| segment_id(local.network, hub)));
+        let peers: Vec<NodeId> = local
+            .peers
+            .keys()
+            .copied()
+            .filter(|peer| *peer != local.node)
+            .take(MAX_RECORD_ENTRIES)
+            .collect();
+        let body = LinkStateBody {
+            network: local.network,
+            origin: local.node,
+            sequence,
+            expires_in_seconds: RECORD_LIFETIME_SECONDS,
+            capabilities: claims(&local.capabilities),
+            hosted_segment: own_segment.zip(local.hosted).map(|(segment, prefix)| {
+                blueroute_protocol::topology_record::HostedSegment { segment, prefix }
+            }),
+            uplink: local.uplink,
+            links: link_segment
+                .map(|segment| {
+                    peers
+                        .iter()
+                        .map(|peer| RecordLink {
+                            peer: *peer,
+                            segment,
+                            health: LinkHealth::Healthy,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            candidates: peers
+                .iter()
+                .map(|peer| RecordCandidate {
+                    peer: *peer,
+                    path_cost: SESSION_PATH_COST,
+                    quality: None,
+                    stable: true,
+                })
+                .collect(),
+        };
+        let expires_at = now_ms + u64::from(RECORD_LIFETIME_SECONDS) * 1_000;
+        let record = sign_record(body, signer)?;
+        let report = verify_own(&record, signer)?.into_member_report(now_ms);
+        if state.reports.accept(report, now_ms).is_ok() {
+            state
+                .signed_reports
+                .insert(local.node, (record, expires_at));
+        }
+        if local.hosted.is_some() {
+            for (member, key) in &local.peers {
+                let body = MemberVouchBody {
+                    network: local.network,
+                    voucher: local.node,
+                    member: *member,
+                    member_key: key.to_canonical_hex(),
+                    sequence,
+                    expires_in_seconds: RECORD_LIFETIME_SECONDS,
+                    router: false,
+                    withdrawn: false,
+                };
+                let record = sign_record(body, signer)?;
+                let vouch = verify_own(&record, signer)?.into_member_vouch(now_ms)?;
+                if state.vouches.accept(vouch, now_ms).is_ok() {
+                    state
+                        .signed_vouches
+                        .insert((local.node, *member), (record, expires_at));
+                }
+            }
+        }
+        state.refreshed_at_ms = Some(now_ms);
+        Ok(true)
+    }
+
+    /// The frames to offer `peer`: every unexpired vouch and report this node holds, except those
+    /// the peer signed itself. Vouches come first, so the peer can admit the origins of the
+    /// reports that follow.
+    pub fn outgoing_for(&self, peer: NodeId, now_ms: u64) -> Vec<ControlMessage> {
+        let Some(mut state) = self.lock() else {
+            return Vec::new();
+        };
+        Self::expire(&mut state, now_ms);
+        let vouches = state
+            .signed_vouches
+            .iter()
+            .filter(|((voucher, _), _)| *voucher != peer)
+            .map(|(_, (record, _))| ControlMessage::MemberVouch {
+                record: record.clone(),
+            });
+        let reports = state
+            .signed_reports
+            .iter()
+            .filter(|(origin, _)| **origin != peer)
+            .map(|(_, (record, _))| ControlMessage::LinkState {
+                record: record.clone(),
+            });
+        vouches
+            .chain(reports)
+            .take(MAX_RECORDS_PER_SENDER as usize)
+            .collect()
+    }
+
+    fn expire(state: &mut State, now_ms: u64) {
+        state.reports.expire(now_ms);
+        state.vouches.expire(now_ms);
+        state
+            .signed_reports
+            .retain(|_, (_, expires_at)| *expires_at > now_ms);
+        state
+            .signed_vouches
+            .retain(|_, (_, expires_at)| *expires_at > now_ms);
+    }
+
+    /// Handle one frame from the authenticated session with `from`, whose key TLS verified as
+    /// `from_key`. Records this node cannot verify yet (no pin or vouch for their signer), its
+    /// own records echoed back, and frames over the sender's budget are ignored, not fatal: an
+    /// honest relay may forward a record before the vouch that admits its origin.
+    pub fn receive(
+        &self,
+        message: &ControlMessage,
+        from: NodeId,
+        from_key: SpkiSha256,
+        now_ms: u64,
+    ) -> Option<ReportOutcome> {
+        let mut state = self.lock()?;
+        let network = state.network?;
+        let own = state.node?;
+        let window_ms = RECORD_REFRESH.as_millis() as u64;
+        let window = state.windows.entry(from).or_insert((now_ms, 0));
+        if now_ms < window.0 || now_ms - window.0 >= window_ms {
+            *window = (now_ms, 0);
+        }
+        if window.1 >= MAX_RECORDS_PER_SENDER {
+            return None;
+        }
+        window.1 += 1;
+        let signer_key = |state: &State, signer: NodeId| -> Option<SpkiSha256> {
+            if signer == from {
+                return Some(from_key);
+            }
+            let admission = state.vouches.admission(
+                signer,
+                &state.approvals,
+                &std::collections::BTreeSet::new(),
+                now_ms,
+            )?;
+            SpkiSha256::from_verified_certificate_digest(admission.key).ok()
+        };
+        let expires_at = now_ms + u64::from(RECORD_LIFETIME_SECONDS) * 1_000;
+        match message {
+            ControlMessage::LinkState { record } => {
+                let origin = record.body.origin;
+                if origin == own {
+                    return None;
+                }
+                let key = signer_key(&state, origin)?;
+                let verified = verify_record(record, network, key, &ControlRecordVerifier).ok()?;
+                let outcome = state
+                    .reports
+                    .accept(verified.into_member_report(now_ms), now_ms)
+                    .ok()?;
+                if outcome == ReportOutcome::Stored {
+                    state
+                        .signed_reports
+                        .insert(origin, (record.clone(), expires_at));
+                }
+                Some(outcome)
+            }
+            ControlMessage::MemberVouch { record } => {
+                let voucher = record.body.voucher;
+                if voucher == own {
+                    return None;
+                }
+                let key = signer_key(&state, voucher)?;
+                let verified = verify_record(record, network, key, &ControlRecordVerifier).ok()?;
+                let vouch = verified.into_member_vouch(now_ms).ok()?;
+                let pair = (vouch.voucher, vouch.member);
+                let outcome = state.vouches.accept(vouch, now_ms).ok()?;
+                if outcome == ReportOutcome::Stored {
+                    state
+                        .signed_vouches
+                        .insert(pair, (record.clone(), expires_at));
+                }
+                Some(outcome)
+            }
+            _ => None,
+        }
+    }
+
+    /// The current reports, this node's own included, for planning and diagnostics (T5c).
+    pub fn current_reports(&self, now_ms: u64) -> Vec<MemberReport> {
+        self.lock()
+            .map(|state| state.reports.current(now_ms).cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Forget everything (the node left its network).
+    pub fn clear(&self) {
+        if let Some(mut state) = self.lock() {
+            *state = State::default();
+        }
+    }
+}
+
+/// A record this node just signed, verified with its own key as any receiver would: a signer
+/// that produced a bad signature is caught here rather than by every peer.
+fn verify_own<B: blueroute_protocol::topology_record::RecordBody>(
+    record: &blueroute_protocol::topology_record::SignedRecord<B>,
+    signer: &impl RecordSigner,
+) -> Result<blueroute_protocol::topology_record::Verified<B>, RecordError> {
+    use blueroute_protocol::topology_record::RecordVerifier;
+    let key = ControlRecordVerifier
+        .key_digest(&signer.signer_key())
+        .ok_or(RecordError::Signing)?;
+    verify_record(record, record.body.network(), key, &ControlRecordVerifier)
+}
+
+/// Feed the records among `frames`, read from the session with `from`, to the exchange.
+pub fn receive_frames(
+    exchange: &TopologyExchange,
+    frames: &[blueroute_protocol::control::ControlEnvelope],
+    from: NodeId,
+    from_key: SpkiSha256,
+) {
+    let now_ms = crate::unix_time_ms();
+    for frame in frames {
+        exchange.receive(&frame.message, from, from_key, now_ms);
+    }
+}
+
+/// When sending is on and the session's last offer is a refresh old: offer the peer its records,
+/// each within `write_budget`. A failed write ends the session, like a failed heartbeat.
+pub fn offer_records_if_due(
+    exchange: &TopologyExchange,
+    session: &mut crate::RegisteredControlSession<'_>,
+    offered_at: &mut Option<std::time::Instant>,
+    write_budget: Duration,
+) -> Result<(), crate::ControlSessionError> {
+    if !exchange.sending() {
+        return Ok(());
+    }
+    let now = std::time::Instant::now();
+    if offered_at.is_some_and(|at| now.saturating_duration_since(at) < RECORD_REFRESH) {
+        return Ok(());
+    }
+    *offered_at = Some(now);
+    for message in exchange.outgoing_for(session.peer(), crate::unix_time_ms()) {
+        let deadline = std::time::Instant::now() + write_budget;
+        session.send_record_until(message, deadline)?;
+    }
+    Ok(())
+}
+
+/// Re-sign this node's records when due, if sending is on. A signing failure is logged, never
+/// fatal to the session: records are advisory.
+pub fn refresh_if_sending(
+    exchange: &TopologyExchange,
+    local: &LocalTopology,
+    identity: &crate::LocalControlTlsIdentity,
+) {
+    if !exchange.sending() {
+        return;
+    }
+    let signed = crate::control_tls::ControlRecordSigner::new(identity)
+        .map_err(|_| RecordError::Signing)
+        .and_then(|signer| exchange.refresh(local, &signer, crate::unix_time_ms()));
+    if let Err(error) = signed {
+        eprintln!("BlueRoute topology record not signed: {error}");
+    }
+}
+
+/// Whether this build and environment turn sending on.
+pub fn sending_requested() -> bool {
+    cfg!(feature = "experimental-join")
+        && std::env::var_os(TOPOLOGY_RECORDS_ENV).is_some_and(|value| value == "1")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
+
+    use blueroute_core::{CapabilitySource, Sourced};
+
+    use super::*;
+    use crate::LocalControlTlsIdentity;
+    use crate::control_tls::ControlRecordSigner;
+
+    fn network() -> NetworkId {
+        NetworkId::from_bytes([0x42; 16])
+    }
+
+    fn caps(nap: bool) -> NodeCapabilities {
+        NodeCapabilities {
+            adapter_usable: Some(Sourced::new(true, CapabilitySource::Measured)),
+            nap: Some(Sourced::new(nap, CapabilitySource::Measured)),
+            panu: Some(Sourced::new(true, CapabilitySource::Measured)),
+            connection_policy_ceiling: nap.then(|| Sourced::new(4, CapabilitySource::Measured)),
+            ..NodeCapabilities::default()
+        }
+    }
+
+    fn prefix() -> IpPrefix {
+        IpPrefix {
+            address: IpAddr::V4(Ipv4Addr::new(10, 44, 1, 0)),
+            prefix_len: 24,
+        }
+    }
+
+    struct Node {
+        identity: LocalControlTlsIdentity,
+        exchange: TopologyExchange,
+    }
+
+    impl Node {
+        fn new(id: u8) -> Self {
+            Self {
+                identity: LocalControlTlsIdentity::generate(NodeId::from_bytes([id; 16])).unwrap(),
+                exchange: TopologyExchange::default(),
+            }
+        }
+
+        fn id(&self) -> NodeId {
+            self.identity.node()
+        }
+
+        fn key(&self) -> SpkiSha256 {
+            self.identity.fingerprint()
+        }
+
+        fn refresh(&self, hosted: bool, uplink: Option<&Node>, peers: &[&Node], now: u64) {
+            let local = LocalTopology {
+                network: network(),
+                node: self.id(),
+                capabilities: caps(hosted),
+                hosted: hosted.then(prefix),
+                uplink: uplink.map(Node::id),
+                peers: peers.iter().map(|peer| (peer.id(), peer.key())).collect(),
+            };
+            let signer = ControlRecordSigner::new(&self.identity).unwrap();
+            self.exchange.refresh(&local, &signer, now).unwrap();
+        }
+
+        /// Deliver everything `self` offers `to`, as the session would.
+        fn offer(&self, to: &Node, now: u64) -> Vec<Option<ReportOutcome>> {
+            self.exchange
+                .outgoing_for(to.id(), now)
+                .iter()
+                .map(|message| to.exchange.receive(message, self.id(), self.key(), now))
+                .collect()
+        }
+    }
+
+    /// A host with two clients: each client's record reaches the other through the host, admitted
+    /// by the host's vouch, so all three hold the same three reports. Nothing reaches a client
+    /// that the host did not verify first.
+    #[test]
+    fn records_reach_every_member_through_the_host() {
+        let (host, a, b) = (Node::new(1), Node::new(2), Node::new(3));
+        host.refresh(true, None, &[&a, &b], 1_000);
+        a.refresh(false, Some(&host), &[&host], 1_000);
+        b.refresh(false, Some(&host), &[&host], 1_000);
+        // Clients send theirs to the host; the host verifies them with their session pins.
+        assert!(a.offer(&host, 1_100).iter().all(Option::is_some));
+        assert!(b.offer(&host, 1_100).iter().all(Option::is_some));
+        // The host relays: two vouches and three reports to each client, minus the client's own.
+        let to_a = host.exchange.outgoing_for(a.id(), 1_200);
+        assert_eq!(to_a.len(), 2 + 2);
+        host.offer(&a, 1_200);
+        host.offer(&b, 1_200);
+        for node in [&host, &a, &b] {
+            let origins: Vec<NodeId> = node
+                .exchange
+                .current_reports(1_300)
+                .iter()
+                .map(|report| report.origin)
+                .collect();
+            assert_eq!(origins, vec![host.id(), a.id(), b.id()]);
+        }
+        // The host's own record names its segment, and each client's link uses the same segment.
+        let reports = a.exchange.current_reports(1_300);
+        let hosted = reports[0].hosted_segment.unwrap().0;
+        assert_eq!(hosted, segment_id(network(), host.id()));
+        assert_eq!(reports[1].links[&host.id()].0, hosted);
+        // Offering again changes nothing: duplicates are harmless.
+        assert!(
+            host.offer(&a, 1_400)
+                .iter()
+                .all(|outcome| *outcome == Some(ReportOutcome::Duplicate))
+        );
+    }
+
+    #[test]
+    fn records_from_unvouched_or_wrong_signers_are_ignored() {
+        let (host, a, stranger) = (Node::new(1), Node::new(2), Node::new(9));
+        host.refresh(true, None, &[&a], 1_000);
+        a.refresh(false, Some(&host), &[&host], 1_000);
+        stranger.refresh(false, Some(&host), &[&host], 1_000);
+        // The host relays a stranger's record it never vouched for: the client cannot admit it.
+        let stranger_record = stranger.exchange.outgoing_for(a.id(), 1_000);
+        for message in &stranger_record {
+            assert_eq!(
+                a.exchange.receive(message, host.id(), host.key(), 1_100),
+                None
+            );
+        }
+        // A record claimed by the session peer but signed by someone else does not verify.
+        assert_eq!(
+            a.exchange
+                .receive(&stranger_record[0], host.id(), host.key(), 1_100),
+            None
+        );
+        // A client's own record echoed back is ignored.
+        let own = a.exchange.outgoing_for(host.id(), 1_000);
+        assert_eq!(
+            a.exchange.receive(&own[0], host.id(), host.key(), 1_100),
+            None
+        );
+        // Only records: a heartbeat is not handled here.
+        assert_eq!(
+            a.exchange
+                .receive(&ControlMessage::Heartbeat, host.id(), host.key(), 1_100),
+            None
+        );
+    }
+
+    #[test]
+    fn refresh_is_rate_limited_and_sequences_move_forward() {
+        let (host, a) = (Node::new(1), Node::new(2));
+        host.refresh(true, None, &[&a], 50_000);
+        let first = host.exchange.current_reports(50_000)[0].sequence;
+        // Within the refresh interval nothing is re-signed.
+        host.refresh(true, None, &[&a], 50_000 + 19_999);
+        assert_eq!(host.exchange.current_reports(50_000)[0].sequence, first);
+        // After it, a newer sequence, even if the clock went back.
+        host.refresh(true, None, &[&a], 50_000 + 20_000);
+        let second = host.exchange.current_reports(70_000)[0].sequence;
+        assert!(second > first);
+    }
+
+    #[test]
+    fn one_sender_is_limited_per_window() {
+        let (host, a) = (Node::new(1), Node::new(2));
+        host.refresh(true, None, &[&a], 1_000);
+        a.refresh(false, Some(&host), &[&host], 1_000);
+        let message = &host.exchange.outgoing_for(a.id(), 1_000)[0];
+        let accepted = (0..MAX_RECORDS_PER_SENDER + 10)
+            .filter(|_| {
+                a.exchange
+                    .receive(message, host.id(), host.key(), 1_500)
+                    .is_some()
+            })
+            .count();
+        assert_eq!(accepted, MAX_RECORDS_PER_SENDER as usize);
+        // A new window accepts again.
+        assert!(
+            a.exchange
+                .receive(message, host.id(), host.key(), 21_500)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn sending_is_off_by_default() {
+        assert!(!TopologyExchange::default().sending());
+        if std::env::var_os(TOPOLOGY_RECORDS_ENV).is_none() {
+            assert!(!sending_requested());
+        }
+    }
+
+    #[test]
+    fn segment_ids_are_stable_and_distinct() {
+        let (one, two) = (NodeId::from_bytes([1; 16]), NodeId::from_bytes([2; 16]));
+        assert_eq!(segment_id(network(), one), segment_id(network(), one));
+        assert_ne!(segment_id(network(), one), segment_id(network(), two));
+        assert_ne!(
+            segment_id(network(), one),
+            segment_id(NetworkId::from_bytes([0x43; 16]), one)
+        );
+    }
+}

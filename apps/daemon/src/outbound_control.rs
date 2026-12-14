@@ -498,10 +498,12 @@ pub fn run_registered_panu_supervision_until_stopped(
     trust: &DurablePeerTrustOperations,
     expected: &PinnedControlTlsPeer,
     stop: &AtomicBool,
+    topology: JoinerTopology<'_>,
 ) -> Result<(), CoreError> {
     let mut last_heartbeat = Instant::now();
     let admitted = last_heartbeat;
     let mut backends = None;
+    let mut records_offered_at = None;
     run_bounded_supervision_until_stopped(
         session,
         stop,
@@ -529,7 +531,16 @@ pub fn run_registered_panu_supervision_until_stopped(
                         "outbound PANU session clock regressed",
                     ))
                 })?;
-                session.receive_next_with_budget_at(now_ms, INBOUND_READ_SLICE)
+                let read = session.receive_next_with_budget_at(now_ms, INBOUND_READ_SLICE);
+                if let Ok(ControlSessionRead::Frames(frames)) = &read {
+                    crate::topology_exchange::receive_frames(
+                        topology.exchange,
+                        frames,
+                        session.peer(),
+                        session.peer_key(),
+                    );
+                }
+                read
             })?;
             if stop.load(Ordering::Acquire) {
                 return Ok(());
@@ -549,10 +560,45 @@ pub fn run_registered_panu_supervision_until_stopped(
                         )
                     })
                 },
+            )?;
+            // P9-004 T5b: this client's own record, offered to its host with what it relays.
+            let local = crate::topology_exchange::LocalTopology {
+                network: session.network(),
+                node: topology.identity.node(),
+                capabilities: topology.capabilities.clone(),
+                hosted: None,
+                uplink: Some(session.peer()),
+                peers: [(session.peer(), session.peer_key())].into(),
+            };
+            crate::topology_exchange::refresh_if_sending(
+                topology.exchange,
+                &local,
+                topology.identity,
+            );
+            crate::topology_exchange::offer_records_if_due(
+                topology.exchange,
+                session,
+                &mut records_offered_at,
+                Duration::from_millis(100),
             )
+            .map_err(|error| {
+                CoreError::with_diagnostic(
+                    ErrorKind::PanFailure,
+                    "authenticated outbound PANU topology record failed",
+                    error.to_string(),
+                )
+            })
         },
         RegisteredControlSession::cancel,
     )
+}
+
+/// What the joiner's supervision needs for the topology record exchange (P9-004 T5b).
+#[derive(Clone, Copy)]
+pub struct JoinerTopology<'a> {
+    pub exchange: &'a crate::topology_exchange::TopologyExchange,
+    pub identity: &'a LocalControlTlsIdentity,
+    pub capabilities: &'a blueroute_core::NodeCapabilities,
 }
 
 /// Classify a failed TLS/Hello/registry setup. Running out of time, or a transport error, is the

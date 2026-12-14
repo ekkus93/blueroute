@@ -37,6 +37,8 @@ pub enum SessionWriteError {
     SequenceExhausted,
     Encode(ControlFrameError),
     Poisoned,
+    /// `write_record_with_deadline` was given something other than a topology record.
+    NotARecord,
 }
 
 /// Errors from the bounded transport path. A partial write always poisons
@@ -121,6 +123,23 @@ impl SessionControlWriter {
         deadline: Instant,
     ) -> Result<(), SessionWriteIoError> {
         self.write_message_with_deadline(destination, deadline, ControlMessage::NetworkClosed)
+    }
+
+    /// Write one origin-signed topology record (P9-004 T5b): `LinkState` or `MemberVouch` only,
+    /// never a liveness or terminal message. Errors poison the writer like any other write.
+    pub fn write_record_with_deadline<W: DeadlineControlWrite>(
+        &mut self,
+        destination: &mut W,
+        deadline: Instant,
+        message: ControlMessage,
+    ) -> Result<(), SessionWriteIoError> {
+        if !matches!(
+            message,
+            ControlMessage::LinkState { .. } | ControlMessage::MemberVouch { .. }
+        ) {
+            return Err(SessionWriteIoError::State(SessionWriteError::NotARecord));
+        }
+        self.write_message_with_deadline(destination, deadline, message)
     }
 
     fn write_message_with_deadline<W: DeadlineControlWrite>(

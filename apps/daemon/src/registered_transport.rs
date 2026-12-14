@@ -132,6 +132,11 @@ impl<'a> RegisteredControlSession<'a> {
         self.key.peer
     }
 
+    /// The peer's key digest, as verified by mutual TLS against its pin.
+    pub const fn peer_key(&self) -> blueroute_protocol::peer_pin::SpkiSha256 {
+        self.session.peer().fingerprint()
+    }
+
     /// What the peer reported about itself in its Hello: claims, for display only.
     pub const fn facts(&self) -> &blueroute_protocol::control::HelloFacts {
         self.session.facts()
@@ -177,6 +182,22 @@ impl<'a> RegisteredControlSession<'a> {
     pub fn send_heartbeat_until(&mut self, deadline: Instant) -> Result<(), ControlSessionError> {
         self.ensure_active_registration()?;
         let result = self.session.send_heartbeat_until(deadline);
+        if result.is_err() {
+            self.close_and_retire();
+        } else {
+            self.ensure_active_registration()?;
+        }
+        result
+    }
+
+    /// Send one topology record (P9-004 T5b); a failure retires the session like a heartbeat's.
+    pub fn send_record_until(
+        &mut self,
+        message: blueroute_protocol::control::ControlMessage,
+        deadline: Instant,
+    ) -> Result<(), ControlSessionError> {
+        self.ensure_active_registration()?;
+        let result = self.session.send_record_until(message, deadline);
         if result.is_err() {
             self.close_and_retire();
         } else {

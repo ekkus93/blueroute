@@ -48,6 +48,24 @@ fn configure_join_gate(
     Ok(opened)
 }
 
+/// Send topology records only in an `experimental-join` build with the switch set (P9-004 T5b):
+/// a peer from before T5a ends the session on one. Receiving is always on and changes nothing.
+fn configure_topology_records(peers: &AuthenticatedControlPeers) {
+    if !blueroute_daemon::topology_records_requested() {
+        return;
+    }
+    peers.topology().enable_sending();
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "component": "daemon_runtime",
+            "event": "topology_records_enabled",
+            "outcome": "warning",
+            "detail": "sending signed topology records: hardware-test build; peers must run T5a",
+        })
+    );
+}
+
 /// The only argument the daemon accepts: the package-removal maintenance mode (CR-F5).
 const REMOVE_OWNED_NETWORKING: &str = "--remove-owned-networking";
 
@@ -166,6 +184,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         &state_directory,
     )));
     let control_peers = AuthenticatedControlPeers::default();
+    configure_topology_records(&control_peers);
     let join_network_operations = Arc::new(configure_join_gate(
         TransactionalJoinNetworkOperations::with_ipv4_pool(
             NetworkMembershipStore::new(membership_path.clone()),

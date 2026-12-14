@@ -90,6 +90,26 @@ impl ActiveControlSession<'_> {
         Ok(())
     }
 
+    /// Send one origin-signed topology record (P9-004 T5b). A failed write ends the session, as a
+    /// failed heartbeat does.
+    pub fn send_record_until(
+        &mut self,
+        message: blueroute_protocol::control::ControlMessage,
+        deadline: Instant,
+    ) -> Result<(), ControlSessionError> {
+        self.authorize_outbound()?;
+        if self
+            .writer
+            .write_record_with_deadline(&mut self.stream, deadline, message)
+            .is_err()
+        {
+            self.terminal = true;
+            self.stream.close();
+            return Err(ControlSessionError::OutboundFailure);
+        }
+        Ok(())
+    }
+
     /// Send the terminal Goodbye and TLS close-notify. The peer's clean EOF
     /// still needs to be consumed by `receive_next_at` before this closes.
     pub fn send_goodbye_until(&mut self, deadline: Instant) -> Result<(), ControlSessionError> {

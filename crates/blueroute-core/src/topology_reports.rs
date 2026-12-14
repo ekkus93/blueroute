@@ -61,6 +61,10 @@ fn refused(message: &'static str) -> CoreError {
 #[derive(Clone, Debug, Default)]
 pub struct ReportStore {
     reports: BTreeMap<NodeId, MemberReport>,
+    /// The last sequence accepted from each origin, kept after its report expires: a record's
+    /// lifetime runs from when it is received, so without this a relay could replay an expired
+    /// record and have it counted again. Forgetting an origin clears it.
+    floors: BTreeMap<NodeId, u64>,
 }
 
 impl ReportStore {
@@ -72,21 +76,41 @@ impl ReportStore {
         if report.expires_at_ms <= now_ms {
             return Err(refused("report has already expired"));
         }
-        match self.reports.get(&report.origin) {
+        let held = self.reports.get(&report.origin);
+        if held.is_none()
+            && self
+                .floors
+                .get(&report.origin)
+                .is_some_and(|floor| report.sequence <= *floor)
+        {
+            return Err(refused("report sequence is not newer than an expired one"));
+        }
+        match held {
             Some(held) if report.sequence < held.sequence => {
                 Err(refused("report sequence rolled back"))
             }
+            // The same record relayed later carries a later receipt-based expiry: compare the
+            // rest, and keep the held expiry, so relaying cannot extend a record's life.
             Some(held) if report.sequence == held.sequence => {
-                if *held == report {
+                let same = MemberReport {
+                    expires_at_ms: held.expires_at_ms,
+                    ..report
+                };
+                if *held == same {
                     Ok(ReportOutcome::Duplicate)
                 } else {
                     Err(refused("different report with the same sequence"))
                 }
             }
             held => {
-                if held.is_none() && self.reports.len() >= MAX_STORED_MEMBERS {
+                if held.is_none()
+                    && (self.reports.len() >= MAX_STORED_MEMBERS
+                        || (!self.floors.contains_key(&report.origin)
+                            && self.floors.len() >= MAX_STORED_MEMBERS * 4))
+                {
                     return Err(refused("report store is full"));
                 }
+                self.floors.insert(report.origin, report.sequence);
                 self.reports.insert(report.origin, report);
                 Ok(ReportOutcome::Stored)
             }
@@ -94,6 +118,7 @@ impl ReportStore {
     }
 
     pub fn forget(&mut self, origin: NodeId) -> bool {
+        self.floors.remove(&origin);
         self.reports.remove(&origin).is_some()
     }
 
@@ -297,6 +322,8 @@ pub struct Admission {
 #[derive(Clone, Debug, Default)]
 pub struct VouchStore {
     vouches: BTreeMap<(NodeId, NodeId), MemberVouch>,
+    /// As for reports: the last accepted sequence per pair, kept after expiry.
+    floors: BTreeMap<(NodeId, NodeId), u64>,
 }
 
 impl VouchStore {
@@ -308,21 +335,39 @@ impl VouchStore {
             return Err(refused("self vouch"));
         }
         let key = (vouch.voucher, vouch.member);
-        match self.vouches.get(&key) {
+        let held = self.vouches.get(&key);
+        if held.is_none()
+            && self
+                .floors
+                .get(&key)
+                .is_some_and(|floor| vouch.sequence <= *floor)
+        {
+            return Err(refused("vouch sequence is not newer than an expired one"));
+        }
+        match held {
             Some(held) if vouch.sequence < held.sequence => {
                 Err(refused("vouch sequence rolled back"))
             }
             Some(held) if vouch.sequence == held.sequence => {
-                if *held == vouch {
+                let same = MemberVouch {
+                    expires_at_ms: held.expires_at_ms,
+                    ..vouch
+                };
+                if *held == same {
                     Ok(ReportOutcome::Duplicate)
                 } else {
                     Err(refused("different vouch with the same sequence"))
                 }
             }
             held => {
-                if held.is_none() && self.vouches.len() >= MAX_STORED_VOUCHES {
+                if held.is_none()
+                    && (self.vouches.len() >= MAX_STORED_VOUCHES
+                        || (!self.floors.contains_key(&key)
+                            && self.floors.len() >= MAX_STORED_VOUCHES * 4))
+                {
                     return Err(refused("vouch store is full"));
                 }
+                self.floors.insert(key, vouch.sequence);
                 self.vouches.insert(key, vouch);
                 Ok(ReportOutcome::Stored)
             }
@@ -486,6 +531,15 @@ mod tests {
             store.accept(first.clone(), 1).unwrap(),
             ReportOutcome::Duplicate
         );
+        // The same record relayed later has a later receipt-based expiry: still a duplicate, and
+        // the held expiry stays, so a relay cannot keep a silent origin's record alive.
+        let mut relayed = first.clone();
+        relayed.expires_at_ms += 30_000;
+        assert_eq!(store.accept(relayed, 2).unwrap(), ReportOutcome::Duplicate);
+        assert_eq!(
+            store.current(0).next().unwrap().expires_at_ms,
+            first.expires_at_ms
+        );
         let mut equivocation = first.clone();
         sees(&mut equivocation, 2, 10);
         assert!(store.accept(equivocation, 2).is_err());
@@ -502,6 +556,23 @@ mod tests {
         // Expiry removes the origin; its links then leave the graph.
         assert_eq!(store.expire(60_000), BTreeSet::from([node(1)]));
         assert_eq!(store.current(0).count(), 0);
+        // A replay of an expired record gets a fresh lifetime when received, but its sequence is
+        // no newer than the last one accepted, so it is refused. A newer one is accepted.
+        let mut replayed = report(1, None);
+        replayed.sequence = 6;
+        replayed.expires_at_ms = 120_000;
+        assert!(store.accept(replayed.clone(), 60_000).is_err());
+        replayed.sequence = 7;
+        assert_eq!(
+            store.accept(replayed, 60_000).unwrap(),
+            ReportOutcome::Stored
+        );
+        // Forgetting an origin (revocation) clears its floor.
+        assert!(store.forget(node(1)));
+        let mut fresh = report(1, None);
+        fresh.sequence = 1;
+        fresh.expires_at_ms = 120_000;
+        assert_eq!(store.accept(fresh, 60_000).unwrap(), ReportOutcome::Stored);
         // The store is bounded.
         let mut full = ReportStore::default();
         for index in 0..MAX_STORED_MEMBERS {
@@ -660,9 +731,18 @@ mod tests {
         assert_eq!(admitted(&store, 2, &none, 60_000), None);
         let mut withdrawal = vouch(1, 2, 2);
         withdrawal.withdrawn = true;
-        store.accept(withdrawal, 1).unwrap();
+        store.accept(withdrawal.clone(), 1).unwrap();
         assert_eq!(admitted(&store, 2, &none, 1), None);
         assert!(store.accept(vouch(1, 2, 1), 2).is_err());
+        // A relayed copy of the withdrawal, with a later expiry, is a duplicate.
+        let mut relayed = withdrawal;
+        relayed.expires_at_ms += 30_000;
+        assert_eq!(store.accept(relayed, 3).unwrap(), ReportOutcome::Duplicate);
+        // After the withdrawal expires, the old vouch still cannot be replayed.
+        store.expire(60_000);
+        let mut replay = vouch(1, 2, 1);
+        replay.expires_at_ms = 120_000;
+        assert!(store.accept(replay, 60_000).is_err());
     }
 
     #[test]
