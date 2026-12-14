@@ -14,8 +14,10 @@ cargo test --workspace --locked
 ```
 
 `cargo test --workspace` includes `tools/doc-check`, which fails on broken doc links or anchors,
-uneven Markdown tables and inconsistent task registers; `cargo run -p blueroute-doc-check --locked`
-lists every finding (CCR-R3-06).
+uneven Markdown tables and inconsistent task registers, and when an `#[ignore]` test has no CI
+line running it (or a CI `--ignored` line selects nothing); `cargo run -p blueroute-doc-check
+--locked` lists every finding (CCR-R3-06, CCF-INTEGRATION-04). A new ignored test needs its CI
+line in `.github/workflows/ci.yml` and its entry below.
 
 Integration tests are `#[ignore]` and need a private bus. Run each as:
 

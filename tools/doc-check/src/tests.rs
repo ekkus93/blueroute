@@ -181,3 +181,144 @@ fn ranges_expand_and_unknown_ids_are_reported() {
     assert_eq!(found, ["T-A-01", "T-A-02", "T-A-03"]);
     assert_eq!(unknown, ["C-09-01"]);
 }
+
+mod ignored_tests {
+    //! CCF-INTEGRATION-04: the ignored-test rule, each case with a failing control.
+
+    use crate::ignored::*;
+
+    // `IGNORE` stands for the attribute, so no line of this file starts with it.
+    const SOURCE: &str = "#[test]\nIGNORE = \"needs a private bus: run with dbus-run-session\"]\n\
+                          fn parent_over_a_private_bus() {}\n\n#[test]\n\
+                          IGNORE = \"run by parent_over_a_private_bus\"]\nfn scenario_one() {}\n\
+                          fn helper() { let _ = \"IGNORE] fn not_a_test()\"; }\n";
+
+    fn source(text: &str) -> String {
+        text.replace("IGNORE", "#[ignore")
+    }
+
+    fn lib_tests() -> Vec<IgnoredTest> {
+        parse_ignored(
+            "apps/daemon/src/area/bus_tests.rs",
+            &source(SOURCE),
+            "blueroute-daemon",
+            &Target::Source("area::bus_tests".to_owned()),
+        )
+    }
+
+    fn integration(name: &str, reason: &str) -> Vec<IgnoredTest> {
+        let text = source(&format!(
+            "#[test]\nIGNORE = \"{reason}\"]\nasync fn {name}() {{}}\n"
+        ));
+        parse_ignored(
+            "crates/blueroute-client/tests/watcher.rs",
+            &text,
+            "blueroute-client",
+            &Target::Integration("watcher".to_owned()),
+        )
+    }
+
+    #[test]
+    fn attributes_inside_strings_are_not_tests_and_reasons_are_kept() {
+        let tests = lib_tests();
+        let names: Vec<&str> = tests.iter().map(|test| test.name.as_str()).collect();
+        assert_eq!(names, ["parent_over_a_private_bus", "scenario_one"]);
+        assert_eq!(tests[1].reason, "run by parent_over_a_private_bus");
+        assert_eq!(tests[0].line, 2);
+    }
+
+    #[test]
+    fn an_exact_lib_run_under_a_bus_covers_the_parent_and_its_scenario() {
+        let ci = "        run: dbus-run-session -- cargo test -p blueroute-daemon --lib --locked -- \
+                  --ignored --exact area::bus_tests::parent_over_a_private_bus\n";
+        assert_eq!(check_ignored(&lib_tests(), &parse_invocations(ci)), []);
+    }
+
+    #[test]
+    fn a_test_no_ci_line_runs_is_reported() {
+        let ci = "        run: dbus-run-session -- cargo test -p blueroute-daemon --lib --locked -- \
+                  --ignored --exact area::bus_tests::another\n";
+        let findings = check_ignored(&lib_tests(), &parse_invocations(ci));
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(
+            findings[0]
+                .message
+                .contains("`parent_over_a_private_bus` is run by no")
+        );
+        // The stale exact name runs nothing, which is the silent skip this check exists for.
+        assert!(findings[1].message.contains("selects no ignored test"));
+        assert_eq!(findings[1].line, 1);
+    }
+
+    #[test]
+    fn a_bus_test_run_without_a_private_bus_is_reported() {
+        let ci = "        run: cargo test -p blueroute-daemon --lib --locked -- --ignored \
+                  --exact area::bus_tests::parent_over_a_private_bus\n";
+        let findings = check_ignored(&lib_tests(), &parse_invocations(ci));
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("without dbus-run-session"));
+    }
+
+    #[test]
+    fn a_scenario_whose_parent_is_missing_is_reported() {
+        let mut tests = lib_tests();
+        tests.remove(0);
+        let ci = "        run: dbus-run-session -- cargo test -p blueroute-daemon --lib --locked -- \
+                  --ignored scenario_one\n";
+        let findings = check_ignored(&tests, &parse_invocations(ci));
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0]
+                .message
+                .contains("not an ignored test in this file")
+        );
+    }
+
+    #[test]
+    fn package_target_and_filter_must_all_match() {
+        let tests = integration(
+            "tui_watcher_sees_owner_change",
+            "needs a private D-Bus session",
+        );
+        let covered = |ci: &str| check_ignored(&tests, &parse_invocations(ci)).is_empty();
+        assert!(covered(
+            "dbus-run-session -- cargo test -p blueroute-client --test watcher --locked -- --ignored"
+        ));
+        assert!(covered(
+            "dbus-run-session -- cargo test -p blueroute-client --test watcher --locked \
+             tui_watcher_sees_owner_change -- --ignored --exact"
+        ));
+        assert!(covered(
+            "dbus-run-session -- cargo test -p blueroute-client --test watcher -- --ignored owner"
+        ));
+        // Another package, another test file, the library, an inexact name or a test without
+        // `--ignored` does not run it.
+        for ci in [
+            "dbus-run-session -- cargo test -p blueroute-daemon --test watcher -- --ignored",
+            "dbus-run-session -- cargo test -p blueroute-client --test owner_watch -- --ignored",
+            "dbus-run-session -- cargo test -p blueroute-client --lib -- --ignored",
+            "dbus-run-session -- cargo test -p blueroute-client --test watcher -- --ignored \
+             --exact tui_watcher",
+            "dbus-run-session -- cargo test -p blueroute-client --test watcher",
+        ] {
+            assert!(!covered(ci), "{ci}");
+        }
+    }
+
+    #[test]
+    fn a_redirected_probe_line_is_parsed_up_to_the_redirection() {
+        let ci = "          if cargo test -p blueroute-protocol --test ci_failure_probe --locked -- \
+                  --ignored --exact deliberate_ci_failure_probe >\"$log\" 2>&1; then\n";
+        let found = parse_invocations(ci);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].filter.as_deref(),
+            Some("deliberate_ci_failure_probe")
+        );
+        assert_eq!(
+            found[0].selector,
+            Selector::Test("ci_failure_probe".to_owned())
+        );
+        assert!(found[0].exact && !found[0].bus);
+    }
+}

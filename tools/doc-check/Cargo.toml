@@ -1,6 +1,6 @@
 [package]
 name = "blueroute-doc-check"
-description = "Repository documentation consistency checks (CCR-R3-06). Not shipped."
+description = "Repository documentation and CI-coverage consistency checks (CCR-R3-06, CCF-INTEGRATION-04). Not shipped."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

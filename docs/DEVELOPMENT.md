@@ -68,7 +68,10 @@ Markdown, a table row with the wrong number of cells, a repeated or missing orig
 `TODO.md` and `TODO_CONSOLIDATED.md`, and, in the consolidated remediation and follow-up
 registers, a repeated task ID, a requirement without exactly one owner row, a scenario or owner
 naming an unknown task, a parent state that disagrees with its tasks, or an evidence row that
-disagrees with its parent. To list every finding at once:
+disagrees with its parent. It also fails when an `#[ignore]` test is run by no
+`cargo test ... --ignored` line in `.github/workflows/ci.yml`, when a test whose ignore reason
+mentions a bus is run without `dbus-run-session`, or when such a CI line selects no ignored test
+and so would pass while running nothing (CCF-INTEGRATION-04). To list every finding at once:
 
 ```bash
 cargo run -p blueroute-doc-check --locked
@@ -134,6 +137,27 @@ system `/tmp`. An explicitly set `TMPDIR` still takes precedence.
 
 Use namespaces, virtual interfaces, fake D-Bus services, or controlled system services when practical. These tests may require a Linux runner but should avoid physical radio requirements unless the behavior under test is inherently hardware-dependent.
 
+Tests that need a D-Bus broker are `#[ignore]`, so `cargo test --workspace` skips them, and each
+runs in CI under its own `dbus-run-session` (the commands are listed in `CLAUDE.md` and
+`.github/workflows/ci.yml`). Their isolation:
+
+- **Broker.** A private session bus per CI line. Tests that need the system bus re-run their own
+  binary with `DBUS_SYSTEM_BUS_ADDRESS` set to that private bus.
+- **Services.** Stand-ins replace BlueZ, NetworkManager, logind and PolicyKit on that bus. No
+  host service, adapter or network configuration is touched.
+- **State.** File stores live in temporary directories, and control sessions use mutual TLS on
+  loopback.
+
+A test ignored with the reason `run by <parent>` is a scenario that its parent runs in a child
+process; the parent asserts the child's pass count. The documentation check keeps every ignored
+test tied to a CI line (see [Required checks](#required-checks)).
+
+Tests of earlier daemons do not run older binaries. The supported older revisions are `af56171`
+(before C-02) and `b5d7b41` (C-02). Their restore and package-removal code is lifted into
+test-only modules: `apps/daemon/src/single_star/af56171_restore.rs`, `b5d7b41_restore.rs` and
+`apps/daemon/src/removal/older_scope.rs`. That code runs over today's file stores, as ordinary
+(not ignored) tests.
+
 ### Physical Bluetooth acceptance
 
 Real PAN/BNEP behavior, controller connection limits, throughput, range, suspend/resume, and adapter quirks require physical hardware. Record exact evidence under `docs/platforms/` or `docs/hardware/`. A passing CI job is never a substitute for these tests.
@@ -148,7 +172,8 @@ Real PAN/BNEP behavior, controller connection limits, throughput, range, suspend
 - `apps/cli`: command-line client.
 - `apps/tui`: terminal UI.
 - `apps/desktop`: desktop/Tauri application boundary.
-- `tools/doc-check`: documentation consistency check, run by `cargo test` (not shipped).
+- `tools/doc-check`: documentation and CI-coverage consistency check, run by `cargo test` (not
+  shipped).
 - `docs/`: product, architecture, development, and test evidence.
 
 Every crate is implemented; [SPEC.md](SPEC.md) ("Current implementation status and boundaries") says what each one does and what is still incomplete. New functionality goes behind these boundaries.

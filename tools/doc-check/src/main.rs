@@ -15,8 +15,9 @@ fn main() -> ExitCode {
         println!("{finding}");
     }
     let files = blueroute_doc_check::markdown_files(&root).len();
+    let ignored = blueroute_doc_check::ignored::ignored_tests(&root).len();
     println!(
-        "{files} Markdown files checked, {} finding(s)",
+        "{files} Markdown files and {ignored} ignored tests checked, {} finding(s)",
         findings.len()
     );
     if findings.is_empty() {

@@ -9,7 +9,9 @@
 //!   row for each of them;
 //! - in each remediation register (a TODO with its companion SPEC), task IDs are unique, every
 //!   requirement is owned by exactly one row of known tasks, every scenario names known tasks,
-//!   parent states agree with their children, and the evidence register agrees with the parents.
+//!   parent states agree with their children, and the evidence register agrees with the parents;
+//! - every ignored test is run by a CI step, and every CI step that runs ignored tests selects one
+//!   ([`ignored`], CCF-INTEGRATION-04).
 //!
 //! The test `tests/repository_docs.rs` runs them in `cargo test --workspace`; the binary prints
 //! the same findings for a manual run.
@@ -18,6 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+
+pub mod ignored;
 
 /// One problem found in one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +88,7 @@ pub fn check_repository(root: &Path) -> Vec<Finding> {
             &read(root, register.spec),
         ));
     }
+    findings.extend(ignored::check_repository_ignored(root));
     findings
 }
 

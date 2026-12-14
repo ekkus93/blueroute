@@ -11,6 +11,13 @@ fn repository_documentation_is_consistent() {
         "found only {} Markdown files",
         files.len()
     );
+    // CCF-INTEGRATION-04: the ignored-test check must actually see the private-bus suites.
+    let ignored = blueroute_doc_check::ignored::ignored_tests(&root);
+    assert!(
+        ignored.len() > 100,
+        "found only {} ignored tests",
+        ignored.len()
+    );
     let findings = blueroute_doc_check::check_repository(&root);
     let report: Vec<String> = findings.iter().map(ToString::to_string).collect();
     assert!(
