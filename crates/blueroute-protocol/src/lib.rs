@@ -35,7 +35,7 @@ pub struct ApiVersion {
 impl ApiVersion {
     pub const CURRENT: Self = Self {
         major: 1,
-        minor: 10,
+        minor: 11,
     };
 
     pub const fn new(major: u16, minor: u16) -> Self {
@@ -220,6 +220,12 @@ pub struct DiagnosticSnapshot {
     pub authenticated_control_peers: Option<Vec<NodeId>>,
     #[serde(default)]
     pub recent_errors: Vec<DiagnosticFailure>,
+    /// API 1.11: the latest authenticated control sessions starting (`Active`) and ending
+    /// (`Disconnected`), oldest first and at most 16, the same sessions `topology` draws as links.
+    /// `None` when this daemon runs no control worker. Kept in memory only: a restarted daemon
+    /// starts with none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recent_link_transitions: Option<Vec<DiagnosticLinkTransition>>,
     /// Set while a committed host leave is still being cleaned up (C-02). Additive and
     /// optional: an older reader ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -267,6 +273,15 @@ pub struct DiagnosticTopologyLink {
     pub right: NodeId,
     pub state: LinkState,
     pub health: LinkHealth,
+}
+
+/// One authenticated control session with `peer` starting or ending (API 1.11). It says when the
+/// link `topology` shows came or went, not why, and nothing about radio quality.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DiagnosticLinkTransition {
+    pub timestamp_unix_ms: u64,
+    pub peer: NodeId,
+    pub state: LinkState,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -656,6 +671,7 @@ mod tests {
             interfaces: None,
             routes: None,
             topology: None,
+            recent_link_transitions: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
@@ -711,6 +727,7 @@ mod tests {
             interfaces: None,
             routes: None,
             topology: None,
+            recent_link_transitions: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,

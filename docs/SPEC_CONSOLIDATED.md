@@ -124,7 +124,7 @@ and [platform matrix format](platforms/CAPABILITY_MATRIX.md).
 
 ## Local API and authorization
 
-The current semantic API is **1.10**. Service and interface are `org.blueroute.Service1` and the
+The current semantic API is **1.11**. Service and interface are `org.blueroute.Service1` and the
 object path is `/org/blueroute/Service1`. A client accepts equal major versions and a server minor
 at least as high as its own requirement. Commands, responses, and typed events have a deterministic
 JSON codec with validated domain values. The public response schema changes additively within a

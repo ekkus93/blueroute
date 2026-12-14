@@ -243,7 +243,17 @@ pub(super) fn format_diagnostics(snapshot: &DiagnosticSnapshot) -> String {
             )
         },
     );
-    lines.push("Link transitions: unavailable (not exposed by daemon)".to_owned());
+    rows(
+        &mut lines,
+        "Link transitions (authenticated sessions starting and ending)",
+        snapshot.recent_link_transitions.as_deref(),
+        |transition| {
+            format!(
+                "unix_ms={} peer={} state={:?}",
+                transition.timestamp_unix_ms, transition.peer, transition.state
+            )
+        },
+    );
     lines.push(
         "Daemon observations only; not proof of authenticated peers or Bluetooth traffic."
             .to_owned(),
@@ -276,6 +286,7 @@ mod tests {
             interfaces: None,
             routes: None,
             topology: None,
+            recent_link_transitions: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
@@ -290,7 +301,9 @@ mod tests {
         assert!(text.contains("Routes: unavailable (not observed)"));
         assert!(text.contains("Topology: unavailable (not observed)"));
         assert!(text.contains("Adapter usable: unknown"));
-        assert!(text.contains("Link transitions: unavailable"));
+        assert!(text.contains(
+            "Link transitions (authenticated sessions starting and ending): unavailable"
+        ));
         assert!(!text.contains("Internet sharing"));
     }
 
@@ -417,5 +430,31 @@ mod tests {
         assert!(text.contains("...[truncated]"));
         assert!(text.contains("... 12 more omitted"));
         assert!(text.len() < 5000);
+    }
+
+    #[test]
+    fn link_transitions_are_listed_oldest_first() {
+        let mut snapshot = empty_snapshot();
+        let peer = blueroute_core::NodeId::from_bytes([0xab; 16]);
+        snapshot.recent_link_transitions = Some(vec![
+            blueroute_protocol::DiagnosticLinkTransition {
+                timestamp_unix_ms: 1_000,
+                peer,
+                state: blueroute_core::LinkState::Active,
+            },
+            blueroute_protocol::DiagnosticLinkTransition {
+                timestamp_unix_ms: 2_000,
+                peer,
+                state: blueroute_core::LinkState::Disconnected,
+            },
+        ]);
+        let text = format_diagnostics(&snapshot);
+        let up = text
+            .find(&format!("unix_ms=1000 peer={peer} state=Active"))
+            .unwrap();
+        let down = text
+            .find(&format!("unix_ms=2000 peer={peer} state=Disconnected"))
+            .unwrap();
+        assert!(up < down);
     }
 }

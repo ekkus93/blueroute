@@ -125,6 +125,16 @@ pub(super) fn format_diagnostics(
         },
     ));
     details.push(format_diagnostic_entries(
+        "Link transitions (authenticated sessions starting and ending)",
+        snapshot.recent_link_transitions.as_deref(),
+        |transition| {
+            format!(
+                "unix_ms={} peer={} state={:?}",
+                transition.timestamp_unix_ms, transition.peer, transition.state
+            )
+        },
+    ));
+    details.push(format_diagnostic_entries(
         "System adapters",
         snapshot
             .system
@@ -554,6 +564,7 @@ mod tests {
             interfaces: None,
             routes: None,
             topology: None,
+            recent_link_transitions: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
@@ -609,6 +620,7 @@ mod tests {
             interfaces: None,
             routes: None,
             topology: None,
+            recent_link_transitions: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
@@ -647,6 +659,7 @@ mod tests {
             interfaces: None,
             routes: None,
             topology: None,
+            recent_link_transitions: None,
             authenticated_control_peers: None,
             recent_errors: vec![],
             closing_network: None,
@@ -700,6 +713,7 @@ mod tests {
             interfaces: None,
             routes: None,
             topology: None,
+            recent_link_transitions: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,
@@ -758,6 +772,7 @@ mod tests {
             interfaces: Some(interfaces),
             routes: None,
             topology: None,
+            recent_link_transitions: None,
             authenticated_control_peers: None,
             recent_errors: vec![],
             closing_network: None,
@@ -786,6 +801,7 @@ mod tests {
             interfaces: None,
             routes: None,
             topology: None,
+            recent_link_transitions: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,

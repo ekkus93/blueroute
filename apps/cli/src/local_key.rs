@@ -199,6 +199,7 @@ mod tests {
             interfaces: None,
             routes: None,
             topology: None,
+            recent_link_transitions: None,
             authenticated_control_peers: None,
             recent_errors: Vec::new(),
             closing_network: None,

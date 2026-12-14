@@ -298,6 +298,9 @@ mod tests {
                 ],
                 "authenticated_control_peers": [PEER],
                 "routes": [],
+                "recent_link_transitions": [
+                    {"timestamp_unix_ms": 1_700_000_000_000_u64, "peer": PEER, "state": "active"}
+                ],
                 "topology": {
                     "nodes": [
                         {"id": NODE, "name": "home-pc", "reachability": "local"},
@@ -370,6 +373,7 @@ mod tests {
             "{name}"
         );
         assert_eq!(id_of("/diagnostics/authenticated_control_peers/0"), peer);
+        assert_eq!(id_of("/diagnostics/recent_link_transitions/0/peer"), peer);
         // The topology uses the same placeholders, including inside a link's id.
         let node = id_of("/nodes/0/id");
         assert_eq!(id_of("/diagnostics/topology/nodes/1/id"), peer);

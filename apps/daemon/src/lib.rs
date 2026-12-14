@@ -881,6 +881,10 @@ impl DaemonService {
                 .as_ref()
                 .map(AuthenticatedControlPeers::snapshot),
             recent_errors,
+            recent_link_transitions: self
+                .control_peers
+                .as_ref()
+                .map(AuthenticatedControlPeers::recent_transitions),
             closing_network: self
                 .network_operations
                 .as_ref()
@@ -1213,7 +1217,7 @@ fn fdo_error_class(error: &fdo::Error) -> &'static str {
     }
 }
 
-fn unix_time_ms() -> u64 {
+pub(crate) fn unix_time_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -1462,6 +1466,73 @@ mod local_node_tests {
         });
     }
 
+    /// P11-005: sessions starting and ending are kept, oldest first and at most 16; a tick that
+    /// changes nothing records nothing.
+    #[test]
+    fn diagnostics_list_link_transitions_as_sessions_start_and_end() {
+        let local = NodeId::from_bytes([0x76; 16]);
+        let first = NodeId::from_bytes([0xad; 16]);
+        let second = NodeId::from_bytes([0xae; 16]);
+        let peers = AuthenticatedControlPeers::default();
+        let service = DaemonService::new(local, HealthLevel::Healthy, NodeCapabilities::default())
+            .with_control_peers(peers.clone());
+        let transitions = || {
+            service
+                .diagnostics_snapshot()
+                .unwrap()
+                .recent_link_transitions
+                .expect("observed from the control worker")
+                .into_iter()
+                .map(|transition| (transition.peer, transition.state))
+                .collect::<Vec<_>>()
+        };
+        assert!(transitions().is_empty());
+        peers.set_for_tests(vec![first]);
+        peers.set_for_tests(vec![first]);
+        peers.set_for_tests(vec![first, second]);
+        peers.set_for_tests(vec![second]);
+        assert_eq!(
+            transitions(),
+            [
+                (first, LinkState::Active),
+                (second, LinkState::Active),
+                (first, LinkState::Disconnected),
+            ]
+        );
+        // A joined client's host comes and goes the same way.
+        let host = NodeId::from_bytes([0xaf; 16]);
+        let facts = blueroute_protocol::ReportedFacts {
+            software_version: "0.1.0".to_owned(),
+            capabilities: NodeCapabilities::default(),
+        };
+        let guard = peers.publish_joined_host(host, facts.clone());
+        // A newer session to the same host is not a gap.
+        let replaced = peers.publish_joined_host(host, facts);
+        drop(guard);
+        drop(replaced);
+        let all = transitions();
+        assert_eq!(
+            all[3..],
+            [(host, LinkState::Active), (host, LinkState::Disconnected)]
+        );
+        // Only the latest 16 are kept.
+        for _ in 0..10 {
+            peers.set_for_tests(Vec::new());
+            peers.set_for_tests(vec![second]);
+        }
+        let kept = service
+            .diagnostics_snapshot()
+            .unwrap()
+            .recent_link_transitions
+            .unwrap();
+        assert_eq!(kept.len(), 16);
+        assert!(
+            kept.windows(2)
+                .all(|pair| pair[0].timestamp_unix_ms <= pair[1].timestamp_unix_ms)
+        );
+        assert_eq!(kept.last().unwrap().state, LinkState::Active);
+    }
+
     /// A daemon without a control worker has no session observations, so topology stays
     /// unknown rather than an invented lone node.
     #[test]
@@ -1473,6 +1544,7 @@ mod local_node_tests {
         );
         let snapshot = service.diagnostics_snapshot().unwrap();
         assert!(snapshot.topology.is_none());
+        assert!(snapshot.recent_link_transitions.is_none());
         assert!(snapshot.observed_peers.is_none());
     }
 
@@ -1686,7 +1758,14 @@ mod local_node_tests {
         let joined = service.observable_state().unwrap();
         assert_ne!(alone, joined);
         peers.set_for_tests(Vec::new());
-        assert_eq!(service.observable_state().unwrap(), alone);
+        let departed = service.observable_state().unwrap();
+        // The departure shows; the snapshot does not return to `alone`, because diagnostics now
+        // list the session that came and went (P11-005).
+        assert_ne!(departed, joined);
+        assert_ne!(departed, alone);
+        // A recheck with nothing new publishes nothing new.
+        peers.set_for_tests(Vec::new());
+        assert_eq!(service.observable_state().unwrap(), departed);
     }
 
     #[test]

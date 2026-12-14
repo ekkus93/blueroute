@@ -484,7 +484,7 @@ task and acceptance procedures when implementing or closing it.
 | [P11-002](TODO.md#p11-002--implement-overviewstatus-screen) · Implement overview/status screen | Partial | Network, health, device count and capability information render in plain words. BR-01 governs freshness, and counts must retain their evidence scope. |
 | [P11-003](TODO.md#p11-003--implement-networks-screen) · Implement networks screen | Partial | Remembered networks and authorized create/leave/retry work. Complete nearby discovery and a supported join workflow. |
 | [P11-004](TODO.md#p11-004--implement-devices-screen) · Implement devices screen | Partial | Device state, reachability and details work. Document CLI-only trust operations and qualify routed peer presentation when live data is available. |
-| [P11-005](TODO.md#p11-005--implement-diagnostics-screen) · Implement diagnostics screen | Partial | Folded diagnostics render known capabilities, errors, interfaces and reconnect state. The daemon now supplies live topology and routes (2026-12-14, P13-008); link transitions are missing. |
+| [P11-005](TODO.md#p11-005--implement-diagnostics-screen) · Implement diagnostics screen | Partial | Folded diagnostics render known capabilities, errors, interfaces and reconnect state. The daemon now supplies live topology and routes (2026-12-14, P13-008) and link transitions (API 1.11); a rig check is pending. |
 | [P11-006](TODO.md#p11-006--tui-usability-review) · TUI usability review | Partial | Keyboard navigation, focus, helpful sizing and main quit paths have renderer tests. Review discoverability, modal keys and a text-only session. |
 
 ### P12 — Desktop

@@ -4,17 +4,17 @@
 //! Only durable enrolled pins can pass TLS and Hello. Active sessions poll
 //! replay-checked Heartbeat/Goodbye under bounded per-peer read slices.
 //! This does not enable production JoinNetwork or prove Bluetooth radio behavior.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use blueroute_core::{NetworkId, NodeCapabilities, NodeId, Sourced};
+use blueroute_core::{LinkState, NetworkId, NodeCapabilities, NodeId, Sourced};
 use blueroute_linux::NetworkMembershipStore;
-use blueroute_protocol::ReportedFacts;
 use blueroute_protocol::control::HelloFacts;
 use blueroute_protocol::session::{ConnectionDeadline, ConnectionStage, ControlSessionRegistry};
+use blueroute_protocol::{DiagnosticLinkTransition, ReportedFacts};
 use futures_lite::future;
 
 use crate::control_tls::ControlSessionRead;
@@ -67,6 +67,8 @@ struct PeerBoard {
     hosted: Vec<(NodeId, ReportedFacts)>,
     /// A joined client's host, while its supervised session is up.
     joined_host: Option<(NodeId, ReportedFacts, u64)>,
+    /// The latest sessions starting and ending, oldest first (P11-005).
+    transitions: VecDeque<DiagnosticLinkTransition>,
     next_generation: u64,
     /// The worker's current listener: its network and generation (C-02). A close request is
     /// scoped to one of these, so one for an earlier listener can never end a later one's
@@ -87,6 +89,47 @@ struct PeerBoard {
     /// Tests only: the last outcome the worker reported, kept after the leave takes it.
     #[cfg(test)]
     last_close_outcome_for_tests: Option<CloseOutcome>,
+}
+
+/// How many link transitions diagnostics keep (P11-005).
+const LINK_TRANSITIONS_KEPT: usize = 16;
+
+impl PeerBoard {
+    fn record(&mut self, peer: NodeId, state: LinkState) {
+        if self.transitions.len() == LINK_TRANSITIONS_KEPT {
+            self.transitions.pop_front();
+        }
+        self.transitions.push_back(DiagnosticLinkTransition {
+            timestamp_unix_ms: crate::unix_time_ms(),
+            peer,
+            state,
+        });
+    }
+
+    /// Replace the host's client list, recording each session that ended, then each that began.
+    fn replace_hosted(&mut self, peers: Vec<(NodeId, ReportedFacts)>) {
+        let listed = |list: &[(NodeId, ReportedFacts)], peer: NodeId| {
+            list.iter().any(|(known, _)| *known == peer)
+        };
+        let ended: Vec<NodeId> = self
+            .hosted
+            .iter()
+            .map(|(peer, _)| *peer)
+            .filter(|peer| !listed(&peers, *peer))
+            .collect();
+        let began: Vec<NodeId> = peers
+            .iter()
+            .map(|(peer, _)| *peer)
+            .filter(|peer| !listed(&self.hosted, *peer))
+            .collect();
+        for peer in ended {
+            self.record(peer, LinkState::Disconnected);
+        }
+        for peer in began {
+            self.record(peer, LinkState::Active);
+        }
+        self.hosted = peers;
+    }
 }
 
 /// One request to tell a listener's sessions that the network is closing (P7-006, C-02).
@@ -143,6 +186,14 @@ impl AuthenticatedControlPeers {
                 .as_ref()
                 .map(|(peer, facts, _)| (*peer, facts.clone()))
         })
+    }
+
+    /// The latest authenticated sessions starting and ending, oldest first (P11-005).
+    pub fn recent_transitions(&self) -> Vec<DiagnosticLinkTransition> {
+        self.0
+            .lock()
+            .map(|board| board.transitions.iter().cloned().collect())
+            .unwrap_or_default()
     }
 
     /// Refuse new admissions for `network` from now on (C-02). Called when a closure commits.
@@ -296,6 +347,15 @@ impl AuthenticatedControlPeers {
         let generation = self.0.lock().map_or(0, |mut board| {
             board.next_generation += 1;
             let generation = board.next_generation;
+            // A newer session to the same host replaces the old one without a gap.
+            match board.joined_host.as_ref().map(|(known, _, _)| *known) {
+                Some(known) if known == peer => {}
+                Some(known) => {
+                    board.record(known, LinkState::Disconnected);
+                    board.record(peer, LinkState::Active);
+                }
+                None => board.record(peer, LinkState::Active),
+            }
             board.joined_host = Some((peer, facts, generation));
             generation
         });
@@ -335,10 +395,12 @@ impl AuthenticatedControlPeers {
             capabilities: NodeCapabilities::default(),
         };
         if let Ok(mut board) = self.0.lock() {
-            board.hosted = peers
-                .into_iter()
-                .map(|peer| (peer, facts.clone()))
-                .collect();
+            board.replace_hosted(
+                peers
+                    .into_iter()
+                    .map(|peer| (peer, facts.clone()))
+                    .collect(),
+            );
         }
     }
 
@@ -350,7 +412,7 @@ impl AuthenticatedControlPeers {
         peers.sort_by_key(|(peer, _)| *peer.as_bytes());
         peers.dedup_by_key(|(peer, _)| *peer);
         if let Ok(mut board) = self.0.lock() {
-            board.hosted = peers;
+            board.replace_hosted(peers);
         }
     }
 }
@@ -399,8 +461,9 @@ impl Drop for JoinedHostGuard {
                 .joined_host
                 .as_ref()
                 .is_some_and(|(_, _, generation)| *generation == self.generation)
+            && let Some((peer, _, _)) = board.joined_host.take()
         {
-            board.joined_host = None;
+            board.record(peer, LinkState::Disconnected);
         }
     }
 }

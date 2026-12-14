@@ -9,7 +9,7 @@ The v1 local service uses:
 - service: `org.blueroute.Service1`
 - object: `/org/blueroute/Service1`
 - interface: `org.blueroute.Service1`
-- current semantic API version: `1.10`
+- current semantic API version: `1.11`
 
 Major versions are incompatible. Minor versions are additive. A client may use a server with the same major version when the client's minor version is less than or equal to the server's minor version. P5-005 is responsible for enforcing this negotiation before normal commands are sent.
 
@@ -66,6 +66,14 @@ the refusal exactly as before. `blueroute-client` reads the code with
 daemon, or an unknown code. The TUI and the desktop app (`authorization_dismissed`,
 `no_password_prompt`, `session_not_allowed`) word the refusal from the code. A 1.9 server rejects
 a 1.10 client at version negotiation.
+
+API 1.11 adds `recent_link_transitions` to `GetDiagnostics`: the latest authenticated control
+sessions starting (`active`) and ending (`disconnected`), each with a Unix time in milliseconds and
+the peer's NodeId, oldest first and at most 16 (`blueroute_protocol::DiagnosticLinkTransition`,
+P11-005). They are the sessions `topology` draws as links; they say when a link came or went, not
+why. The field is absent when the daemon runs no control worker, and the list is kept in memory
+only. An older client ignores the field. A 1.10 server rejects a 1.11 client at version
+negotiation.
 
 ## Payload encoding
 
