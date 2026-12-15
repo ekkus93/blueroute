@@ -2641,6 +2641,18 @@ Re-targeting is runtime only, like a member hub's role: after a restart the clie
 - Hardware: the two-machine rig join and reconnect ran with `.2`. They now use a NodeId-derived address and must be re-run before the join path counts as tested again.
 - Still T6d3c2b: the dial and lease for a member hub's target, and the vouched-key pin check.
 
+**T6d3c2b, the dial and lease for a member hub (software, 2026-12-14, not wired):**
+- `star_addresses(network, pool, hub_segment, node)` gives one star's segment, hub `.1` and this client's address:
+  - the bootstrap star with no segment;
+  - otherwise the hub's segment, which must be one the plan lets a hub serve.
+- `PanuControlRoute.segment`, `planned_panu_control_endpoint`, `connect_managed_panu` and `managed_panu_lease` take that optional segment. Every existing caller passes none, so the bootstrap path is unchanged. `client_target` uses the same helper.
+- The pin check needed no change: `require_approved_pinned_tls_peer` already accepts a key vouched through a chain from this node's approvals when vouched admission is on (D6). TLS still proves possession, and every frame rechecks it.
+- Tests:
+  - the bootstrap star and a member hub's star, with refused segments;
+  - a member hub's endpoint from the client's own lease there. The bootstrap lease does not fit it, and a disallowed segment selects nothing.
+- Sabotage checked: skipping the segment check, and dialling the first host instead of the member hub, each fail the tests.
+- Next: T6d3c3, the reconnector moves the client's link and session when its actuator attaches it to another hub.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

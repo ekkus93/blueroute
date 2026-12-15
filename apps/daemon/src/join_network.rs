@@ -908,12 +908,13 @@ pub(crate) async fn connect_managed_panu(
     pool: Ipv4AddressPool,
     network: NetworkId,
     node: NodeId,
+    segment: Option<blueroute_core::IpPrefix>,
     host: PeerHandle,
 ) -> Result<JoinPanLink, CoreError> {
-    let plan = Ipv4StarAddressPlan::for_network(network, pool)?;
-    let client = plan.client(node)?;
+    let star = blueroute_core::star_addresses(network, pool, segment, node)?;
+    let client = star.client;
     let network_manager = NetworkManagerBackend::connect_system().await?;
-    ensure_ipv4_segment_available(plan.segment, network_manager.active_ipv4_prefixes().await?)?;
+    ensure_ipv4_segment_available(star.segment, network_manager.active_ipv4_prefixes().await?)?;
     let bluez = BluezBackend::connect_system().await?;
     // RIG-21: a host paired before it started hosting is cached without its network service,
     // and NetworkManager then offers no Bluetooth device for it. Say how to fix that instead
@@ -969,12 +970,13 @@ pub(crate) async fn managed_panu_lease(
     pool: Ipv4AddressPool,
     network: NetworkId,
     node: NodeId,
+    segment: Option<blueroute_core::IpPrefix>,
     link: &JoinPanLink,
 ) -> Result<JoinIpLease, CoreError> {
-    let plan = Ipv4StarAddressPlan::for_network(network, pool)?;
+    let star = blueroute_core::star_addresses(network, pool, segment, node)?;
     let address = InterfaceAddress {
         interface: link.interface().clone(),
-        prefix: plan.client(node)?,
+        prefix: star.client,
         owner: network,
     };
     if NetworkManagerBackend::connect_system()
@@ -1071,7 +1073,7 @@ impl JoinRuntime for LinuxJoinRuntime {
     ) -> JoinNetworkFuture<'_, JoinPanLink> {
         Box::pin(async move {
             self.require_open()?;
-            connect_managed_panu(self.pool, network, self.local_node()?, host).await
+            connect_managed_panu(self.pool, network, self.local_node()?, None, host).await
         })
     }
 
@@ -1101,9 +1103,9 @@ impl JoinRuntime for LinuxJoinRuntime {
         link: &'a JoinPanLink,
     ) -> JoinNetworkFuture<'a, JoinIpLease> {
         // NetworkManager put the address up with the link; confirm it is there.
-        Box::pin(
-            async move { managed_panu_lease(self.pool, network, self.local_node()?, link).await },
-        )
+        Box::pin(async move {
+            managed_panu_lease(self.pool, network, self.local_node()?, None, link).await
+        })
     }
 
     fn remove_ip(&self, lease: JoinIpLease) -> JoinNetworkFuture<'_, ()> {

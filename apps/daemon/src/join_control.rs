@@ -82,6 +82,7 @@ pub fn run_join_control(
         lease,
         pool,
         node,
+        segment: None,
     };
     let mut session = match connect_registered_panu_control_session(
         route(),

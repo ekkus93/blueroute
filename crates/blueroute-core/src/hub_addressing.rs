@@ -138,6 +138,47 @@ pub fn hub_address(prefix: IpPrefix) -> Result<IpPrefix, CoreError> {
     IpPrefix::new(IpAddr::V4(Ipv4Addr::from(network + 1)), prefix.prefix_len)
 }
 
+/// The addresses of one star as a client sees it (P9-004 T6d3c2b).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StarAddresses {
+    pub segment: IpPrefix,
+    /// The hub's control address: `.1` of the segment.
+    pub hub: IpPrefix,
+    /// This client's address in the segment.
+    pub client: IpPrefix,
+}
+
+/// The star `node` is a client of: the network's bootstrap star with no `hub_segment`, or the
+/// star of the hub announcing `hub_segment`, which must be a segment the plan lets a hub serve.
+pub fn star_addresses(
+    network: NetworkId,
+    pool: Ipv4AddressPool,
+    hub_segment: Option<IpPrefix>,
+    node: NodeId,
+) -> Result<StarAddresses, CoreError> {
+    let segment = match hub_segment {
+        None => Ipv4StarAddressPlan::for_network(network, pool)?.segment,
+        Some(segment) => {
+            if hub_segment_of(network, pool, hub_address(segment)?)? != segment {
+                return Err(CoreError::new(
+                    ErrorKind::InvalidState,
+                    "the hub's segment is not one this network's plan allows",
+                ));
+            }
+            segment
+        }
+    };
+    let hub = match hub_segment {
+        None => Ipv4StarAddressPlan::for_network(network, pool)?.host,
+        Some(_) => hub_address(segment)?,
+    };
+    Ok(StarAddresses {
+        segment,
+        hub,
+        client: client_address(segment, node)?,
+    })
+}
+
 /// The segment a hub whose own address is `host` serves (T6e2c1), or an error when `host` is
 /// not a hub address this network allows. On the bootstrap segment only the bootstrap host's
 /// address is accepted, exactly as before; elsewhere the address must be `.1` of a segment of
@@ -345,6 +386,33 @@ mod tests {
         ] {
             assert!(
                 hub_segment_of(network(), pool(), refused).is_err(),
+                "{refused:?}"
+            );
+        }
+    }
+
+    /// T6d3c2b: with no hub segment a client sees the bootstrap star; with a member hub's
+    /// segment it sees that hub's `.1` and its own address there. A segment the plan does not
+    /// let a hub serve, or a non-canonical one, is refused.
+    #[test]
+    fn a_clients_star_is_the_bootstrap_or_an_allowed_hub_segment() {
+        let plan = Ipv4StarAddressPlan::for_network(network(), pool()).unwrap();
+        let bootstrap = star_addresses(network(), pool(), None, node(3)).unwrap();
+        assert_eq!(bootstrap.segment, plan.segment);
+        assert_eq!(bootstrap.hub, plan.host);
+        assert_eq!(bootstrap.client, plan.client(node(3)).unwrap());
+        let segment = prefix(201, 91, 0, 24);
+        let member = star_addresses(network(), pool(), Some(segment), node(3)).unwrap();
+        assert_eq!(member.segment, segment);
+        assert_eq!(member.hub, prefix(201, 91, 1, 24));
+        assert_eq!(member.client, client_address(segment, node(3)).unwrap());
+        for refused in [
+            IpPrefix::new(IpAddr::V4(Ipv4Addr::new(192, 168, 5, 0)), 24).unwrap(),
+            prefix(201, 91, 0, 25),
+            prefix(201, 91, 1, 24),
+        ] {
+            assert!(
+                star_addresses(network(), pool(), Some(refused), node(3)).is_err(),
                 "{refused:?}"
             );
         }

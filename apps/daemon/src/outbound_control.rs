@@ -13,8 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use blueroute_core::{
-    CoreError, ErrorKind, Ipv4AddressPool, Ipv4StarAddressPlan, NetworkId, NodeId,
-    normalized_ipv4_prefix,
+    CoreError, ErrorKind, Ipv4AddressPool, NetworkId, NodeId, normalized_ipv4_prefix,
 };
 use blueroute_linux::{
     ActiveIpv4Prefix, BluezBackend, BluezLinkChanges, InterfaceAddress, IpNetworkBackend,
@@ -49,6 +48,7 @@ const ACTIVE_CLOCK_BASE_MS: u64 = 3;
 pub fn planned_panu_control_endpoint(
     network: NetworkId,
     node: NodeId,
+    segment: Option<blueroute_core::IpPrefix>,
     link: &JoinPanLink,
     lease: &JoinIpLease,
     pool: Ipv4AddressPool,
@@ -59,20 +59,20 @@ pub fn planned_panu_control_endpoint(
             "zero NetworkId cannot select a PANU control endpoint",
         ));
     }
-    let plan = Ipv4StarAddressPlan::for_network(network, pool)?;
+    let star = blueroute_core::star_addresses(network, pool, segment, node)?;
     if lease.address().owner != network || lease.interface() != link.interface() {
         return Err(CoreError::new(
             ErrorKind::InvalidState,
             "PANU control lease has foreign network or interface ownership",
         ));
     }
-    if lease.address().prefix != plan.client(node)? {
+    if lease.address().prefix != star.client {
         return Err(CoreError::new(
             ErrorKind::AddressConflict,
             "PANU control lease does not match the deterministic client address",
         ));
     }
-    let IpAddr::V4(host) = plan.host.address else {
+    let IpAddr::V4(host) = star.hub.address else {
         return Err(CoreError::new(
             ErrorKind::InvalidState,
             "PANU control target must be IPv4",
@@ -164,6 +164,9 @@ pub struct PanuControlRoute<'a> {
     pub pool: Ipv4AddressPool,
     /// This node: the lease must be its own client address (P9-004 T6d3c2).
     pub node: NodeId,
+    /// The hub's segment when the hub is not the network's first host (T6d3c2b); `None` for
+    /// the bootstrap star.
+    pub segment: Option<blueroute_core::IpPrefix>,
 }
 
 /// Dial the planned NAP endpoint and return a registered, authenticated
@@ -195,6 +198,7 @@ pub fn connect_registered_panu_control_session<'a>(
     let endpoint = planned_panu_control_endpoint(
         setup.network,
         route.node,
+        route.segment,
         route.link,
         route.lease,
         route.pool,
@@ -416,6 +420,7 @@ fn supervise_with_backends(
             planned_panu_control_endpoint(
                 session.network(),
                 route.node,
+                route.segment,
                 route.link,
                 route.lease,
                 route.pool,
@@ -539,6 +544,7 @@ pub fn run_registered_panu_supervision_until_stopped(
                     lease: route.lease,
                     pool: route.pool,
                     node: route.node,
+                    segment: route.segment,
                 },
                 trust,
                 expected,
@@ -820,6 +826,7 @@ fn run_bounded_supervision_until_stopped<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use blueroute_core::Ipv4StarAddressPlan;
 
     #[test]
     fn the_lease_and_link_are_reread_at_first_on_change_and_then_every_interval() {
@@ -1171,10 +1178,50 @@ mod tests {
         let network = NetworkId::from_bytes([0x4a; 16]);
 
         let (link, lease, pool) = fixtures(network);
-        let target = planned_panu_control_endpoint(network, CLIENT, &link, &lease, pool).unwrap();
+        let target =
+            planned_panu_control_endpoint(network, CLIENT, None, &link, &lease, pool).unwrap();
         let plan = Ipv4StarAddressPlan::for_network(network, pool).unwrap();
         assert_eq!(IpAddr::V4(*target.ip()), plan.host.address);
         assert_eq!(target.port(), CONTROL_TCP_PORT);
+    }
+
+    /// T6d3c2b: with a member hub's segment the client dials that hub's `.1` from its own
+    /// address there; its bootstrap lease no longer fits, and a segment the plan does not let a
+    /// hub serve selects nothing.
+    #[test]
+    fn a_member_hubs_segment_selects_its_hub_and_the_clients_address_there() {
+        let network = NetworkId::from_bytes([0x5a; 16]);
+        let (link, bootstrap_lease, pool) = fixtures(network);
+        let segment =
+            blueroute_core::IpPrefix::new(IpAddr::V4(std::net::Ipv4Addr::new(10, 201, 91, 0)), 24)
+                .unwrap();
+        let lease = JoinIpLease::new(InterfaceAddress {
+            prefix: blueroute_core::client_address(segment, CLIENT).unwrap(),
+            ..bootstrap_lease.address().clone()
+        });
+        let target =
+            planned_panu_control_endpoint(network, CLIENT, Some(segment), &link, &lease, pool)
+                .unwrap();
+        assert_eq!(*target.ip(), std::net::Ipv4Addr::new(10, 201, 91, 1));
+        assert_eq!(target.port(), CONTROL_TCP_PORT);
+        assert!(
+            planned_panu_control_endpoint(
+                network,
+                CLIENT,
+                Some(segment),
+                &link,
+                &bootstrap_lease,
+                pool
+            )
+            .is_err()
+        );
+        let outside =
+            blueroute_core::IpPrefix::new(IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 5, 0)), 24)
+                .unwrap();
+        assert!(
+            planned_panu_control_endpoint(network, CLIENT, Some(outside), &link, &lease, pool)
+                .is_err()
+        );
     }
 
     #[test]
@@ -1186,26 +1233,31 @@ mod tests {
             planned_panu_control_endpoint(
                 NetworkId::from_bytes([0; 16]),
                 CLIENT,
+                None,
                 &link,
                 &lease,
                 pool
             )
             .is_err()
         );
-        assert!(planned_panu_control_endpoint(other, CLIENT, &link, &lease, pool).is_err());
+        assert!(planned_panu_control_endpoint(other, CLIENT, None, &link, &lease, pool).is_err());
 
         let wrong_owner = JoinIpLease::new(InterfaceAddress {
             owner: other,
             ..lease.address().clone()
         });
-        assert!(planned_panu_control_endpoint(network, CLIENT, &link, &wrong_owner, pool).is_err());
+        assert!(
+            planned_panu_control_endpoint(network, CLIENT, None, &link, &wrong_owner, pool)
+                .is_err()
+        );
 
         let wrong_interface = JoinIpLease::new(InterfaceAddress {
             interface: NetworkInterfaceHandle::new("bnep-foreign").unwrap(),
             ..lease.address().clone()
         });
         assert!(
-            planned_panu_control_endpoint(network, CLIENT, &link, &wrong_interface, pool).is_err()
+            planned_panu_control_endpoint(network, CLIENT, None, &link, &wrong_interface, pool)
+                .is_err()
         );
 
         let other_plan = Ipv4StarAddressPlan::for_network(other, pool).unwrap();
@@ -1213,7 +1265,9 @@ mod tests {
             prefix: other_plan.client(CLIENT).unwrap(),
             ..lease.address().clone()
         });
-        assert!(planned_panu_control_endpoint(network, CLIENT, &link, &wrong_ip, pool).is_err());
+        assert!(
+            planned_panu_control_endpoint(network, CLIENT, None, &link, &wrong_ip, pool).is_err()
+        );
         // Another node's address in this segment is not this node's lease.
         let someone_else = JoinIpLease::new(InterfaceAddress {
             prefix: Ipv4StarAddressPlan::for_network(network, pool)
@@ -1224,7 +1278,8 @@ mod tests {
         });
         assert_ne!(someone_else.address().prefix, lease.address().prefix);
         assert!(
-            planned_panu_control_endpoint(network, CLIENT, &link, &someone_else, pool).is_err()
+            planned_panu_control_endpoint(network, CLIENT, None, &link, &someone_else, pool)
+                .is_err()
         );
     }
 
@@ -1447,6 +1502,7 @@ mod tests {
                 lease: &lease,
                 pool,
                 node: local.node(),
+                segment: None,
             },
             &local,
             expected,

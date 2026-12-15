@@ -138,12 +138,13 @@ impl ClientRuntime for SystemClientRuntime {
             // pinned handshake does). A stale hint just fails over to the locator.
             if let Some(hint) = hint
                 && let Ok(link) =
-                    connect_managed_panu(self.pool, network, self.control.local.node(), hint).await
+                    connect_managed_panu(self.pool, network, self.control.local.node(), None, hint)
+                        .await
             {
                 return Ok(link);
             }
             let host = self.locator.locate(network).await?;
-            connect_managed_panu(self.pool, network, self.control.local.node(), host).await
+            connect_managed_panu(self.pool, network, self.control.local.node(), None, host).await
         })
     }
 
@@ -156,7 +157,7 @@ impl ClientRuntime for SystemClientRuntime {
         Box::pin(async move {
             self.require_open()?;
             // NetworkManager put the address up with the link (RIG-05); confirm it is there.
-            managed_panu_lease(self.pool, network, self.control.local.node(), &link).await
+            managed_panu_lease(self.pool, network, self.control.local.node(), None, &link).await
         })
     }
 

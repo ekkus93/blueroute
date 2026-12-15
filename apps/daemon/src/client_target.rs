@@ -66,13 +66,9 @@ pub fn client_target(
         .hub_segments
         .get(&hub)
         .ok_or_else(|| missing("the assigned hub's record announces no segment"))?;
-    let host = blueroute_core::hub_address(segment)?;
     // The segment must be one this network's plan allows a hub to serve.
-    if blueroute_core::hub_segment_of(inputs.network, inputs.pool, host)? != segment {
-        return Err(missing(
-            "the assigned hub's segment is not one the plan allows",
-        ));
-    }
+    let star =
+        blueroute_core::star_addresses(inputs.network, inputs.pool, Some(segment), inputs.node)?;
     let clients: Vec<NodeId> = inputs
         .adopted
         .stars
@@ -80,7 +76,7 @@ pub fn client_target(
         .find(|star| star.hub == hub)
         .map(|star| star.clients.clone())
         .ok_or_else(|| missing("the adopted plan has no star for the assigned hub"))?;
-    let lease = blueroute_core::client_address(segment, inputs.node)?;
+    let lease = star.client;
     // Another client of the same star on this address: the hub would refuse one of the two.
     if blueroute_core::colliding_client(segment, inputs.node, clients)?.is_some() {
         return Err(CoreError::new(
@@ -99,7 +95,7 @@ pub fn client_target(
             "the expected key is not scoped to the assigned hub and network",
         ));
     }
-    let IpAddr::V4(address) = host.address else {
+    let IpAddr::V4(address) = star.hub.address else {
         return Err(missing("the hub address is not IPv4"));
     };
     Ok(Some(ClientTarget {
