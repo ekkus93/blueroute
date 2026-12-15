@@ -2536,6 +2536,19 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
 - Sabotage checked: stopping while a release waits, ignoring the fixed role, and stopping with a client linked each fail the tests.
 - Next: T6e2c, the member-hub runtime.
 
+**T6e2c split (2026-12-14):** the member side has no per-node logic loop, and reusing the host start routine unchanged would make a member hub look like the network's first host. So:
+- T6e2c1: the host runtime binds and reports from its own stored address;
+- T6e2c2: a backend that starts and stops a member's hosting on a segment from `choose_hub_segment`, against stand-ins;
+- T6e2c3: run that logic from the member's outbound session, behind the switches.
+
+**T6e2c1, the host binds and reports from its own address (software, 2026-12-14):**
+- `hub_segment_of(network, pool, host)`: the bootstrap host's exact address serves the bootstrap segment; a `.1` of a pool segment of the pool's size serves that segment; anything else is refused.
+- The Linux host runtime checks its active address with it, then binds and observes through `owned_nap_control_address_at` and `bind_owned_nap_control_listener_at`.
+- The control worker's reported segment uses the same rule.
+- SPEC invariant 20. The first host's behaviour is unchanged.
+- Tests: the address-to-segment rule; the reported segment for the bootstrap address, a member hub's `.1`, and client addresses.
+- Sabotage checked: accepting any address in a pool segment, and accepting any address on the bootstrap segment, each fail the tests.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

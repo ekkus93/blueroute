@@ -554,15 +554,21 @@ impl LinuxStarHostRuntime {
     async fn observed_owned_host_addresses(
         &self,
         config: &DaemonConfig,
-    ) -> Result<Option<(NetworkId, Vec<InterfaceAddress>)>, CoreError> {
+    ) -> Result<Option<OwnedHostAddresses>, CoreError> {
         let active = self.active.lock().map_err(lock_error)?.clone();
         let Some(active) = active else {
             return Ok(None);
         };
-        let planned = Ipv4StarAddressPlan::for_network(active.network, config.ipv4_address_pool)?;
+        // The bootstrap host must hold exactly its planned address; a member hub (T6e2c1) the
+        // `.1` of a pool segment of its own. Anything else fails closed.
+        let planned = blueroute_core::hub_segment_of(
+            active.network,
+            config.ipv4_address_pool,
+            active.address.prefix,
+        );
         if active.address.owner != active.network
             || active.address.interface != active.bridge
-            || active.address.prefix != planned.host
+            || planned.is_err()
         {
             return Err(CoreError::new(
                 ErrorKind::InvalidState,
@@ -570,8 +576,19 @@ impl LinuxStarHostRuntime {
             ));
         }
         let addresses = active.network_backend.addresses().await?;
-        Ok(Some((active.network, addresses)))
+        Ok(Some(OwnedHostAddresses {
+            network: active.network,
+            host: active.address.prefix,
+            observed: addresses,
+        }))
     }
+}
+
+/// The active host's network, its own address and a fresh observation of owned addresses.
+struct OwnedHostAddresses {
+    network: NetworkId,
+    host: blueroute_core::IpPrefix,
+    observed: Vec<InterfaceAddress>,
 }
 
 // Idempotent host startup requires the entire owned runtime identity to match.
@@ -611,12 +628,14 @@ impl StarHostRuntime for LinuxStarHostRuntime {
             // listener construction all occur before startup/teardown can
             // acquire the same host transition guard.
             let _transition = self.claim_transition().await?;
-            let Some((network, addresses)) = self.observed_owned_host_addresses(&config).await?
-            else {
+            let Some(owned) = self.observed_owned_host_addresses(&config).await? else {
                 return Ok(None);
             };
-            let endpoint = crate::owned_nap_control_address(network, &config, &addresses)?;
-            let listener = crate::bind_owned_nap_control_listener(network, &config, &addresses)?;
+            let network = owned.network;
+            let endpoint =
+                crate::owned_nap_control_address_at(network, owned.host, &owned.observed)?;
+            let listener =
+                crate::bind_owned_nap_control_listener_at(network, owned.host, &owned.observed)?;
             let owned = crate::ObservedControlListener::new(network, endpoint, listener)?;
             Ok(Some(owned))
         })
@@ -628,11 +647,11 @@ impl StarHostRuntime for LinuxStarHostRuntime {
     ) -> NetworkOperationFuture<'_, Option<SocketAddrV4>> {
         Box::pin(async move {
             let _transition = self.claim_transition().await?;
-            let Some((network, addresses)) = self.observed_owned_host_addresses(&config).await?
-            else {
+            let Some(owned) = self.observed_owned_host_addresses(&config).await? else {
                 return Ok(None);
             };
-            let address = crate::owned_nap_control_address(network, &config, &addresses)?;
+            let address =
+                crate::owned_nap_control_address_at(owned.network, owned.host, &owned.observed)?;
             Ok(Some(address))
         })
     }
@@ -645,11 +664,14 @@ impl StarHostRuntime for LinuxStarHostRuntime {
             // Serialize both the backend observation and TCP bind with NAP
             // startup/teardown; an unlocked snapshot could become stale.
             let _transition = self.claim_transition().await?;
-            let Some((network, addresses)) = self.observed_owned_host_addresses(&config).await?
-            else {
+            let Some(owned) = self.observed_owned_host_addresses(&config).await? else {
                 return Ok(None);
             };
-            let listener = crate::bind_owned_nap_control_listener(network, &config, &addresses)?;
+            let listener = crate::bind_owned_nap_control_listener_at(
+                owned.network,
+                owned.host,
+                &owned.observed,
+            )?;
             Ok(Some(listener))
         })
     }

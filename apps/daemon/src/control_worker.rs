@@ -609,18 +609,20 @@ pub(crate) fn control_setup(
     }
 }
 
-/// The segment prefix this host serves, if the listener's address is the host address the
-/// network's address plan gives it; otherwise none is reported (fail closed).
+/// The segment prefix this host serves, if the listener's address is a hub address the
+/// network's address plan allows: the bootstrap host's, or a member hub's `.1` of a pool
+/// segment (T6e2c1). Otherwise none is reported (fail closed).
 fn hosted_segment(
     network: NetworkId,
     endpoint: std::net::SocketAddrV4,
 ) -> Option<blueroute_core::IpPrefix> {
-    let plan = blueroute_core::Ipv4StarAddressPlan::for_network(
-        network,
-        blueroute_core::Ipv4AddressPool::default(),
+    let pool = blueroute_core::Ipv4AddressPool::default();
+    let host = blueroute_core::IpPrefix::new(
+        std::net::IpAddr::V4(*endpoint.ip()),
+        pool.segment_prefix_len,
     )
     .ok()?;
-    (plan.host.address == std::net::IpAddr::V4(*endpoint.ip())).then_some(plan.segment)
+    blueroute_core::hub_segment_of(network, pool, host).ok()
 }
 
 // Map each verified generation's admission Instant onto the Active
@@ -1303,6 +1305,38 @@ mod tests {
         fn stop_discovery(&self) -> crate::NetworkOperationFuture<'_, ()> {
             Box::pin(async { unreachable!("worker must not stop discovery") })
         }
+    }
+
+    /// T6e2c1: a listener on the bootstrap host's address reports the bootstrap segment; one on
+    /// a member hub's `.1` reports that hub's segment; a client address reports nothing.
+    #[test]
+    fn the_hosted_segment_follows_the_hubs_own_address() {
+        let network = NetworkId::from_bytes([0x5a; 16]);
+        let plan = blueroute_core::Ipv4StarAddressPlan::for_network(
+            network,
+            blueroute_core::Ipv4AddressPool::default(),
+        )
+        .unwrap();
+        let std::net::IpAddr::V4(host) = plan.host.address else {
+            unreachable!()
+        };
+        let at = |ip: std::net::Ipv4Addr| std::net::SocketAddrV4::new(ip, 46071);
+        assert_eq!(hosted_segment(network, at(host)), Some(plan.segment));
+        assert_eq!(
+            hosted_segment(network, at(std::net::Ipv4Addr::from(u32::from(host) + 1))),
+            None
+        );
+        let member = std::net::Ipv4Addr::new(10, 201, 91, 1);
+        assert_eq!(
+            hosted_segment(network, at(member)).map(|segment| segment.address),
+            Some(std::net::IpAddr::V4(std::net::Ipv4Addr::new(
+                10, 201, 91, 0
+            )))
+        );
+        assert_eq!(
+            hosted_segment(network, at(std::net::Ipv4Addr::new(10, 201, 91, 9))),
+            None
+        );
     }
 
     #[test]

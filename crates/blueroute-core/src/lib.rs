@@ -43,7 +43,9 @@ pub use config::{
 pub use error::{CoreError, ErrorKind};
 pub use forwarding_policy::desired_ipv4_forwarding;
 pub use health::{HealthComponent, HealthLevel, NodeHealth};
-pub use hub_addressing::{choose_hub_segment, client_address, hub_address, hub_must_yield};
+pub use hub_addressing::{
+    choose_hub_segment, client_address, hub_address, hub_must_yield, hub_segment_of,
+};
 pub use id::{DisplayName, LinkId, NetworkId, NodeId, SegmentId};
 pub use membership::{
     MembershipRegistry, MembershipRole, MembershipState, NetworkMembership, PeerMembership,

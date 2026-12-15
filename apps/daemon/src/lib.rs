@@ -78,7 +78,7 @@ pub use client_record::{ClientRecord, ClientRecordStore};
 pub use client_runtime::SystemClientRuntime;
 pub use control_listener::{
     CONTROL_TCP_PORT, ObservedControlListener, bind_owned_nap_control_listener,
-    owned_nap_control_address, owned_nap_control_address_at,
+    bind_owned_nap_control_listener_at, owned_nap_control_address, owned_nap_control_address_at,
 };
 pub use control_supervisor::{ControlSupervisors, Established, SupervisedState};
 pub use control_tls::{

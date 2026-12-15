@@ -151,6 +151,40 @@ pub fn hub_address(prefix: IpPrefix) -> Result<IpPrefix, CoreError> {
     IpPrefix::new(IpAddr::V4(Ipv4Addr::from(network + 1)), prefix.prefix_len)
 }
 
+/// The segment a hub whose own address is `host` serves (T6e2c1), or an error when `host` is
+/// not a hub address this network allows. On the bootstrap segment only the bootstrap host's
+/// address is accepted, exactly as before; elsewhere the address must be `.1` of a segment of
+/// the pool's size, inside the pool.
+pub fn hub_segment_of(
+    network: NetworkId,
+    pool: Ipv4AddressPool,
+    host: IpPrefix,
+) -> Result<IpPrefix, CoreError> {
+    let plan = Ipv4StarAddressPlan::for_network(network, pool)?;
+    let segment = normalized_ipv4_prefix(host)?;
+    let refused = || {
+        CoreError::new(
+            ErrorKind::InvalidState,
+            "the hub address is not one this network's address plan allows",
+        )
+    };
+    if overlap(segment, plan.segment) {
+        return if host == plan.host {
+            Ok(plan.segment)
+        } else {
+            Err(refused())
+        };
+    }
+    let whole_pool = IpPrefix::new(IpAddr::V4(pool.network), pool.pool_prefix_len)?;
+    if segment.prefix_len != pool.segment_prefix_len
+        || !overlap(segment, whole_pool)
+        || host != hub_address(segment)?
+    {
+        return Err(refused());
+    }
+    Ok(segment)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,5 +300,38 @@ mod tests {
         );
         assert!(client_address(hub, node(7), &star).is_err());
         assert!(client_address(prefix(201, 40, 0, 30), node(2), &alone).is_err());
+    }
+
+    /// T6e2c1: the bootstrap host's address serves the bootstrap segment, and nothing else on
+    /// that segment is a hub. A member hub's `.1` in a pool segment serves its segment; a
+    /// client address, a wrong size, or an address outside the pool is refused.
+    #[test]
+    fn a_hub_address_names_the_segment_it_serves() {
+        let v4 = |octets: [u8; 4], len| IpPrefix::new(IpAddr::V4(octets.into()), len).unwrap();
+        let plan = Ipv4StarAddressPlan::for_network(network(), pool()).unwrap();
+        assert_eq!(
+            hub_segment_of(network(), pool(), plan.host).unwrap(),
+            plan.segment
+        );
+        let IpAddr::V4(host) = plan.host.address else {
+            unreachable!()
+        };
+        let not_host = v4((u32::from(host) + 1).to_be_bytes(), plan.host.prefix_len);
+        assert!(hub_segment_of(network(), pool(), not_host).is_err());
+        let member = v4([10, 201, 91, 1], 24);
+        assert_eq!(
+            hub_segment_of(network(), pool(), member).unwrap(),
+            v4([10, 201, 91, 0], 24)
+        );
+        for refused in [
+            v4([10, 201, 91, 7], 24),
+            v4([10, 201, 91, 1], 25),
+            v4([192, 168, 5, 1], 24),
+        ] {
+            assert!(
+                hub_segment_of(network(), pool(), refused).is_err(),
+                "{refused:?}"
+            );
+        }
     }
 }

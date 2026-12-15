@@ -117,6 +117,19 @@ pub fn bind_owned_nap_control_listener(
     observed: &[InterfaceAddress],
 ) -> Result<TcpListener, CoreError> {
     let address = owned_nap_control_address(network, config, observed)?;
+    bind_exact(address)
+}
+
+/// As [`bind_owned_nap_control_listener`], for a hub whose own address is `host` (T6e2c1).
+pub fn bind_owned_nap_control_listener_at(
+    network: NetworkId,
+    host: blueroute_core::IpPrefix,
+    observed: &[InterfaceAddress],
+) -> Result<TcpListener, CoreError> {
+    bind_exact(owned_nap_control_address_at(network, host, observed)?)
+}
+
+fn bind_exact(address: SocketAddrV4) -> Result<TcpListener, CoreError> {
     TcpListener::bind(address).map_err(|error| {
         CoreError::with_diagnostic(
             ErrorKind::PanFailure,
