@@ -2735,6 +2735,15 @@ Re-targeting is runtime only, like a member hub's role: after a restart the clie
   - ignoring a client's own move.
 - Still not covered: the control worker's call to `plan_admits` itself. Covering it needs the whole worker with acting on.
 
+**T6d3d follow-up, the worker's admission call tested (software, 2026-12-15):**
+- The worker publishes the actuator's allow-list on its peer board (`AuthenticatedControlPeers::publish_plan_scope`) after each record refresh, only with acting on. Admission reads it there (`plan_admits` on the board; an unreadable board refuses).
+- `running_worker_admits_only_the_clients_the_published_plan_assigns` connects two real clients over mutual TLS to a running worker with a published allow-list:
+  - the client outside it is told Goodbye and never listed;
+  - the client inside it is admitted;
+  - once the plan assigns the second client too, it is admitted on retry.
+- With T6d3e (the actuator maintains that allow-list over the real radio code), admission is covered from the plan to the worker's decision, short of the one line that copies the allow-list onto the board.
+- Sabotage checked, each failing the test: dropping the worker's admission call, and not publishing.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

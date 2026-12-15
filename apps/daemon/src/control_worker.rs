@@ -88,6 +88,10 @@ struct PeerBoard {
     close_outcome: Option<CloseOutcome>,
     /// A committed closure refuses new admissions for this network (C-02).
     closing: Option<NetworkId>,
+    /// The allow-list the host's topology actuator maintains, with the network it was built
+    /// for (P9-004 T6d3d). Published by the worker only with acting on; `None` restricts
+    /// nothing.
+    plan_scope: Option<(NetworkId, blueroute_core::NapPlanScope)>,
     /// Tests only: the per-session `NetworkClosed` write budget, to force the real write to fail.
     #[cfg(test)]
     write_budget_for_tests: Option<Duration>,
@@ -230,6 +234,36 @@ impl AuthenticatedControlPeers {
         {
             board.closing = None;
         }
+    }
+
+    /// Publish the host actuator's allow-list, or `None` (P9-004 T6d3d).
+    pub(crate) fn publish_plan_scope(
+        &self,
+        scope: Option<(NetworkId, blueroute_core::NapPlanScope)>,
+    ) {
+        if let Ok(mut board) = self.0.lock() {
+            board.plan_scope = scope;
+        }
+    }
+
+    /// Whether the published allow-list lets `client` hold a session for `network`. An
+    /// unreadable board refuses.
+    pub(crate) fn plan_admits(
+        &self,
+        network: NetworkId,
+        client: NodeId,
+    ) -> Result<(), &'static str> {
+        let scope = self
+            .0
+            .lock()
+            .map_err(|_| "the control peer board is unreadable")?
+            .plan_scope
+            .clone();
+        crate::topology_actuator::plan_admits(
+            scope.as_ref().map(|(built_for, scope)| (*built_for, scope)),
+            network,
+            client,
+        )
     }
 
     pub(crate) fn admission_closed(&self, network: NetworkId) -> bool {
@@ -991,6 +1025,14 @@ fn run_worker(
                 } else {
                     actuator = None;
                 }
+                // T6d3d: admission reads the actuator's allow-list from the peer board. Only
+                // with acting on: otherwise nothing restricts admission.
+                if acting {
+                    peers.publish_plan_scope(actuator.as_ref().map(|host| {
+                        let (network, scope) = host.plan_scope();
+                        (network, scope.clone())
+                    }));
+                }
             }
             // Validate durable NAP ownership before any authenticated peer I/O.
             // A retired listener must close its sessions before the worker can
@@ -1106,15 +1148,7 @@ fn run_worker(
                             )
                         })
                         // T6d3d: with acting on, only the clients the adopted plan assigns.
-                        .and_then(|()| {
-                            crate::topology_actuator::plan_admits(
-                                actuator
-                                    .as_ref()
-                                    .map(crate::topology_actuator::HostActuator::plan_scope),
-                                owner.network(),
-                                registered.peer(),
-                            )
-                        });
+                        .and_then(|()| peers.plan_admits(owner.network(), registered.peer()));
                         if let Err(reason) = admissible {
                             // Tell the peer, then drop the session: that closes the socket and
                             // retires its registry generation. Its PANU link is not touched.
@@ -4102,6 +4136,178 @@ mod tests {
         assert!(
             !closed_within(&mut admitted, 1),
             "a peer under the ceiling was refused"
+        );
+
+        worker.shutdown().unwrap();
+    }
+
+    /// P9-004 T6d3d: the running worker's admission reads the allow-list published on its peer
+    /// board. A client outside it is told Goodbye and never listed, one inside it is admitted,
+    /// and a client the plan assigns later is admitted then.
+    #[test]
+    fn running_worker_admits_only_the_clients_the_published_plan_assigns() {
+        use crate::{PeerPinStore, PeerTrustOperations, PinnedControlTlsPeer};
+        use blueroute_core::{CapabilitySource, NodeId};
+
+        let temp = tempfile::Builder::new()
+            .prefix("blueroute-control-worker-plan-")
+            .tempdir()
+            .unwrap();
+        let root = temp.path().join("state");
+        let host_path = root.join("host-membership");
+        let first_path = root.join("first-membership");
+        let second_path = root.join("second-membership");
+        for path in [&host_path, &first_path, &second_path] {
+            save_host_membership(path);
+        }
+        let network = NetworkId::from_bytes([7; 16]);
+        let host = LocalControlTlsIdentity::generate(NodeId::from_bytes([8; 16])).unwrap();
+        let first = LocalControlTlsIdentity::generate(NodeId::from_bytes([9; 16])).unwrap();
+        let second = LocalControlTlsIdentity::generate(NodeId::from_bytes([10; 16])).unwrap();
+        let host_node = host.node();
+        let host_fingerprint = host.fingerprint();
+        let host_trust = Arc::new(DurablePeerTrustOperations::with_peer_pin_store(
+            NetworkMembershipStore::new(host_path.clone()),
+            PeerPinStore::new(root.join("host-pins")),
+        ));
+        let first_trust = DurablePeerTrustOperations::with_peer_pin_store(
+            NetworkMembershipStore::new(first_path),
+            PeerPinStore::new(root.join("first-pins")),
+        );
+        let second_trust = DurablePeerTrustOperations::with_peer_pin_store(
+            NetworkMembershipStore::new(second_path),
+            PeerPinStore::new(root.join("second-pins")),
+        );
+        // The host enrolls each joiner the production way: the operator types its key.
+        for peer in [&first, &second] {
+            assert!(
+                future::block_on(host_trust.enroll_peer_key(peer.node(), peer.fingerprint()))
+                    .unwrap()
+            );
+        }
+        for trust in [&first_trust, &second_trust] {
+            future::block_on(trust.trust_peer(host_node)).unwrap();
+            trust
+                .enroll_verified_key(network, host_node, host_fingerprint, host_fingerprint)
+                .unwrap();
+        }
+
+        let operations = Arc::new(HostedNapOperations::default());
+        let room = NodeCapabilities {
+            connection_policy_ceiling: Some(Sourced::new(4, CapabilitySource::Configured)),
+            ..NodeCapabilities::default()
+        };
+        // T6d3d: the host actuator's allow-list, as the worker publishes it with acting on.
+        // Here only the first client is assigned to this host.
+        let board = AuthenticatedControlPeers::default();
+        let scope = blueroute_core::NapPlanScope::default();
+        scope
+            .restrict(std::collections::BTreeSet::from([first.node()]))
+            .unwrap();
+        board.publish_plan_scope(Some((network, scope.clone())));
+        let worker = spawn_daemon_control_worker_with_peers(
+            NetworkMembershipStore::new(host_path),
+            operations.clone(),
+            Arc::clone(&host_trust),
+            host,
+            room,
+            board,
+        )
+        .unwrap();
+        let ready_before = Instant::now() + Duration::from_secs(3);
+        let endpoint = loop {
+            if let Some(endpoint) = *operations.endpoint.lock().unwrap() {
+                break endpoint;
+            }
+            assert!(
+                Instant::now() < ready_before,
+                "guarded test NAP did not bind"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+        let peers = worker.authenticated_peers();
+        let wait_for = |expected: Vec<NodeId>| {
+            let by = Instant::now() + Duration::from_secs(3);
+            while peers.snapshot() != expected {
+                assert!(
+                    Instant::now() < by,
+                    "peers {:?} != {expected:?}",
+                    peers.snapshot()
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let expected = PinnedControlTlsPeer::new(network, host_node, host_fingerprint).unwrap();
+        fn connect<'a>(
+            endpoint: std::net::SocketAddrV4,
+            identity: &LocalControlTlsIdentity,
+            trust: &'a DurablePeerTrustOperations,
+            expected: PinnedControlTlsPeer,
+        ) -> RegisteredControlSession<'a> {
+            crate::connect_registered_control_session(
+                std::net::TcpStream::connect(endpoint).unwrap(),
+                identity,
+                expected,
+                trust,
+                control_setup(expected.network(), NodeCapabilities::default()),
+                Arc::new(Mutex::new(ControlSessionRegistry::new())),
+            )
+            .expect("mutual TLS authenticates before the ceiling is checked")
+        }
+        let closed_within = |session: &mut RegisteredControlSession<'_>, seconds: u64| {
+            let started = Instant::now();
+            let by = started + Duration::from_secs(seconds);
+            loop {
+                let now_ms =
+                    ACTIVE_CLOCK_BASE_MS + u64::try_from(started.elapsed().as_millis()).unwrap();
+                match session.receive_next_with_budget_at(now_ms, Duration::from_millis(80)) {
+                    Ok(ControlSessionRead::Frames(frames))
+                        if frames
+                            .iter()
+                            .any(|frame| matches!(frame.message, ControlMessage::Goodbye)) =>
+                    {
+                        return true;
+                    }
+                    Ok(ControlSessionRead::Idle | ControlSessionRead::Frames(_)) => {
+                        if Instant::now() >= by {
+                            return false;
+                        }
+                    }
+                    Ok(ControlSessionRead::Closed) | Err(_) => return true,
+                }
+            }
+        };
+
+        // Not assigned here: authenticated, then told Goodbye and closed; never listed.
+        let mut refused = connect(endpoint, &second, &second_trust, expected);
+        assert!(
+            closed_within(&mut refused, 4),
+            "a client the plan does not assign kept its session"
+        );
+        assert!(peers.snapshot().is_empty());
+
+        // Assigned here: admitted, with room for more.
+        let mut first_session = connect(endpoint, &first, &first_trust, expected);
+        wait_for(vec![first.node()]);
+        assert!(
+            !closed_within(&mut first_session, 1),
+            "an assigned client was refused"
+        );
+
+        // The plan now assigns the second client here too: it is admitted on retry.
+        scope
+            .restrict(std::collections::BTreeSet::from([
+                first.node(),
+                second.node(),
+            ]))
+            .unwrap();
+        let mut admitted = connect(endpoint, &second, &second_trust, expected);
+        let mut both = vec![first.node(), second.node()];
+        both.sort();
+        wait_for(both);
+        assert!(
+            !closed_within(&mut admitted, 1),
+            "a newly assigned client was refused"
         );
 
         worker.shutdown().unwrap();
