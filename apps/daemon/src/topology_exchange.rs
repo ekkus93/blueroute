@@ -115,6 +115,23 @@ pub struct PlanningView {
 pub struct TopologyExchange {
     sending: AtomicBool,
     state: Mutex<State>,
+    /// What each path of this node notes about its own role (T6e2c3a), for the one that signs.
+    roles: Mutex<LocalRoles>,
+}
+
+/// How long a role note lasts unless renewed: both paths renew theirs on every pass, so a path
+/// that stops lets its note lapse without a teardown hook.
+pub const ROLE_NOTE_LIFETIME: Duration = Duration::from_secs(15);
+
+/// A node's role notes (T6e2c3a). A node that hosts and also has an uplink (a member hub) has
+/// one record, signed by its control worker: the outbound session notes its uplink there and
+/// signs nothing while hosting is noted.
+#[derive(Debug, Default)]
+struct LocalRoles {
+    /// Until when the control worker last noted that it holds a listener.
+    hosting_until_ms: Option<u64>,
+    /// The uplink hub and the key this node pinned for it, and until when.
+    uplink: Option<(NodeId, SpkiSha256, u64)>,
 }
 
 fn claims(capabilities: &NodeCapabilities) -> RecordCapabilities {
@@ -145,6 +162,43 @@ impl TopologyExchange {
 
     fn lock(&self) -> Option<std::sync::MutexGuard<'_, State>> {
         self.state.lock().ok()
+    }
+
+    /// The control worker holds a listener now (T6e2c3a); renewed on every pass.
+    pub fn note_hosting(&self, now_ms: u64) {
+        if let Ok(mut roles) = self.roles.lock() {
+            roles.hosting_until_ms = Some(now_ms + ROLE_NOTE_LIFETIME.as_millis() as u64);
+        }
+    }
+
+    /// The control worker's listener is gone.
+    pub fn clear_hosting(&self) {
+        if let Ok(mut roles) = self.roles.lock() {
+            roles.hosting_until_ms = None;
+        }
+    }
+
+    /// Whether hosting is noted and current: the outbound session then signs nothing.
+    pub fn hosting_noted(&self, now_ms: u64) -> bool {
+        self.roles
+            .lock()
+            .ok()
+            .and_then(|roles| roles.hosting_until_ms)
+            .is_some_and(|until| now_ms < until)
+    }
+
+    /// The outbound session's live uplink and its pinned key; renewed on every pass.
+    pub fn note_uplink(&self, hub: NodeId, key: SpkiSha256, now_ms: u64) {
+        if let Ok(mut roles) = self.roles.lock() {
+            roles.uplink = Some((hub, key, now_ms + ROLE_NOTE_LIFETIME.as_millis() as u64));
+        }
+    }
+
+    /// The noted uplink, if current: what the control worker signs into a member hub's record.
+    pub fn noted_uplink(&self, now_ms: u64) -> Option<(NodeId, SpkiSha256)> {
+        let roles = self.roles.lock().ok()?;
+        let (hub, key, until) = roles.uplink?;
+        (now_ms < until).then_some((hub, key))
     }
 
     /// Bind the exchange to `network` and `node`, clearing everything held for another.
@@ -1197,6 +1251,30 @@ mod tests {
         if std::env::var_os(TOPOLOGY_RECORDS_ENV).is_none() {
             assert!(!sending_requested());
         }
+    }
+
+    /// T6e2c3a: role notes last `ROLE_NOTE_LIFETIME` unless renewed, and a cleared hosting
+    /// note is gone at once.
+    #[test]
+    fn role_notes_lapse_unless_renewed() {
+        let exchange = TopologyExchange::default();
+        let lifetime = ROLE_NOTE_LIFETIME.as_millis() as u64;
+        assert!(!exchange.hosting_noted(1_000));
+        assert_eq!(exchange.noted_uplink(1_000), None);
+        exchange.note_hosting(1_000);
+        let hub = NodeId::from_bytes([0x11; 16]);
+        let key = SpkiSha256::from_verified_certificate_digest([0x22; 32]).unwrap();
+        exchange.note_uplink(hub, key, 1_000);
+        assert!(exchange.hosting_noted(1_000 + lifetime - 1));
+        assert_eq!(
+            exchange.noted_uplink(1_000 + lifetime - 1),
+            Some((hub, key))
+        );
+        assert!(!exchange.hosting_noted(1_000 + lifetime));
+        assert_eq!(exchange.noted_uplink(1_000 + lifetime), None);
+        exchange.note_hosting(5_000);
+        exchange.clear_hosting();
+        assert!(!exchange.hosting_noted(5_000));
     }
 
     #[test]

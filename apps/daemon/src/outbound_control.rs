@@ -575,11 +575,18 @@ pub fn run_registered_panu_supervision_until_stopped(
                 revoked: Default::default(),
                 radio: None,
             };
-            crate::topology_exchange::refresh_if_sending(
-                topology.exchange,
-                &local,
-                topology.identity,
-            );
+            // T6e2c3a: a member hub's control worker signs its record, with this uplink noted.
+            let now_ms = crate::unix_time_ms();
+            topology
+                .exchange
+                .note_uplink(session.peer(), session.peer_key(), now_ms);
+            if !topology.exchange.hosting_noted(now_ms) {
+                crate::topology_exchange::refresh_if_sending(
+                    topology.exchange,
+                    &local,
+                    topology.identity,
+                );
+            }
             crate::topology_exchange::offer_records_if_due(
                 topology.exchange,
                 session,

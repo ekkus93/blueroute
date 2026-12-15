@@ -625,6 +625,29 @@ fn hosted_segment(
     blueroute_core::hub_segment_of(network, pool, host).ok()
 }
 
+/// A member hub's record carries its uplink (T6e2c3a): the hub its outbound session holds, a
+/// session peer and an approval of its own (the member pinned it when it joined).
+fn with_noted_uplink(
+    mut topology: crate::topology_exchange::LocalTopology,
+    uplink: Option<(NodeId, blueroute_protocol::peer_pin::SpkiSha256)>,
+) -> crate::topology_exchange::LocalTopology {
+    if let Some((hub, key)) = uplink {
+        topology.uplink = Some(hub);
+        topology.peers.insert(hub, key);
+        topology.approved.insert(hub, key);
+    }
+    topology
+}
+
+/// Whether the listener is on the network's first host's bootstrap address.
+fn is_first_host_endpoint(network: NetworkId, endpoint: std::net::SocketAddrV4) -> bool {
+    blueroute_core::Ipv4StarAddressPlan::for_network(
+        network,
+        blueroute_core::Ipv4AddressPool::default(),
+    )
+    .is_ok_and(|plan| plan.host.address == std::net::IpAddr::V4(*endpoint.ip()))
+}
+
 // Map each verified generation's admission Instant onto the Active
 // ConnectionDeadline's logical clock. A regressed or overflowing clock
 // cannot grant extra session lifetime.
@@ -764,6 +787,7 @@ fn run_worker(
             }
             if listener.is_none() {
                 peers.publish_listener(None);
+                peers.topology().clear_hosting();
                 supervised_at = None;
                 sessions.clear();
                 registered_at.clear();
@@ -881,7 +905,11 @@ fn run_worker(
             // P9-004 T5b: re-sign this host's records (and its vouches for its clients) when due.
             // Its own approvals, the roots of vouch chains, are read only when a refresh is due.
             let exchange = peers.topology();
-            if !sessions.is_empty()
+            // T6e2c3a: while it holds a listener, this worker alone signs this node's record.
+            exchange.note_hosting(crate::unix_time_ms());
+            // A member hub with no clients yet still signs: its outbound session does not.
+            let uplink = exchange.noted_uplink(crate::unix_time_ms());
+            if (!sessions.is_empty() || uplink.is_some())
                 && exchange.sending()
                 && exchange.refresh_due(crate::unix_time_ms())
             {
@@ -914,12 +942,16 @@ fn run_worker(
                     revoked: trust.revocations(network).unwrap_or_default(),
                     radio: None,
                 };
+                let topology = with_noted_uplink(topology, uplink);
                 // T6d3b: with acting on, sign this host's adapter address in as a radio hint and
                 // run its actuator after the refresh. Without it, the record carries no address.
+                // The fixed-role actuator is the network's first host's alone (T6e2c3a): a member
+                // hub's own actuator runs from its outbound session.
                 let radio = acting
                     .then(|| operations.hosting_radio())
                     .flatten()
-                    .filter(|radio| radio.network == network);
+                    .filter(|radio| radio.network == network)
+                    .filter(|_| is_first_host_endpoint(network, owner.endpoint()));
                 let topology = crate::topology_exchange::LocalTopology {
                     radio: radio.as_ref().and_then(|radio| {
                         future::block_on(radio.bluez.adapter_address(&radio.adapter)).ok()
@@ -1305,6 +1337,52 @@ mod tests {
         fn stop_discovery(&self) -> crate::NetworkOperationFuture<'_, ()> {
             Box::pin(async { unreachable!("worker must not stop discovery") })
         }
+    }
+
+    /// T6e2c3a: a member hub's record, signed here, carries the uplink its outbound session
+    /// noted, as a session peer and an approval. Without a note nothing changes. Only a listener
+    /// on the bootstrap address runs the first host's fixed-role actuator.
+    #[test]
+    fn a_member_hubs_record_carries_its_uplink_and_only_the_first_host_acts_fixed() {
+        let network = NetworkId::from_bytes([0x5a; 16]);
+        let hub = NodeId::from_bytes([0x11; 16]);
+        let key =
+            blueroute_protocol::peer_pin::SpkiSha256::from_verified_certificate_digest([0x22; 32])
+                .unwrap();
+        let base = crate::topology_exchange::LocalTopology {
+            network,
+            node: NodeId::from_bytes([0x33; 16]),
+            capabilities: NodeCapabilities::default(),
+            hosted: None,
+            uplink: None,
+            peers: BTreeMap::new(),
+            approved: BTreeMap::new(),
+            routers: Default::default(),
+            revoked: Default::default(),
+            radio: None,
+        };
+        let unchanged = with_noted_uplink(base.clone(), None);
+        assert_eq!(unchanged.uplink, None);
+        assert!(unchanged.peers.is_empty() && unchanged.approved.is_empty());
+        let merged = with_noted_uplink(base, Some((hub, key)));
+        assert_eq!(merged.uplink, Some(hub));
+        assert_eq!(merged.peers.get(&hub), Some(&key));
+        assert_eq!(merged.approved.get(&hub), Some(&key));
+
+        let plan = blueroute_core::Ipv4StarAddressPlan::for_network(
+            network,
+            blueroute_core::Ipv4AddressPool::default(),
+        )
+        .unwrap();
+        let std::net::IpAddr::V4(host) = plan.host.address else {
+            unreachable!()
+        };
+        let at = |ip: std::net::Ipv4Addr| std::net::SocketAddrV4::new(ip, 46071);
+        assert!(is_first_host_endpoint(network, at(host)));
+        assert!(!is_first_host_endpoint(
+            network,
+            at(std::net::Ipv4Addr::new(10, 201, 91, 1))
+        ));
     }
 
     /// T6e2c1: a listener on the bootstrap host's address reports the bootstrap segment; one on

@@ -2560,6 +2560,18 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
 - Sabotage checked: avoiding its own announcement, skipping the address check, and letting the first host start a member's hosting each fail the tests.
 - Not yet: yielding when `hub_must_yield` says so, and the Linux `MemberHosting`. Both come in T6e2c3.
 
+**T6e2c3 split (2026-12-14):** once a member hosts, the existing control worker serves it, so two writers of its record and two actuators on its radio must be ruled out first. T6e2c3a: one record and one signer, and the fixed-role actuator for the first host only. T6e2c3b: the Linux `MemberHosting` over the host's setup and teardown. T6e2c3c: the member's actuator from its outbound session behind the switches, with yielding.
+
+**T6e2c3a, one record and one signer (software, 2026-12-14):**
+- `TopologyExchange` role notes, each lapsing 15 s after its last renewal (`ROLE_NOTE_LIFETIME`):
+  - the control worker notes hosting on every pass while it holds a listener, and clears it when the listener goes;
+  - the outbound session notes its uplink and pinned key on every pass, and signs nothing while hosting is noted.
+- The control worker signs the noted uplink into the record (as uplink, session peer and approval). It also signs with no clients yet, so a new member hub's record does not lapse.
+- The fixed-role actuator runs only on a listener at the bootstrap address.
+- SPEC invariant 21.
+- Tests: notes lapse unless renewed; the uplink merge; the first-host check.
+- Sabotage checked: running the fixed actuator on any address, dropping the uplink, and keeping a note one millisecond too long each fail the tests.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation
