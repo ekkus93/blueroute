@@ -429,7 +429,7 @@ Representative semantic operations:
   - `interfaces` are the interfaces carrying live addresses the current network owns: the host's bridge while hosting, a joined client's PANU interface otherwise. On a client an unreadable membership store or an unreachable NetworkManager leaves them `None` (unknown), never empty.
   - `observed_peers` stays `None`: Bluetooth discovery is not authenticated, so it is never reported as peers.
   - `recent_link_transitions` (API 1.11, P11-005) lists the latest of those sessions starting (`active`) and ending (`disconnected`) with a timestamp and the peer, oldest first and at most 16. It is kept in memory only, says when a link came or went and not why, and is absent without a control worker.
-  - `proposed_topology` (API 1.12, P9-004 T5c) is the multi-hub plan this node computes from the verified topology records it holds: an inputs digest (unchanged while the facts are), the record origins, hubs, star links, hub-to-hub uplinks, unserved nodes and partitions, or the reason no plan could be computed. It is a proposal only; nothing acts on it. Absent when no verified record is held.
+  - `proposed_topology` (API 1.12, P9-004 T5c) is the multi-hub plan this node computes from the verified topology records it holds: an inputs digest (unchanged while the facts are), the record origins, hubs, star links, hub-to-hub uplinks, unserved nodes and partitions, or the reason no plan could be computed. It is the proposal only, never the adopted plan: only an `experimental-join` build with acting switched on adopts a plan, once it has persisted, and acts on that (invariant 19). Absent when no verified record is held.
 - future `SetInternetSharing`
 
 Representative events:

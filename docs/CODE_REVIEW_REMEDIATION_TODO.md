@@ -470,21 +470,28 @@ link loss found eight more defects, all fixed and verified on the rig; see
   Sabotage checked: a client signing no address, refusing clients still linked during their
   release, not computing the refusals, and refusing everyone once any refusal exists. Not
   tested: the join control's BlueZ read of the link's adapter address (needs a real link).
-- [ ] **RIG-32 (OPEN, seen once 2026-12-15):** A joined client's session ended because its
+- [ ] **RIG-32 (SOFTWARE COMPLETE / HARDWARE RE-TEST NEEDED, 2026-12-15; seen once):** A joined client's session ended because its
   periodic check of durable peer approval found the approval store briefly locked by another
   reader in the same daemon (the error says "retry safely"), and supervision treated that as an
   authorization failure. The client reconnected at once and its link stayed up. With acting on
-  the store has more readers, so this is likelier. Expected: a lock held by another reader is
-  retried within the check's bound, not taken as a failure.
-- [ ] **RIG-33 (OPEN, seen once 2026-12-15, acting off):** A client daemon restarted 27 s
+  the store has more readers, so this is likelier. Fixed: durable authorization
+  (`DurablePeerTrustOperations::lock_state`) waits up to 1 s for the lock, as the join commit
+  already did (RIG-08); every holder keeps it for one read-modify-write or frame decision. A lock
+  still held after the wait fails closed. Test: a lock released after 100 ms is waited for;
+  sabotage (failing at once again) fails it. The existing test that holds the lock throughout
+  still fails closed.
+- [ ] **RIG-33 (SOFTWARE COMPLETE / HARDWARE RE-TEST NEEDED, 2026-12-15; seen once, acting off):** A client daemon restarted 27 s
   after its host's restart. The host logged the old session ending at the same moment the new
   one arrived, and the client's first reconnect failed in setup ("outbound PANU control
   TLS/Hello/registry admission failed"). The client took that as needing a person: it stopped
   at `needs_attention`, health Degraded, with its link still up. A plain `network reconnect`
   was established 3 s later. The host's reason is not recorded (its journal was not read).
-  Likely cause: the host still held the old session's registration when the new Hello came in.
-  Expected: a refusal that a retry fixes is retried within the reconnect budget, while a
-  key mismatch still needs a person ([rig re-test 2026-12-15](P9-004-RIG-RETEST-EVIDENCE-2026-12-15.md)).
+  Cause (from the host's journal): the host's durable authorization of the new session found
+  the peer approval lock briefly held ("another BlueRoute daemon is updating peer approval;
+  retry safely") and denied the session, the same cause as RIG-32. Fixed with RIG-32: durable
+  authorization now waits up to 1 s for that lock, and a lock still held after that fails
+  closed as before. A client still cannot tell a transient host refusal from a key mismatch, so
+  a refusal for any other transient reason would still stop at `needs_attention` ([rig re-test 2026-12-15](P9-004-RIG-RETEST-EVIDENCE-2026-12-15.md)).
 - [x] **RIG-24:** A client restores an owned address removed from its live link, instead of
   stopping at `needs_attention`.
 - [x] **RIG-25:** Leave and cleanup treat a Bluetooth object BlueZ no longer has as absent, in

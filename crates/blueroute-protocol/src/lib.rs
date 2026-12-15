@@ -228,7 +228,8 @@ pub struct DiagnosticSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recent_link_transitions: Option<Vec<DiagnosticLinkTransition>>,
     /// API 1.12 (P9-004 T5c): the multi-hub plan this node computes from the verified topology
-    /// records it holds. Read-only: nothing acts on it. `None` when no verified record is held
+    /// records it holds. Read-only: it is the proposal, never the adopted plan (only a hardware-test
+    /// build with acting on adopts and acts on a plan). `None` when no verified record is held
     /// (or without a control worker).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposed_topology: Option<DiagnosticProposedTopology>,
@@ -323,7 +324,7 @@ pub struct DiagnosticProposedTopology {
 impl DiagnosticProposedTopology {
     /// The heading every front end shows above [`Self::summary_lines`].
     pub const HEADING: &'static str =
-        "Proposed topology (from verified records; nothing acts on it)";
+        "Proposed topology (from verified records; a proposal, not the adopted plan)";
 
     /// Plain-text lines for the CLI and TUI, each list cut at 16 entries.
     pub fn summary_lines(&self) -> Vec<String> {

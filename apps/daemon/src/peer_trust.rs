@@ -1,7 +1,10 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How long durable authorization waits for the peer approval lock (RIG-32, RIG-33).
+const TRUST_LOCK_WAIT: Duration = Duration::from_secs(1);
 
 use blueroute_core::{CoreError, ErrorKind, NetworkId, NodeId};
 use blueroute_linux::{BluetoothBackend, BluezBackend, NetworkMembershipStore, PeerHandle};
@@ -264,10 +267,14 @@ impl DurablePeerTrustOperations {
         })?;
         // The local mutex MUST be taken before the shared on-disk lock so
         // operations cannot invert lock order in a single daemon process.
+        // Every holder keeps the on-disk lock for one read-modify-write or frame
+        // decision, so a short wait outlasts it; failing at once refused a client's
+        // session on its host and ended a live one on the client (RIG-32, RIG-33).
+        // A lock still held after the wait fails closed.
         let process_lock = self
             .pin_store
             .as_ref()
-            .map(PeerPinStore::try_lock)
+            .map(|store| store.lock_waiting(TRUST_LOCK_WAIT))
             .transpose()?;
         Ok(PeerTrustStateGuard {
             _thread_guard: thread_guard,
@@ -1357,6 +1364,30 @@ mod tests {
         futures_lite::future::block_on(trust.trust_peer(node)).unwrap();
         trust.require_peer_approved(network, node).unwrap();
     }
+    /// Rig, 2026-12-15 (RIG-32, RIG-33): a lock another holder keeps only briefly is waited
+    /// for, not taken as a failed authorization.
+    #[test]
+    fn durable_authorization_waits_out_a_briefly_held_lock() {
+        let (_temp, root, store) = temp_store("brief-lock");
+        let network = NetworkId::from_bytes([0x21; 16]);
+        let node = NodeId::from_bytes([0x22; 16]);
+        seed_current_network(&store, network);
+        let pin_path = root.join("peer-pins");
+        let trust =
+            DurablePeerTrustOperations::with_peer_pin_store(store, PeerPinStore::new(&pin_path));
+        futures_lite::future::block_on(trust.trust_peer(node)).unwrap();
+        let external = PeerPinStore::new(&pin_path);
+        let guard = external.try_lock().unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(guard);
+        });
+        let started = Instant::now();
+        futures_lite::future::block_on(trust.trust_peer(node)).unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(80));
+        release.join().unwrap();
+    }
+
     #[test]
     fn confirmed_enrollment_expiring_while_waiting_for_state_lock_writes_no_pin() {
         use std::sync::{Arc, mpsc};

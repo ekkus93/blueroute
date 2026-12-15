@@ -82,7 +82,8 @@ lifetimes, so it stays the same while the facts do and two nodes showing the sam
 from the same facts), the record origins (`reporting`), the chosen `hubs`, the planned star
 `links` and hub-to-hub `uplinks` (each `{hub, client}`), the `unserved` nodes, the `partitions`
 (served nodes grouped by connectivity), and a `plan_error` instead of the lists when no plan
-could be computed. It is a proposal only: nothing acts on it. No router is approved yet, so
+could be computed. It is the proposal only, never the adopted plan (only a hardware-test
+build with acting on adopts and acts on a plan). No router is approved yet, so
 `uplinks` is empty and separate stars show as separate partitions. The field is absent when no
 verified record is held. An older client ignores it. A 1.11 server rejects a 1.12 client at
 version negotiation.

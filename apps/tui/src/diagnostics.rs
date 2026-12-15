@@ -450,7 +450,7 @@ mod tests {
     fn the_proposed_topology_is_shown_or_marked_unavailable() {
         let mut snapshot = empty_snapshot();
         assert!(format_diagnostics(&snapshot).contains(
-            "Proposed topology (from verified records; nothing acts on it): unavailable"
+            "Proposed topology (from verified records; a proposal, not the adopted plan): unavailable"
         ));
         let (hub, client) = (
             blueroute_core::NodeId::from_bytes([0xab; 16]),

@@ -662,7 +662,7 @@ mod tests {
         assert!(output.contains("daemon=0.1.0"));
         assert!(!output.contains("verified remote peers"));
         assert!(output.contains(
-            "Proposed topology (from verified records; nothing acts on it): unavailable"
+            "Proposed topology (from verified records; a proposal, not the adopted plan): unavailable"
         ));
         let hub = blueroute_core::NodeId::from_bytes([0xab; 16]);
         snapshot.proposed_topology = Some(blueroute_protocol::DiagnosticProposedTopology {
