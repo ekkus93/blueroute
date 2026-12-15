@@ -1104,6 +1104,16 @@ fn run_worker(
                                 sessions.iter().map(RegisteredControlSession::peer),
                                 registered.peer(),
                             )
+                        })
+                        // T6d3d: with acting on, only the clients the adopted plan assigns.
+                        .and_then(|()| {
+                            crate::topology_actuator::plan_admits(
+                                actuator
+                                    .as_ref()
+                                    .map(crate::topology_actuator::HostActuator::plan_scope),
+                                owner.network(),
+                                registered.peer(),
+                            )
                         });
                         if let Err(reason) = admissible {
                             // Tell the peer, then drop the session: that closes the socket and

@@ -2711,6 +2711,18 @@ Re-targeting is runtime only, like a member hub's role: after a restart the clie
 - Whether the built actuator really uses `ReconnectorMoves` has no unit test, since building one needs a radio. It is code-reviewed only, and the first three-machine run must confirm it.
 - With this, a client can move between hubs in software (T6d3c complete in software). On hardware this needs a third NAP-capable machine.
 
+**T6d3d, the running host admits only what its plan assigns (software, 2026-12-15; HARDWARE NOT RUN):**
+- `HostActuator` owns a `NapPlanScope`. It hands it to its radio backend, which restricts it from the first observation.
+- The control worker's admission adds `plan_admits` after the policy ceiling and the address check.
+  - With acting off, or before an actuator for this network exists, nothing changes.
+  - An actuator for the network admits only its plan's clients; an unreadable scope refuses.
+- Tests:
+  - the admission rule across no actuator, another network, an unrestricted scope and a restricted one;
+  - the backend restricting the very scope admission reads.
+- Sabotage checked: admitting outside the plan fails the tests.
+- Not unit-tested: the worker call site, since a host actuator needs a real radio. The private-bus stand-in test (T6d3e) is the place to cover it.
+- Still open: a member hub's sessions against its own plan (its actuator runs on another thread).
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

@@ -478,6 +478,36 @@ pub const ACTING_POLICY: blueroute_core::TopologyRebuildPolicy =
 pub struct HostActuator {
     network: blueroute_core::NetworkId,
     inner: TopologyActuator<RadioNapBackend<blueroute_linux::LinuxRadioLinks>>,
+    /// The clients its adopted plan lets this NAP admit (T6d3d), restricted from the first tick.
+    scope: blueroute_core::NapPlanScope,
+}
+
+/// Whether `client` may hold a control session on this host's NAP for `network` (P9-004
+/// T6d3d, design D5). With no actuator (acting off, or not built yet) nothing is restricted,
+/// as before acting. An actuator for `network` admits only the clients its adopted plan
+/// permits; one built for another network restricts nothing here, and is rebuilt on its next
+/// tick. An unreadable scope refuses.
+pub fn plan_admits(
+    actuator: Option<(blueroute_core::NetworkId, &blueroute_core::NapPlanScope)>,
+    network: blueroute_core::NetworkId,
+    client: NodeId,
+) -> Result<(), &'static str> {
+    let Some((_, scope)) = actuator.filter(|(built_for, _)| *built_for == network) else {
+        return Ok(());
+    };
+    match scope.permitted() {
+        Ok(None) => Ok(()),
+        Ok(Some(clients)) if clients.contains(&client) => Ok(()),
+        Ok(Some(_)) => Err("this hub's adopted plan does not assign that client here"),
+        Err(_) => Err("this hub's plan admission is unreadable"),
+    }
+}
+
+impl HostActuator {
+    /// The network it was built for and the admission scope its plan maintains (T6d3d).
+    pub fn plan_scope(&self) -> (blueroute_core::NetworkId, &blueroute_core::NapPlanScope) {
+        (self.network, &self.scope)
+    }
 }
 
 fn adapter_name(adapter: &blueroute_linux::AdapterHandle) -> &str {
@@ -521,16 +551,24 @@ pub fn tick_host_actuator(
             // The network's first host: its role is durable, never handed to the plan.
             let operator =
                 LocalNapOperator::new(node, ACTING_POLICY, now_ms)?.with_fixed_hosting_role();
-            Ok(TopologyActuator::new(
-                operator,
-                RadioNapBackend::new(links, directory).hosting(),
+            // T6d3d: the control worker admits sessions through this scope.
+            let scope = blueroute_core::NapPlanScope::default();
+            Ok((
+                TopologyActuator::new(
+                    operator,
+                    RadioNapBackend::new(links, directory)
+                        .hosting()
+                        .with_plan_scope(scope.clone()),
+                ),
+                scope,
             ))
         });
         match built {
-            Ok(inner) => {
+            Ok((inner, scope)) => {
                 *slot = Some(HostActuator {
                     network: radio.network,
                     inner,
+                    scope,
                 });
             }
             Err(error) => {
@@ -1871,5 +1909,47 @@ mod tests {
         // In no network, the reconnector names none to act for.
         let reconnector = acting.reconnector.get().unwrap();
         assert_eq!(reconnector.joined_network(), None);
+    }
+
+    /// T6d3d: with no actuator, or one built for another network, nothing is restricted; one
+    /// for this network admits only the clients its plan permits, and nothing before the plan
+    /// restricts it.
+    #[test]
+    fn the_hosts_plan_admits_only_the_clients_it_assigns() {
+        let network = blueroute_core::NetworkId::from_bytes([0x5a; 16]);
+        let other = blueroute_core::NetworkId::from_bytes([0x5b; 16]);
+        let scope = blueroute_core::NapPlanScope::default();
+        assert_eq!(plan_admits(None, network, node(3)), Ok(()));
+        assert_eq!(
+            plan_admits(Some((network, &scope)), network, node(3)),
+            Ok(())
+        );
+        scope.restrict(BTreeSet::from([node(2)])).unwrap();
+        assert_eq!(
+            plan_admits(Some((network, &scope)), network, node(2)),
+            Ok(())
+        );
+        assert!(plan_admits(Some((network, &scope)), network, node(3)).is_err());
+        assert_eq!(plan_admits(Some((other, &scope)), network, node(3)), Ok(()));
+        scope.restrict(BTreeSet::new()).unwrap();
+        assert!(plan_admits(Some((network, &scope)), network, node(2)).is_err());
+    }
+
+    /// T6d3d: the scope the host actuator hands its backend is the one admission reads, and
+    /// the backend restricts it on its first observation.
+    #[test]
+    fn the_backend_restricts_the_scope_admission_reads_from_its_first_observation() {
+        let network = blueroute_core::NetworkId::from_bytes([0x5a; 16]);
+        let scope = blueroute_core::NapPlanScope::default();
+        let mut backend = RadioNapBackend::new(StandInLinks::default(), directory(&[]))
+            .hosting()
+            .with_plan_scope(scope.clone());
+        backend.observe().unwrap();
+        assert!(plan_admits(Some((network, &scope)), network, node(3)).is_err());
+        backend.admit(node(3)).unwrap();
+        assert_eq!(
+            plan_admits(Some((network, &scope)), network, node(3)),
+            Ok(())
+        );
     }
 }
