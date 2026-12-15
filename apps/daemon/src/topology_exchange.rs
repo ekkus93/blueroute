@@ -418,6 +418,20 @@ impl TopologyExchange {
             .collect()
     }
 
+    /// The segment each hub's current verified record announces (T6e2c2): what a member that
+    /// starts hosting must avoid, and what tells it whether it must yield.
+    pub fn hub_segments(&self, now_ms: u64) -> BTreeMap<NodeId, IpPrefix> {
+        let Some(mut state) = self.lock() else {
+            return BTreeMap::new();
+        };
+        Self::expire(&mut state, now_ms);
+        state
+            .reports
+            .current(now_ms)
+            .filter_map(|report| Some((report.origin, report.hosted_segment?.1)))
+            .collect()
+    }
+
     /// The reporting members this node holds a router approval for (T6a).
     fn routers(state: &State, reports: &[MemberReport], now_ms: u64) -> BTreeSet<NodeId> {
         reports
@@ -883,6 +897,13 @@ mod tests {
         let hosted = reports[0].hosted_segment.unwrap().0;
         assert_eq!(hosted, segment_id(network(), host.id()));
         assert_eq!(reports[1].links[&host.id()].0, hosted);
+        // T6e2c2: the hub segments a member must avoid are the hosts' announced ones only.
+        let hubs = a.exchange.hub_segments(1_300);
+        assert_eq!(hubs.keys().copied().collect::<Vec<_>>(), vec![host.id()]);
+        assert_eq!(
+            Some(hubs[&host.id()]),
+            reports[0].hosted_segment.map(|(_, prefix)| prefix)
+        );
         // Offering again changes nothing: duplicates are harmless.
         assert!(
             host.offer(&a, 1_400)

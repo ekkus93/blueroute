@@ -2549,6 +2549,17 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
 - Tests: the address-to-segment rule; the reported segment for the bootstrap address, a member hub's `.1`, and client addresses.
 - Sabotage checked: accepting any address in a pool segment, and accepting any address on the bootstrap segment, each fail the tests.
 
+**T6e2c2, a member's hosting backend (software, 2026-12-14, not wired):**
+- `MemberHosting` (start at a host address, stop, observe) and `MemberHub`.
+- A member takes the allocator's choice for its own segment id, avoiding the bootstrap segment, every other hub's segment from verified records (`TopologyExchange::hub_segments`) and its own foreign prefixes. It hosts at that segment's `.1`. Its own earlier announcement does not push it elsewhere.
+- `RadioNapBackend::with_member_hub`:
+  - observation shows the member as a hub while it hosts at an address the plan allows, and fails closed on any other;
+  - stopping clears the NAP allow-list;
+  - the network's first host, and a backend with no member hub, refuse to start or stop.
+- Tests: segment choice past every other hub and foreign prefix; the refusals; an address the plan does not allow; the exchange's hub segments.
+- Sabotage checked: avoiding its own announcement, skipping the address check, and letting the first host start a member's hosting each fail the tests.
+- Not yet: yielding when `hub_must_yield` says so, and the Linux `MemberHosting`. Both come in T6e2c3.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

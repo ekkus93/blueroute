@@ -14,8 +14,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use blueroute_core::{
-    CoreError, ErrorKind, LocalNapOperator, LocalNapPart, LocalNapStep, NapSelection, NodeId,
-    OperatorDecision, OperatorTick, TopologyPolicyInputs,
+    CoreError, ErrorKind, IpPrefix, LocalNapOperator, LocalNapPart, LocalNapStep, NapSelection,
+    NodeId, OperatorDecision, OperatorTick, TopologyPolicyInputs,
 };
 use blueroute_linux::{BNEP_ROLE_NAP, RadioLinks};
 
@@ -140,6 +140,84 @@ pub fn execute_local_steps(
 /// Where each member's radio is, from the radio address hints in verified records (T6d2a).
 pub type RadioDirectory = Box<dyn Fn() -> BTreeMap<NodeId, [u8; 6]> + Send>;
 
+/// A member's own hosting (T6e2c2): its NAP, bridge and address on a segment of its own.
+pub trait MemberHosting: Send {
+    /// Host with `host` as this node's address: the `.1` of its chosen segment.
+    fn start(&mut self, host: IpPrefix) -> Result<(), CoreError>;
+    /// Stop hosting and remove what `start` set up.
+    fn stop(&mut self) -> Result<(), CoreError>;
+    /// The address this node hosts with now, observed; `None` when it does not host.
+    fn hosting(&mut self) -> Result<Option<IpPrefix>, CoreError>;
+}
+
+/// What a member choosing its segment must avoid: other hubs' announced segments from
+/// verified records, and this host's own routes and addresses.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SegmentInputs {
+    pub hubs: BTreeMap<NodeId, IpPrefix>,
+    pub foreign: Vec<IpPrefix>,
+}
+
+/// Where [`SegmentInputs`] come from: read fresh each time a member starts hosting.
+pub type SegmentSource = Box<dyn FnMut() -> Result<SegmentInputs, CoreError> + Send>;
+
+/// A member that can become a hub (T6e2c2). It takes the allocator's choice for its own
+/// segment id, avoiding the bootstrap segment, every other hub's segment and its own foreign
+/// prefixes, and hosts at that segment's `.1`. It never chooses the bootstrap segment.
+pub struct MemberHub {
+    network: blueroute_core::NetworkId,
+    node: NodeId,
+    pool: blueroute_core::Ipv4AddressPool,
+    hosting: Box<dyn MemberHosting>,
+    segments: SegmentSource,
+}
+
+impl MemberHub {
+    pub fn new(
+        network: blueroute_core::NetworkId,
+        node: NodeId,
+        pool: blueroute_core::Ipv4AddressPool,
+        hosting: Box<dyn MemberHosting>,
+        segments: SegmentSource,
+    ) -> Self {
+        Self {
+            network,
+            node,
+            pool,
+            hosting,
+            segments,
+        }
+    }
+
+    fn start(&mut self) -> Result<(), CoreError> {
+        let inputs = (self.segments)()?;
+        let others = inputs
+            .hubs
+            .iter()
+            .filter(|(hub, _)| **hub != self.node)
+            .map(|(_, prefix)| *prefix);
+        let segment = blueroute_core::choose_hub_segment(
+            self.network,
+            crate::topology_exchange::segment_id(self.network, self.node),
+            self.pool,
+            others,
+            inputs.foreign,
+        )?;
+        self.hosting.start(blueroute_core::hub_address(segment)?)
+    }
+
+    /// Whether this node hosts now; an address the plan does not allow fails closed.
+    fn observe(&mut self) -> Result<bool, CoreError> {
+        match self.hosting.hosting()? {
+            None => Ok(false),
+            Some(host) => {
+                blueroute_core::hub_segment_of(self.network, self.pool, host)?;
+                Ok(true)
+            }
+        }
+    }
+}
+
 /// [`LocalNapBackend`] over this node's radio (T6d2b). Members are found by the radio address
 /// hints in their verified records. An address two members claim names neither, so a member
 /// cannot pass off another's link as its own. The NAP allow-list is held here.
@@ -149,8 +227,10 @@ pub struct RadioNapBackend<L> {
     admitted: BTreeSet<NodeId>,
     /// The NAP admission this allow-list is enforced through (T6d3a), once attached.
     scope: Option<blueroute_core::NapPlanScope>,
-    /// Whether this node hosts a star: fixed for this backend, which cannot change it.
+    /// Whether this node hosts a star as the network's first host, a role it cannot change.
     hosting: bool,
+    /// A member's own hosting, which the plan can start and stop (T6e2c2).
+    member_hub: Option<MemberHub>,
 }
 
 impl<L: RadioLinks> RadioNapBackend<L> {
@@ -161,7 +241,14 @@ impl<L: RadioLinks> RadioNapBackend<L> {
             admitted: BTreeSet::new(),
             scope: None,
             hosting: false,
+            member_hub: None,
         }
+    }
+
+    /// This member can host a segment of its own when its plan makes it a hub (T6e2c2).
+    pub fn with_member_hub(mut self, hub: MemberHub) -> Self {
+        self.member_hub = Some(hub);
+        self
     }
 
     /// This node hosts a star (the network's first host): observations say so.
@@ -245,7 +332,10 @@ impl<L: RadioLinks> LocalNapBackend for RadioNapBackend<L> {
             ));
         }
         links.attached_to = uplinks.into_iter().next();
-        links.hub = self.hosting;
+        links.hub = match self.member_hub.as_mut() {
+            Some(hub) => self.hosting || hub.observe()?,
+            None => self.hosting,
+        };
         self.publish()?;
         Ok(LocalNapObservation {
             links,
@@ -276,6 +366,22 @@ impl<L: RadioLinks> LocalNapBackend for RadioNapBackend<L> {
     fn detach(&mut self, hub: NodeId) -> Result<(), CoreError> {
         let address = self.address_of(hub)?;
         self.links.disconnect_panu(address)
+    }
+
+    fn start_hosting(&mut self) -> Result<(), CoreError> {
+        match self.member_hub.as_mut() {
+            Some(hub) if !self.hosting => hub.start(),
+            _ => Err(hosting_unavailable()),
+        }
+    }
+
+    fn stop_hosting(&mut self) -> Result<(), CoreError> {
+        let Some(hub) = self.member_hub.as_mut().filter(|_| !self.hosting) else {
+            return Err(hosting_unavailable());
+        };
+        hub.hosting.stop()?;
+        self.admitted.clear();
+        self.publish()
     }
 }
 
@@ -971,6 +1077,131 @@ mod tests {
 
     /// End to end over the stand-in radio: client 3 leaves hub 1 and joins hub 2 at the
     /// addresses their records give, and hub 1 releases it at its address once it has moved.
+    /// A stand-in for a member's hosting: records each request and what it hosts with.
+    #[derive(Clone, Default)]
+    struct StandInHosting {
+        host: std::sync::Arc<std::sync::Mutex<Option<IpPrefix>>>,
+        calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl MemberHosting for StandInHosting {
+        fn start(&mut self, host: IpPrefix) -> Result<(), CoreError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("start {:?}", host.address));
+            *self.host.lock().unwrap() = Some(host);
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<(), CoreError> {
+            self.calls.lock().unwrap().push("stop".into());
+            *self.host.lock().unwrap() = None;
+            Ok(())
+        }
+        fn hosting(&mut self) -> Result<Option<IpPrefix>, CoreError> {
+            Ok(*self.host.lock().unwrap())
+        }
+    }
+
+    fn prefix(octets: [u8; 4], len: u8) -> IpPrefix {
+        IpPrefix::new(std::net::IpAddr::V4(octets.into()), len).unwrap()
+    }
+
+    /// T6e2c2: a member starts hosting at the `.1` of the segment the allocator gives its own
+    /// segment id, past the bootstrap segment, every other hub's announced segment and its own
+    /// foreign prefixes. Its observation then shows it as a hub; stopping clears its NAP
+    /// allow-list. Its own earlier announcement is not something it must avoid.
+    #[test]
+    fn a_member_hosts_its_own_segment_past_every_other_hub() {
+        let network = blueroute_core::NetworkId::from_bytes([0x5a; 16]);
+        let pool = blueroute_core::Ipv4AddressPool::default();
+        let bootstrap = blueroute_core::Ipv4StarAddressPlan::for_network(network, pool)
+            .unwrap()
+            .segment;
+        let mine = crate::topology_exchange::segment_id(network, node(2));
+        // The segment it would take with nothing else held: make another hub hold it.
+        let first_choice = blueroute_core::choose_hub_segment(network, mine, pool, [], []).unwrap();
+        let foreign = prefix([10, 201, 200, 0], 24);
+        let expected = blueroute_core::choose_hub_segment(
+            network,
+            mine,
+            pool,
+            [bootstrap, first_choice],
+            [foreign],
+        )
+        .unwrap();
+        for held in [bootstrap, first_choice, foreign] {
+            assert!(
+                blueroute_core::ensure_ipv4_segment_available(expected, [held]).is_ok(),
+                "{expected:?} overlaps {held:?}"
+            );
+        }
+        // Its own earlier announcement of that very segment must not push it elsewhere.
+        let inputs = SegmentInputs {
+            hubs: [
+                (node(1), bootstrap),
+                (node(9), first_choice),
+                (node(2), expected),
+            ]
+            .into(),
+            foreign: vec![foreign],
+        };
+        let hosting = StandInHosting::default();
+        let source = inputs.clone();
+        let hub = MemberHub::new(
+            network,
+            node(2),
+            pool,
+            Box::new(hosting.clone()),
+            Box::new(move || Ok(source.clone())),
+        );
+        let mut backend =
+            RadioNapBackend::new(StandInLinks::default(), directory(&[])).with_member_hub(hub);
+        assert!(!backend.observe().unwrap().links.hub);
+        backend.start_hosting().unwrap();
+        let host = blueroute_core::hub_address(expected).unwrap();
+        assert_eq!(
+            *hosting.calls.lock().unwrap(),
+            vec![format!("start {:?}", host.address)]
+        );
+        assert!(backend.observe().unwrap().links.hub);
+        backend.admit(node(3)).unwrap();
+        backend.stop_hosting().unwrap();
+        let after = backend.observe().unwrap();
+        assert!(!after.links.hub);
+        assert!(after.admitted.is_empty());
+    }
+
+    /// The network's first host never starts or stops a member's hosting, a backend without a
+    /// member hub refuses both, and a hosting address the plan does not allow fails closed.
+    #[test]
+    fn hosting_changes_are_refused_where_they_do_not_belong() {
+        let network = blueroute_core::NetworkId::from_bytes([0x5a; 16]);
+        let pool = blueroute_core::Ipv4AddressPool::default();
+        let hub = |hosting: StandInHosting| {
+            MemberHub::new(
+                network,
+                node(2),
+                pool,
+                Box::new(hosting),
+                Box::new(|| Ok(SegmentInputs::default())),
+            )
+        };
+        let mut first = RadioNapBackend::new(StandInLinks::default(), directory(&[]))
+            .hosting()
+            .with_member_hub(hub(StandInHosting::default()));
+        assert!(first.start_hosting().is_err());
+        assert!(first.stop_hosting().is_err());
+        let mut plain = RadioNapBackend::new(StandInLinks::default(), directory(&[]));
+        assert!(plain.start_hosting().is_err());
+        assert!(plain.stop_hosting().is_err());
+        let wrong = StandInHosting::default();
+        *wrong.host.lock().unwrap() = Some(prefix([10, 201, 91, 7], 24));
+        let mut lying = RadioNapBackend::new(StandInLinks::default(), directory(&[]))
+            .with_member_hub(hub(wrong));
+        assert!(lying.observe().is_err());
+    }
+
     #[test]
     fn the_actuator_moves_a_client_over_the_radio_backend() {
         let (inputs, active, better) = (
