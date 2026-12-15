@@ -477,9 +477,14 @@ impl DaemonService {
             }
             Command::LeaveNetwork => {
                 // Stop reconnecting first so a run cannot bring a session back while the
-                // leave tears it down.
+                // leave tears it down, and wait for a run in the middle of a step to finish it:
+                // a link it makes after the teardown would outlive the leave. One that does not
+                // stop in time refuses the leave before anything is removed.
                 if let Some(reconnector) = &self.client_reconnector {
-                    reconnector.cancel();
+                    reconnector
+                        .stop_for_leave()
+                        .await
+                        .map_err(|error| RequestError::from(core_error_to_dbus(error)))?;
                 }
                 // A node that joined someone else's network must reverse its join; only
                 // otherwise is this a host leave.

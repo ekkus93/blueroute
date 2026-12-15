@@ -1111,7 +1111,9 @@ fn a_client_originated_network_closed_ends_only_its_own_session() {
     assert!(harness.restorable_host() && harness.hosting());
     assert!(harness.operations.closing_status().is_none());
     assert!(harness.intent_on_disk().is_none());
+    // As a leave does: cancel, and wait for the cancelled run to end before a new watch.
     harness.reconnector.cancel();
+    futures_lite::future::block_on(harness.reconnector.settled(Duration::from_secs(5))).unwrap();
     harness.supervisors.stop(network()).unwrap();
     harness.connect_client();
     assert!(!harness.peers.hosted().is_empty());

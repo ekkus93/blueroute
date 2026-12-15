@@ -76,6 +76,9 @@ type Observer = Arc<dyn Fn(Option<&ClientLinkState>) + Send + Sync>;
 const ADAPTER_POLL: Duration = Duration::from_secs(2);
 /// How often a move checks whether its session is up.
 const MOVE_POLL: Duration = Duration::from_millis(20);
+
+/// How long a leave waits for a cancelled reconnect to finish its current step.
+const LEAVE_SETTLE_LIMIT: Duration = Duration::from_secs(20);
 /// Sleep in slices this short so a cancel (leave, retry) is not held up by a long wait.
 const WAIT_SLICE: Duration = Duration::from_millis(100);
 
@@ -128,6 +131,8 @@ pub struct ClientReconnector {
     parked: AtomicBool,
     /// How long a park lasts, in milliseconds: [`PARK_LIMIT`] outside tests.
     park_limit_ms: std::sync::atomic::AtomicU64,
+    /// A leave cancelled reconnecting and has not finished: no move may start a run.
+    leaving: AtomicBool,
 }
 
 /// Where one reconnect goes.
@@ -138,6 +143,10 @@ struct Destination {
     expected: IpPrefix,
     /// The member hub's target, or `None` for the network's first host.
     target: Option<ClientTarget>,
+}
+
+fn reconnect_cancelled() -> CoreError {
+    CoreError::new(ErrorKind::InvalidState, "reconnecting was cancelled")
 }
 
 fn lock_error() -> CoreError {
@@ -197,6 +206,7 @@ impl ClientReconnector {
             target: Mutex::new(None),
             parked: AtomicBool::new(false),
             park_limit_ms: std::sync::atomic::AtomicU64::new(PARK_LIMIT.as_millis() as u64),
+            leaving: AtomicBool::new(false),
         })
     }
 
@@ -292,6 +302,12 @@ impl ClientReconnector {
             return Err(CoreError::new(
                 ErrorKind::InvalidState,
                 "this node is not a joined client, so it has no hub to move from",
+            ));
+        }
+        if self.leaving.load(Ordering::SeqCst) {
+            return Err(CoreError::new(
+                ErrorKind::InvalidState,
+                "this client is leaving its network, so it does not move between hubs",
             ));
         }
         {
@@ -394,6 +410,7 @@ impl ClientReconnector {
         if self.is_client()? && self.run_active()? {
             return Ok(());
         }
+        self.leaving.store(false, Ordering::SeqCst);
         self.begin(Phase::Reconnect)
     }
 
@@ -408,12 +425,17 @@ impl ClientReconnector {
     /// A join for `network` just succeeded with its session supervised: report `Established`
     /// and watch the session so a later link loss is reconnected (P6-010).
     pub fn joined(self: &Arc<Self>, network: NetworkId) -> Result<(), CoreError> {
+        self.leaving.store(false, Ordering::SeqCst);
         self.begin(Phase::Watch(network))
     }
 
     /// Stop the run for a leave. A late result from it is ignored, and `start_supervisor` is
     /// refused from now on, so it cannot bring a session back after the leave tears it down.
+    /// Moves are refused until the leave finishes or the user retries. The stopped run still
+    /// counts as running until its thread ends: a leave waits for that with [`Self::settled`]
+    /// before it removes anything, since a run in the middle of a step finishes the step.
     pub fn cancel(&self) {
+        self.leaving.store(true, Ordering::SeqCst);
         if let Ok(mut slot) = self.target.lock() {
             *slot = None;
         }
@@ -427,7 +449,6 @@ impl ClientReconnector {
             if let Some(run) = &inner.run {
                 run.stop.store(true, Ordering::SeqCst);
             }
-            inner.run = None;
             if had_run {
                 inner.state = Some(ClientLinkState::NeedsAttention {
                     reason: "reconnecting was stopped; leave the network or try again".into(),
@@ -440,8 +461,46 @@ impl ClientReconnector {
         }
     }
 
+    /// A leave: cancel, then wait up to [`LEAVE_SETTLE_LIMIT`] for the run to finish its step.
+    pub async fn stop_for_leave(&self) -> Result<(), CoreError> {
+        self.cancel();
+        self.settled(LEAVE_SETTLE_LIMIT).await
+    }
+
+    /// Wait, without blocking the caller's executor, until a cancelled run's thread has ended,
+    /// at most `limit`. An error means it is still in a step: nothing may be torn down yet.
+    pub async fn settled(&self, limit: Duration) -> Result<(), CoreError> {
+        let deadline = std::time::Instant::now() + limit;
+        loop {
+            let finished = {
+                let mut inner = self.inner.lock().map_err(|_| lock_error())?;
+                match &inner.run {
+                    Some(run) if !run.done.load(Ordering::SeqCst) => None,
+                    _ => Some(inner.run.take()),
+                }
+            };
+            if let Some(run) = finished {
+                // The thread has returned (or never started); collect it.
+                if let Some(thread) = run.and_then(|mut run| run.thread.take())
+                    && thread.thread().id() != thread::current().id()
+                {
+                    let _ = thread.join();
+                }
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(CoreError::new(
+                    ErrorKind::InvalidState,
+                    "BlueRoute is still stopping a reconnect; try leaving again",
+                ));
+            }
+            async_io::Timer::after(MOVE_POLL).await;
+        }
+    }
+
     /// The leave finished: this node is no longer a client, so there is no state to report.
     pub fn cleared(&self) {
+        self.leaving.store(false, Ordering::SeqCst);
         if let Ok(mut slot) = self.target.lock() {
             *slot = None;
         }
@@ -1018,6 +1077,10 @@ impl ClientRuntime for CancellableRuntime {
         hint: Option<PeerHandle>,
         segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, JoinPanLink> {
+        // A cancelled run makes no new link: a leave is about to remove it.
+        if self.stop.load(Ordering::SeqCst) {
+            return Box::pin(async { Err(reconnect_cancelled()) });
+        }
         self.inner.reestablish_panu(network, hint, segment)
     }
 
@@ -1027,6 +1090,9 @@ impl ClientRuntime for CancellableRuntime {
         link: &JoinPanLink,
         segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, JoinIpLease> {
+        if self.stop.load(Ordering::SeqCst) {
+            return Box::pin(async { Err(reconnect_cancelled()) });
+        }
         self.inner.apply_lease(network, link, segment)
     }
 
@@ -1139,6 +1205,9 @@ mod tests {
         /// Each started session's host and segment, and how often a link was dropped.
         starts: Mutex<Vec<(NodeId, Option<IpPrefix>)>>,
         releases: AtomicUsize,
+        /// While raised, `observe` waits inside its step; `held` counts the steps that waited.
+        hold: Arc<AtomicBool>,
+        held: AtomicUsize,
     }
 
     impl Scripted {
@@ -1157,6 +1226,8 @@ mod tests {
                 radio: Mutex::new(None),
                 starts: Mutex::new(Vec::new()),
                 releases: AtomicUsize::new(0),
+                hold: Arc::new(AtomicBool::new(false)),
+                held: AtomicUsize::new(0),
             })
         }
     }
@@ -1204,6 +1275,12 @@ mod tests {
             hint: Option<PeerHandle>,
         ) -> BackendFuture<'_, ObservedClient> {
             Box::pin(async move {
+                if self.hold.load(Ordering::SeqCst) {
+                    self.held.fetch_add(1, Ordering::SeqCst);
+                    while self.hold.load(Ordering::SeqCst) {
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                }
                 let next = self.script.lock().unwrap().pop_front().unwrap_or(Ok(()));
                 // The member hub's radio is linked on its own interface, with this client's
                 // address in the hub's segment; anything else is the first host's star.
@@ -1717,6 +1794,88 @@ mod tests {
         fx.reconnector.cleared();
         thread.join().unwrap();
         fx.supervisors.stop(net()).unwrap();
+    }
+
+    /// Rig, 2026-12-15: a leave during a reconnect deleted the client's profile, and the run,
+    /// already inside a step, made the link again 0.2 s later. A leave now waits for the
+    /// cancelled run to finish its step before anything is removed, and the run makes no
+    /// session after it.
+    #[test]
+    fn a_leave_waits_for_a_reconnect_in_the_middle_of_a_step() {
+        let fx = live_fixture(vec![Ok(()), Ok(())], 5);
+        fx.reconnector.start().unwrap();
+        established_after(&fx, 1);
+        // The session is lost and the reconnect stops inside a step.
+        fx.runtime.hold.store(true, Ordering::SeqCst);
+        fx.runtime.lose.store(true, Ordering::SeqCst);
+        until(|| fx.runtime.held.load(Ordering::SeqCst) == 1);
+
+        fx.reconnector.cancel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let reconnector = fx.reconnector.clone();
+        let leave = thread::spawn(move || {
+            let settled =
+                futures_lite::future::block_on(reconnector.settled(Duration::from_secs(5)));
+            done_tx.send(settled).unwrap();
+        });
+        // Still in its step: the leave may not tear anything down yet.
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "the leave went ahead while the reconnect was still in a step"
+        );
+        fx.runtime.hold.store(false, Ordering::SeqCst);
+        let settled = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        leave.join().unwrap();
+        assert_eq!(settled, Ok(()));
+        // The run has ended and started no session after the cancel.
+        assert!(!fx.reconnector.run_active().unwrap());
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(fx.runtime.supervisor_starts.load(Ordering::SeqCst), 1);
+        fx.reconnector.cleared();
+        let _ = fx.supervisors.stop(net());
+    }
+
+    /// A run that does not finish its step in time refuses the leave; once it has, the leave
+    /// can go ahead. Until then, and until the user retries, no move starts a run.
+    #[test]
+    fn a_reconnect_that_does_not_stop_in_time_refuses_the_leave_and_any_move() {
+        let fx = live_fixture(vec![Ok(()), Ok(())], 5);
+        fx.reconnector.start().unwrap();
+        established_after(&fx, 1);
+        fx.runtime.hold.store(true, Ordering::SeqCst);
+        fx.runtime.lose.store(true, Ordering::SeqCst);
+        until(|| fx.runtime.held.load(Ordering::SeqCst) == 1);
+
+        fx.reconnector.cancel();
+        let refused =
+            futures_lite::future::block_on(fx.reconnector.settled(Duration::from_millis(50)));
+        assert!(refused.is_err());
+        // A move during the leave is refused at once: it neither waits for the run in its
+        // step nor starts another.
+        let (moved_tx, moved_rx) = std::sync::mpsc::channel();
+        let reconnector = fx.reconnector.clone();
+        thread::spawn(move || {
+            let _ = moved_tx.send(reconnector.retarget(net(), Some(hub_target())).is_err());
+        });
+        assert_eq!(
+            moved_rx.recv_timeout(Duration::from_secs(1)),
+            Ok(true),
+            "a move during the leave was not refused at once"
+        );
+        assert_eq!(fx.reconnector.target_for(net()), None);
+
+        fx.runtime.hold.store(false, Ordering::SeqCst);
+        let settled =
+            futures_lite::future::block_on(fx.reconnector.settled(Duration::from_secs(5)));
+        assert_eq!(settled, Ok(()));
+        // Moves stay refused until the user retries.
+        assert!(fx.reconnector.retarget(net(), Some(hub_target())).is_err());
+        fx.reconnector.retry().unwrap();
+        established_after(&fx, 2);
+        let thread = fx.reconnector.take_run_thread().unwrap();
+        fx.reconnector.cancel();
+        thread.join().unwrap();
+        let _ = fx.supervisors.stop(net());
     }
 
     #[test]

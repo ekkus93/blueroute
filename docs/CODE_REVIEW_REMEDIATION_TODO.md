@@ -444,6 +444,17 @@ link loss found eight more defects, all fixed and verified on the rig; see
   the earlier "1.7 % against 1.0 %" was within that noise, not a regression. (A first version that
   rechecked every 5 s with no membership read was faster still but left the listener up to 5 s
   after a leave; the existing worker tests caught it.)
+- [ ] **RIG-30 (SOFTWARE COMPLETE / HARDWARE RE-TEST NEEDED, 2026-12-15):** A client leave
+  during a reconnect could leave the link behind. On the rig (build `fa588ae`, acting on) the
+  leave deleted the client's owned profile, and the reconnect run, already inside a step, added
+  and activated it again 0.2 s later: `Left`, but the link and profile stayed and the next join
+  was refused with `AddressConflict`. `cancel()` only raised the run's stop flag. Now a leave
+  cancels and then waits (without blocking the D-Bus executor) for the run's thread to end,
+  at most 20 s, before it removes anything; a run that does not end in time refuses the leave
+  with nothing removed. A cancelled run makes no new link or lease, and no move between hubs
+  starts a run until the leave finishes or the user retries. Tests: a leave waits for a run
+  held inside a step; a run that does not stop in time refuses the leave and any move.
+  Sabotage checked: dropping the run handle on cancel (the old behaviour) fails both.
 - [x] **RIG-24:** A client restores an owned address removed from its live link, instead of
   stopping at `needs_attention`.
 - [x] **RIG-25:** Leave and cleanup treat a Bluetooth object BlueZ no longer has as absent, in
