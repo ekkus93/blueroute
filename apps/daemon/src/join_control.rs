@@ -112,6 +112,35 @@ pub fn run_join_control(
             exchange: config.peers.topology(),
             identity: &config.local,
             capabilities: &config.capabilities,
+            radio: crate::acting_requested()
+                .then(|| link_radio(link))
+                .flatten(),
         },
     )
+}
+
+/// The address of the adapter `link` uses, read from BlueZ. A failure signs no hint: the hub
+/// then cannot name this client's link, and its plan admits it only while unrestricted.
+fn link_radio(link: &JoinPanLink) -> Option<[u8; 6]> {
+    let read = futures_lite::future::block_on(async {
+        blueroute_linux::BluezBackend::connect_system()
+            .await?
+            .local_address_for_peer(link.peer())
+            .await
+    });
+    match read {
+        Ok(radio) => Some(radio),
+        Err(error) => {
+            eprintln!(
+                "{}",
+                serde_json::json!({
+                    "component": "join_control",
+                    "event": "radio_hint",
+                    "outcome": "failed",
+                    "failure_class": format!("{:?}", error.kind()),
+                })
+            );
+            None
+        }
+    }
 }

@@ -2744,6 +2744,8 @@ Re-targeting is runtime only, like a member hub's role: after a restart the clie
 - With T6d3e (the actuator maintains that allow-list over the real radio code), admission is covered from the plan to the worker's decision, short of the one line that copies the allow-list onto the board.
 - Sabotage checked, each failing the test: dropping the worker's admission call, and not publishing.
 
+**Rig re-test 2026-12-15 (one adapter pair, build `fa588ae`):** join with the NodeId address (`.121`, not `.2`), traffic, client daemon and `bluetoothd` restarts, a 20 s link block, leave and rejoin, and a host restart all passed with acting off. With acting on, records flowed and the topology was proposed, but two defects showed: RIG-30 (a leave during a reconnect left the link behind; fixed) and RIG-31 (the host refused a returning client's session for good; fixed, decision 2026-12-15: a hub refuses only sessions its adopted plan puts elsewhere). Both need a hardware re-test.
+
 **T6d3d for member hubs (software, 2026-12-15; HARDWARE NOT RUN):**
 - `MemberActuator` owns a `NapPlanScope`, handed to its radio backend, which restricts it from the first observation.
 - The member acting thread publishes it after each tick (`publish_member_scope`) in its own board slot (`publish_member_plan_scope`), and clears it when the actuator goes. `MemberActing` gains `peers`.

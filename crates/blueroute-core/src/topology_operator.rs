@@ -130,6 +130,22 @@ impl LocalNapOperator {
         Ok(allowed)
     }
 
+    /// The clients whose control sessions this node refuses (rig 2026-12-15): the ones its
+    /// adopted plan attaches to another hub, unless `active` shows them still linked here while
+    /// their release waits. Nobody before any adoption, and nobody the plan does not mention, so
+    /// a member with no current record can still open the session its records travel over.
+    pub fn assigned_elsewhere(&self, active: &LocalNapPart) -> BTreeSet<NodeId> {
+        let Some(plan) = &self.adopted else {
+            return BTreeSet::new();
+        };
+        plan.stars
+            .iter()
+            .filter(|star| star.hub != self.node)
+            .flat_map(|star| star.clients.iter().copied())
+            .filter(|client| *client != self.node && !active.hosted.contains(client))
+            .collect()
+    }
+
     /// Decide this tick's steps. Refused while earlier steps are unreported.
     pub fn tick(&mut self, tick: &OperatorTick<'_>) -> Result<OperatorDecision, CoreError> {
         if self.outstanding.is_some() {
@@ -403,6 +419,13 @@ mod tests {
             run.operator.admissible_clients(&part(&[4], None)).unwrap(),
             BTreeSet::from([node(4)])
         );
+        // Sessions: 3 is assigned to hub 2, so its session is refused here once it is no
+        // longer linked here; while it is, it may keep one.
+        assert!(run.operator.assigned_elsewhere(&hosting).is_empty());
+        assert_eq!(
+            run.operator.assigned_elsewhere(&part(&[4], None)),
+            BTreeSet::from([node(3)])
+        );
         assert_eq!(run.operator.assigned_hub().unwrap(), None);
         // Within the wait and with 3 not yet seen on hub 2: still kept.
         let kept = run.tick(
@@ -438,13 +461,19 @@ mod tests {
                 .steps
                 .is_empty()
         );
-        // T6c: a proposal alone admits nobody.
+        // T6c: a proposal alone admits nobody, and refuses no session either.
         assert!(run.operator.admissible_clients(&idle).unwrap().is_empty());
+        assert!(run.operator.assigned_elsewhere(&idle).is_empty());
         let adopted = run.tick(&better, &active, &idle, false, 65_000);
         assert_eq!(adopted.steps, vec![LocalNapStep::Admit(node(3))]);
         assert_eq!(
             run.operator.admissible_clients(&idle).unwrap(),
             BTreeSet::from([node(3)])
+        );
+        // Hub 2's plan puts 4 on hub 1: refused here. Hub 2 itself never refuses itself.
+        assert_eq!(
+            run.operator.assigned_elsewhere(&idle),
+            BTreeSet::from([node(4)])
         );
     }
 

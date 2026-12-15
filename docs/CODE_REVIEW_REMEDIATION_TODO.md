@@ -455,6 +455,21 @@ link loss found eight more defects, all fixed and verified on the rig; see
   starts a run until the leave finishes or the user retries. Tests: a leave waits for a run
   held inside a step; a run that does not stop in time refuses the leave and any move.
   Sabotage checked: dropping the run handle on cancel (the old behaviour) fails both.
+- [ ] **RIG-31 (SOFTWARE COMPLETE / HARDWARE RE-TEST NEEDED, 2026-12-15):** With acting on,
+  the first host refused a joined client's next control session after the client's daemon
+  restarted, and the client could not recover until the host restarted. Two causes: a joined
+  client signed no radio hint, so the host's actuator could never name the client's link and
+  its allow-list stayed empty; and that allow-list gated control sessions, the only way records
+  travel, so a hub without a member's current record (after a host restart, or after the record
+  expired) refused it for good. Now a joined client signs the address of the adapter its link
+  uses (acting on only), and a hub refuses a session only to a client its adopted plan attaches
+  to another hub and that is not linked here (decision 2026-12-15; SPEC invariant 19). Tests:
+  the client record builder; the T6d3e stand-in now signs its clients' records with that
+  builder and checks that a just-started host admits its still-linked clients before any record
+  arrives; the operator's `assigned_elsewhere`; the board and the worker over mutual TLS.
+  Sabotage checked: a client signing no address, refusing clients still linked during their
+  release, not computing the refusals, and refusing everyone once any refusal exists. Not
+  tested: the join control's BlueZ read of the link's adapter address (needs a real link).
 - [x] **RIG-24:** A client restores an owned address removed from its live link, instead of
   stopping at `needs_attention`.
 - [x] **RIG-25:** Leave and cleanup treat a Bluetooth object BlueZ no longer has as absent, in

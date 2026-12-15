@@ -590,19 +590,13 @@ pub fn run_registered_panu_supervision_until_stopped(
                 },
             )?;
             // P9-004 T5b: this client's own record, offered to its host with what it relays.
-            let local = crate::topology_exchange::LocalTopology {
-                network: session.network(),
-                node: topology.identity.node(),
-                capabilities: topology.capabilities.clone(),
-                hosted: None,
-                uplink: Some(session.peer()),
-                peers: [(session.peer(), session.peer_key())].into(),
-                // The host is the one member a client pinned itself.
-                approved: [(session.peer(), session.peer_key())].into(),
-                routers: Default::default(),
-                revoked: Default::default(),
-                radio: None,
-            };
+            let local = joined_client_topology(
+                session.network(),
+                topology.identity.node(),
+                topology.capabilities,
+                (session.peer(), session.peer_key()),
+                topology.radio,
+            );
             // T6e2c3a: a member hub's control worker signs its record, with this uplink noted.
             let now_ms = crate::unix_time_ms();
             topology
@@ -639,6 +633,36 @@ pub struct JoinerTopology<'a> {
     pub exchange: &'a crate::topology_exchange::TopologyExchange,
     pub identity: &'a LocalControlTlsIdentity,
     pub capabilities: &'a blueroute_core::NodeCapabilities,
+    /// With acting on, the address of the adapter this client's link uses, signed into its
+    /// record as a radio hint so its hub can tell which link is this client's. `None` signs none.
+    pub radio: Option<[u8; 6]>,
+}
+
+/// A joined client's own record: its host is its uplink, the one member it approved itself,
+/// and with `radio` its link's adapter address (P9-004; rig 2026-12-15).
+pub(crate) fn joined_client_topology(
+    network: NetworkId,
+    node: blueroute_core::NodeId,
+    capabilities: &blueroute_core::NodeCapabilities,
+    host: (
+        blueroute_core::NodeId,
+        blueroute_protocol::peer_pin::SpkiSha256,
+    ),
+    radio: Option<[u8; 6]>,
+) -> crate::topology_exchange::LocalTopology {
+    crate::topology_exchange::LocalTopology {
+        network,
+        node,
+        capabilities: capabilities.clone(),
+        hosted: None,
+        uplink: Some(host.0),
+        peers: [host].into(),
+        // The host is the one member a client pinned itself.
+        approved: [host].into(),
+        routers: Default::default(),
+        revoked: Default::default(),
+        radio,
+    }
 }
 
 /// Classify a failed TLS/Hello/registry setup. Running out of time, or a transport error, is the
@@ -1625,5 +1649,30 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    /// A joined client's record names its host as its uplink and only approved member, and
+    /// carries the radio hint it is given (rig 2026-12-15).
+    #[test]
+    fn a_joined_clients_record_carries_its_links_radio() {
+        let host = (
+            blueroute_core::NodeId::from_bytes([1; 16]),
+            blueroute_protocol::peer_pin::SpkiSha256::from_verified_certificate_digest([9; 32])
+                .unwrap(),
+        );
+        let node = blueroute_core::NodeId::from_bytes([2; 16]);
+        let network = NetworkId::from_bytes([7; 16]);
+        let caps = blueroute_core::NodeCapabilities::default();
+        let record = joined_client_topology(network, node, &caps, host, Some([2, 0, 0, 0, 0, 2]));
+        assert_eq!(record.radio, Some([2, 0, 0, 0, 0, 2]));
+        assert_eq!(record.uplink, Some(host.0));
+        assert_eq!(record.approved, [host].into());
+        assert_eq!(record.peers, [host].into());
+        assert_eq!(record.hosted, None);
+        assert!(record.routers.is_empty() && record.revoked.is_empty());
+        assert_eq!(
+            joined_client_topology(network, node, &caps, host, None).radio,
+            None
+        );
     }
 }

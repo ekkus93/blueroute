@@ -232,6 +232,20 @@ impl Member {
         self.exchange.refresh(&local, &signer, now).unwrap();
     }
 
+    /// Sign this joined client's record as production builds it, with its link's adapter
+    /// address (rig 2026-12-15: a client that signed none was refused on its next session).
+    fn refresh_client(&self, uplink: &Member, now: u64) {
+        let local = crate::outbound_control::joined_client_topology(
+            network(),
+            self.id(),
+            &caps(false),
+            (uplink.id(), uplink.key()),
+            Some(radio(self.id().as_bytes()[0])),
+        );
+        let signer = ControlRecordSigner::new(&self.identity).unwrap();
+        self.exchange.refresh(&local, &signer, now).unwrap();
+    }
+
     fn offer(&self, to: &Member, now: u64) {
         for message in self.exchange.outgoing_for(to.id(), now) {
             to.exchange.receive(&message, self.id(), self.key(), now);
@@ -303,7 +317,7 @@ fn scenario_a_moved_client_is_released_through_bluez() {
         let mut slot: Option<super::HostActuator> = None;
         let admits = |slot: &Option<super::HostActuator>, client: &Member| {
             super::plan_admits(
-                slot.as_ref().map(super::HostActuator::plan_scope),
+                slot.as_ref().map(super::HostActuator::refused_sessions),
                 network(),
                 client.id(),
             )
@@ -313,14 +327,40 @@ fn scenario_a_moved_client_is_released_through_bluez() {
         // simulated record times start from it.
         let start = crate::unix_time_ms();
         let mut adopted_at = None;
+        // Rig, 2026-12-15: a host that has just started acts before any client's record has
+        // come back, since records travel over the sessions it admits. It must not refuse the
+        // clients still linked to it, or their records never arrive.
+        host.refresh(Some(segment(40)), None, &[&hub, &a, &b], &[&hub], start);
+        let links_kernel = kernel.clone();
+        let links_backend = backend.clone();
+        super::tick_host_actuator_with(
+            &mut slot,
+            network(),
+            host.exchange.clone(),
+            host.id(),
+            start,
+            move || {
+                Ok(LinuxRadioLinks::new(
+                    links_backend,
+                    "hci0",
+                    NetworkInterfaceHandle::new("brb-6e6e6e6e").unwrap(),
+                )?
+                .with_bnep_control(Box::new(links_kernel)))
+            },
+        );
+        assert!(slot.is_some(), "built over the stand-in");
+        assert!(
+            admits(&slot, &a) && admits(&slot, &b),
+            "refused before any record"
+        );
         for step in 0..8_u64 {
             let now = start + step * 20_000;
             // The member hub (a router the host approved) serves client 4, whose own record
             // names the hub as its uplink; client 3 stays with the host.
             host.refresh(Some(segment(40)), None, &[&hub, &a, &b], &[&hub], now);
             hub.refresh(Some(segment(91)), Some(&host), &[&host, &b], &[], now);
-            a.refresh(None, Some(&host), &[&host], &[], now);
-            b.refresh(None, Some(&hub), &[&hub], &[], now);
+            a.refresh_client(&host, now);
+            b.refresh_client(&hub, now);
             for member in [&hub, &a, &b] {
                 member.offer(&host, now);
             }

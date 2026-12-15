@@ -260,6 +260,12 @@ impl BluezBackend {
         parse_bd_address(&adapter_address_text(&self.connection, adapter.as_str()).await?)
     }
 
+    /// The address of the local adapter `peer` is reached through: the address the peer sees
+    /// for this computer on that link.
+    pub async fn local_address_for_peer(&self, peer: &PeerHandle) -> Result<[u8; 6], CoreError> {
+        parse_bd_address(&local_adapter_address_for_peer(&self.connection, peer).await?)
+    }
+
     pub async fn disconnect_device(&self, peer: &PeerHandle) -> Result<(), CoreError> {
         let proxy = crate::uncached_proxy(
             &self.connection,

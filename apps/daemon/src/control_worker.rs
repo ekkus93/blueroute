@@ -4,7 +4,7 @@
 //! Only durable enrolled pins can pass TLS and Hello. Active sessions poll
 //! replay-checked Heartbeat/Goodbye under bounded per-peer read slices.
 //! This does not enable production JoinNetwork or prove Bluetooth radio behavior.
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
@@ -88,13 +88,13 @@ struct PeerBoard {
     close_outcome: Option<CloseOutcome>,
     /// A committed closure refuses new admissions for this network (C-02).
     closing: Option<NetworkId>,
-    /// The allow-list the host's topology actuator maintains, with the network it was built
-    /// for (P9-004 T6d3d). Published by the worker only with acting on; `None` restricts
-    /// nothing.
-    plan_scope: Option<(NetworkId, blueroute_core::NapPlanScope)>,
-    /// The same for a member hub's actuator, published by its own thread. Admission requires
-    /// every published allow-list to admit the client.
-    member_plan_scope: Option<(NetworkId, blueroute_core::NapPlanScope)>,
+    /// The control sessions the host's topology actuator refuses, with the network it was built
+    /// for (P9-004 T6d3d, decision 2026-12-15): clients its adopted plan attaches to another
+    /// hub. Published by the worker only with acting on; `None` refuses nobody.
+    plan_refusals: Option<(NetworkId, BTreeSet<NodeId>)>,
+    /// The same for a member hub's actuator, published by its own thread. A client either set
+    /// refuses is refused.
+    member_plan_refusals: Option<(NetworkId, BTreeSet<NodeId>)>,
     /// Tests only: the per-session `NetworkClosed` write budget, to force the real write to fail.
     #[cfg(test)]
     write_budget_for_tests: Option<Duration>,
@@ -239,27 +239,24 @@ impl AuthenticatedControlPeers {
         }
     }
 
-    /// Publish the host actuator's allow-list, or `None` (P9-004 T6d3d).
-    pub(crate) fn publish_plan_scope(
-        &self,
-        scope: Option<(NetworkId, blueroute_core::NapPlanScope)>,
-    ) {
+    /// Publish the sessions the host actuator refuses, or `None` (P9-004 T6d3d).
+    pub(crate) fn publish_plan_refusals(&self, scope: Option<(NetworkId, BTreeSet<NodeId>)>) {
         if let Ok(mut board) = self.0.lock() {
-            board.plan_scope = scope;
+            board.plan_refusals = scope;
         }
     }
 
-    /// Publish a member hub actuator's allow-list, or `None` (T6d3d).
-    pub(crate) fn publish_member_plan_scope(
+    /// Publish the sessions a member hub actuator refuses, or `None` (T6d3d).
+    pub(crate) fn publish_member_plan_refusals(
         &self,
-        scope: Option<(NetworkId, blueroute_core::NapPlanScope)>,
+        scope: Option<(NetworkId, BTreeSet<NodeId>)>,
     ) {
         if let Ok(mut board) = self.0.lock() {
-            board.member_plan_scope = scope;
+            board.member_plan_refusals = scope;
         }
     }
 
-    /// Whether every published allow-list lets `client` hold a session for `network`. An
+    /// Whether no published refusal set refuses `client` a session for `network`. An
     /// unreadable board refuses.
     pub(crate) fn plan_admits(
         &self,
@@ -271,7 +268,10 @@ impl AuthenticatedControlPeers {
                 .0
                 .lock()
                 .map_err(|_| "the control peer board is unreadable")?;
-            [board.plan_scope.clone(), board.member_plan_scope.clone()]
+            [
+                board.plan_refusals.clone(),
+                board.member_plan_refusals.clone(),
+            ]
         };
         for scope in &scopes {
             crate::topology_actuator::plan_admits(
@@ -1042,12 +1042,12 @@ fn run_worker(
                 } else {
                     actuator = None;
                 }
-                // T6d3d: admission reads the actuator's allow-list from the peer board. Only
+                // T6d3d: admission reads the sessions the actuator refuses from the peer board. Only
                 // with acting on: otherwise nothing restricts admission.
                 if acting {
-                    peers.publish_plan_scope(actuator.as_ref().map(|host| {
-                        let (network, scope) = host.plan_scope();
-                        (network, scope.clone())
+                    peers.publish_plan_refusals(actuator.as_ref().map(|host| {
+                        let (network, refused) = host.refused_sessions();
+                        (network, refused.clone())
                     }));
                 }
             }
@@ -4158,9 +4158,10 @@ mod tests {
         worker.shutdown().unwrap();
     }
 
-    /// P9-004 T6d3d: the running worker's admission reads the allow-list published on its peer
-    /// board. A client outside it is told Goodbye and never listed, one inside it is admitted,
-    /// and a client the plan assigns later is admitted then.
+    /// P9-004 T6d3d (decision 2026-12-15): the running worker's admission reads the refusals
+    /// published on its peer board. A client the plan attaches elsewhere is told Goodbye and
+    /// never listed, one the plan does not mention is admitted, and the refused client is
+    /// admitted once the plan stops putting it elsewhere.
     #[test]
     fn running_worker_admits_only_the_clients_the_published_plan_assigns() {
         // The first host's actuator and a member hub's publish into separate slots.
@@ -4221,18 +4222,17 @@ mod tests {
             connection_policy_ceiling: Some(Sourced::new(4, CapabilitySource::Configured)),
             ..NodeCapabilities::default()
         };
-        // T6d3d: the host actuator's allow-list, as the worker publishes it with acting on.
-        // Here only the first client is assigned to this host.
+        // T6d3d: the sessions the actuator refuses, as published with acting on. Here the
+        // plan attaches the second client to another hub; the first it does not mention.
         let board = AuthenticatedControlPeers::default();
-        let scope = blueroute_core::NapPlanScope::default();
-        scope
-            .restrict(std::collections::BTreeSet::from([first.node()]))
-            .unwrap();
-        if member_hub {
-            board.publish_member_plan_scope(Some((network, scope.clone())));
-        } else {
-            board.publish_plan_scope(Some((network, scope.clone())));
-        }
+        let publish = move |board: &AuthenticatedControlPeers, refused: BTreeSet<NodeId>| {
+            if member_hub {
+                board.publish_member_plan_refusals(Some((network, refused)));
+            } else {
+                board.publish_plan_refusals(Some((network, refused)));
+            }
+        };
+        publish(&board, BTreeSet::from([second.node()]));
         let worker = spawn_daemon_control_worker_with_peers(
             NetworkMembershipStore::new(host_path),
             operations.clone(),
@@ -4306,29 +4306,24 @@ mod tests {
             }
         };
 
-        // Not assigned here: authenticated, then told Goodbye and closed; never listed.
+        // Attached elsewhere: authenticated, then told Goodbye and closed; never listed.
         let mut refused = connect(endpoint, &second, &second_trust, expected);
         assert!(
             closed_within(&mut refused, 4),
-            "a client the plan does not assign kept its session"
+            "a client the plan attaches elsewhere kept its session"
         );
         assert!(peers.snapshot().is_empty());
 
-        // Assigned here: admitted, with room for more.
+        // Not mentioned (no current record, say): admitted, so its records can arrive.
         let mut first_session = connect(endpoint, &first, &first_trust, expected);
         wait_for(vec![first.node()]);
         assert!(
             !closed_within(&mut first_session, 1),
-            "an assigned client was refused"
+            "a client the plan does not mention was refused"
         );
 
-        // The plan now assigns the second client here too: it is admitted on retry.
-        scope
-            .restrict(std::collections::BTreeSet::from([
-                first.node(),
-                second.node(),
-            ]))
-            .unwrap();
+        // The plan no longer puts the second client elsewhere: it is admitted on retry.
+        publish(&peers, BTreeSet::new());
         let mut admitted = connect(endpoint, &second, &second_trust, expected);
         let mut both = vec![first.node(), second.node()];
         both.sort();
@@ -4417,33 +4412,29 @@ mod tests {
         assert_eq!(setup.active_deadline.stage(), ConnectionStage::Active);
     }
 
-    /// P9-004 T6d3d: admission needs every published allow-list to admit the client, the first
-    /// host's and a member hub's alike; one for another network, or none, restricts nothing.
+    /// P9-004 T6d3d: a client either published refusal set refuses is refused, the first
+    /// host's and a member hub's alike; one for another network, or none, refuses nobody.
     #[test]
-    fn the_board_admits_only_what_every_published_plan_admits() {
-        use std::collections::BTreeSet;
+    fn the_board_refuses_what_any_published_plan_puts_elsewhere() {
         let network = NetworkId::from_bytes([7; 16]);
         let other = NetworkId::from_bytes([8; 16]);
         let (a, b) = (NodeId::from_bytes([1; 16]), NodeId::from_bytes([2; 16]));
         let board = AuthenticatedControlPeers::default();
         assert_eq!(board.plan_admits(network, a), Ok(()));
-        let host = blueroute_core::NapPlanScope::default();
-        host.restrict(BTreeSet::from([a, b])).unwrap();
-        let member = blueroute_core::NapPlanScope::default();
-        member.restrict(BTreeSet::from([a])).unwrap();
-        board.publish_plan_scope(Some((network, host)));
-        board.publish_member_plan_scope(Some((network, member.clone())));
+        board.publish_plan_refusals(Some((network, BTreeSet::new())));
+        board.publish_member_plan_refusals(Some((network, BTreeSet::from([b]))));
         assert_eq!(board.plan_admits(network, a), Ok(()));
         assert!(board.plan_admits(network, b).is_err());
-        board.publish_member_plan_scope(Some((other, member)));
+        board.publish_member_plan_refusals(Some((other, BTreeSet::from([b]))));
         assert_eq!(board.plan_admits(network, b), Ok(()));
-        // A member actuator that is gone clears its slot.
+        board.publish_plan_refusals(Some((network, BTreeSet::from([a]))));
+        assert!(board.plan_admits(network, a).is_err());
+        // A member actuator that is gone clears its slot; the host's still refuses a.
+        board.publish_member_plan_refusals(Some((network, BTreeSet::from([b]))));
         crate::topology_actuator::publish_member_scope(&board, &None);
         assert_eq!(board.plan_admits(network, b), Ok(()));
-        board.publish_plan_scope(None);
-        assert_eq!(
-            board.plan_admits(network, NodeId::from_bytes([3; 16])),
-            Ok(())
-        );
+        assert!(board.plan_admits(network, a).is_err());
+        board.publish_plan_refusals(None);
+        assert_eq!(board.plan_admits(network, a), Ok(()));
     }
 }
