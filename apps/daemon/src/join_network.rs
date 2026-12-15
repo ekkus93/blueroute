@@ -2086,6 +2086,7 @@ mod tests {
             )),
             capabilities: blueroute_core::NodeCapabilities::default(),
             peers: crate::AuthenticatedControlPeers::default(),
+            acting: None,
         };
         let bare = || {
             TransactionalJoinNetworkOperations::with_ipv4_pool(
@@ -2180,6 +2181,7 @@ mod tests {
             )),
             capabilities: blueroute_core::NodeCapabilities::default(),
             peers: crate::AuthenticatedControlPeers::default(),
+            acting: None,
         };
         let operations =
             TransactionalJoinNetworkOperations::with_ipv4_pool(store, pool, pending, control)

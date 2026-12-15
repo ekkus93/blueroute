@@ -2584,6 +2584,23 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
 - Sabotage checked: skipping the member check, allowing the bootstrap segment, using the wide stop, and reporting the first host's address each fail the test.
 - Not yet: the adapter is exercised only once T6e2c3c wires it.
 
+**T6e2c3c, a member acts on its own plan (software, 2026-12-14, switched off):**
+- Startup builds `MemberActing` only in an `experimental-join` build with both `BLUEROUTE_TOPOLOGY_RECORDS=1` and `BLUEROUTE_TOPOLOGY_ACT=1`, and hands it the network operations once they exist. The join control config carries it to the outbound session.
+- Every 5 s the outbound session runs `tick_member_actuator`:
+  - first, a member hub that another hub's verified segment outranks stops hosting (`yield_if_outranked`) and drops its actuator;
+  - then it builds the actuator if needed: `RadioNapBackend` over the member's radio (`NetworkOperations::member_radio`: its powered adapter and the network's bridge), with a `MemberHub` over `OperationsMemberHosting`, and an operator without a fixed role;
+  - then it ticks on the planning view.
+  - Errors are reported and never end the session.
+- SPEC invariants 19 and 22 updated.
+- Tests:
+  - a member hub stops only when outranked (bootstrap, or an overlapping smaller NodeId), never for its own record, a larger NodeId or a distinct segment;
+  - a member does not act before startup hands over the operations, and without a radio it does not build an actuator and asks again on the next tick.
+- Sabotage checked: yielding without stopping, and inverting the yield rule, each fail the tests.
+- Known gaps:
+  - foreign prefixes are not passed to the segment choice (the host setup refuses a colliding segment);
+  - the client re-targeting of T6d3c (dialling the assigned hub's control listener) is not done, so a client moved to a member hub has a radio link but no control session to it yet.
+- Hardware: a member hub needs a third NAP-capable Linux machine; nothing here is hardware-tested.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

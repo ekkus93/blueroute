@@ -513,6 +513,159 @@ pub fn tick_host_actuator(
     }
 }
 
+/// What a joined member needs to act on its plan (T6e2c3c): set only in an `experimental-join`
+/// build with both switches on. The network operations arrive after startup builds them;
+/// until then the member does not act.
+pub struct MemberActing {
+    pub operations: std::sync::OnceLock<std::sync::Arc<dyn crate::NetworkOperations>>,
+    pub exchange: std::sync::Arc<crate::topology_exchange::TopologyExchange>,
+    pub pool: blueroute_core::Ipv4AddressPool,
+}
+
+/// A member's actuator, for the network it was built for.
+pub struct MemberActuator {
+    network: blueroute_core::NetworkId,
+    inner: TopologyActuator<RadioNapBackend<blueroute_linux::LinuxRadioLinks>>,
+}
+
+/// How often a member's actuator ticks: often enough for the operator's timers, rarely enough
+/// that observing the radio costs little.
+pub const MEMBER_TICK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether a member hosting at `own` must stop and choose again (T6e2c3c): another hub's
+/// verified record holds an overlapping segment and wins by `hub_must_yield`. Every node
+/// reaches the same answer from the same records. An unreadable prefix yields (fail closed).
+pub fn member_must_yield(
+    network: blueroute_core::NetworkId,
+    pool: blueroute_core::Ipv4AddressPool,
+    node: NodeId,
+    own: Option<IpPrefix>,
+    hubs: &BTreeMap<NodeId, IpPrefix>,
+) -> bool {
+    own.is_some_and(|own| {
+        blueroute_core::hub_must_yield(network, pool, node, own, hubs).unwrap_or(true)
+    })
+}
+
+/// Stop this member's hosting when another hub's segment outranks it; `true` when it yielded.
+/// The caller then drops its actuator, so the next one replans from what it observes.
+pub fn yield_if_outranked(
+    operations: &dyn crate::NetworkOperations,
+    network: blueroute_core::NetworkId,
+    pool: blueroute_core::Ipv4AddressPool,
+    node: NodeId,
+    hubs: &BTreeMap<NodeId, IpPrefix>,
+) -> Result<bool, CoreError> {
+    let own = operations.member_hub_address(network);
+    if !member_must_yield(network, pool, node, own, hubs) {
+        return Ok(false);
+    }
+    futures_lite::future::block_on(operations.stop_member_hub(network))?;
+    Ok(true)
+}
+
+/// One tick of a joined member's actuator (T6e2c3c). A member hub that must yield stops
+/// hosting first and replans from scratch; the next start chooses past the winning segment.
+/// Errors are reported and never end the member's control session.
+pub fn tick_member_actuator(
+    slot: &mut Option<MemberActuator>,
+    acting: &MemberActing,
+    network: blueroute_core::NetworkId,
+    node: NodeId,
+    now_ms: u64,
+) {
+    let report = |event: &str, error: &CoreError| {
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                "component": "member_actuator",
+                "event": event,
+                "outcome": "failed",
+                "failure_class": format!("{:?}", error.kind()),
+            })
+        );
+    };
+    let Some(operations) = acting.operations.get() else {
+        return;
+    };
+    let hubs = acting.exchange.hub_segments(now_ms);
+    match yield_if_outranked(operations.as_ref(), network, acting.pool, node, &hubs) {
+        Ok(false) => {}
+        Ok(true) => {
+            *slot = None;
+            return;
+        }
+        Err(error) => {
+            *slot = None;
+            report("yield", &error);
+            return;
+        }
+    }
+    if slot.as_ref().is_none_or(|member| member.network != network) {
+        let built = futures_lite::future::block_on(operations.member_radio(network))
+            .and_then(|radio| {
+                radio.ok_or_else(|| {
+                    CoreError::new(ErrorKind::CapabilityUnavailable, "this node has no radio")
+                })
+            })
+            .and_then(|radio| {
+                let links = blueroute_linux::LinuxRadioLinks::new(
+                    radio.bluez.clone(),
+                    adapter_name(&radio.adapter),
+                    radio.bridge.clone(),
+                )?;
+                let directory_source = acting.exchange.clone();
+                let directory: RadioDirectory =
+                    Box::new(move || directory_source.radio_directory(crate::unix_time_ms()));
+                let segments_source = acting.exchange.clone();
+                // Foreign prefixes are left to the host setup, which refuses a segment that
+                // collides with an active route (and so fails the step closed).
+                let segments: SegmentSource = Box::new(move || {
+                    Ok(SegmentInputs {
+                        hubs: segments_source.hub_segments(crate::unix_time_ms()),
+                        foreign: Vec::new(),
+                    })
+                });
+                let hub = MemberHub::new(
+                    network,
+                    node,
+                    acting.pool,
+                    Box::new(OperationsMemberHosting::new(operations.clone(), network)),
+                    segments,
+                );
+                let operator = LocalNapOperator::new(node, ACTING_POLICY, now_ms)?;
+                Ok(TopologyActuator::new(
+                    operator,
+                    RadioNapBackend::new(links, directory).with_member_hub(hub),
+                ))
+            });
+        match built {
+            Ok(inner) => *slot = Some(MemberActuator { network, inner }),
+            Err(error) => {
+                *slot = None;
+                report("build", &error);
+                return;
+            }
+        }
+    }
+    let Some(member) = slot.as_mut() else {
+        return;
+    };
+    let Some(view) = acting.exchange.planning_view(now_ms) else {
+        return;
+    };
+    let moved_up = |client: NodeId| view.uplinks.get(&client).is_some_and(|hub| *hub != node);
+    if let Err(error) = member.inner.tick(
+        &view.inputs,
+        &view.proposed,
+        &view.active,
+        &moved_up,
+        now_ms,
+    ) {
+        report("tick", &error);
+    }
+}
+
 /// One node's operator and backend.
 pub struct TopologyActuator<B> {
     operator: LocalNapOperator,
@@ -1358,5 +1511,122 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    /// A member's view of the network operations for member actuator tests.
+    #[derive(Default)]
+    struct MemberOps {
+        hosted: std::sync::Mutex<Option<IpPrefix>>,
+        stops: std::sync::atomic::AtomicUsize,
+        radios: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::NetworkOperations for MemberOps {
+        fn create_network(
+            &self,
+            _: blueroute_core::DisplayName,
+        ) -> crate::NetworkOperationFuture<'_, blueroute_core::NetworkId> {
+            Box::pin(async { unreachable!("a member actuator never creates networks") })
+        }
+        fn leave_network(&self) -> crate::NetworkOperationFuture<'_, ()> {
+            Box::pin(async { unreachable!("a member actuator never leaves") })
+        }
+        fn list_networks(
+            &self,
+        ) -> crate::NetworkOperationFuture<'_, Vec<blueroute_protocol::NetworkSummary>> {
+            Box::pin(async { unreachable!("a member actuator never lists networks") })
+        }
+        fn start_discovery(&self) -> crate::NetworkOperationFuture<'_, ()> {
+            Box::pin(async { unreachable!("a member actuator never discovers") })
+        }
+        fn stop_discovery(&self) -> crate::NetworkOperationFuture<'_, ()> {
+            Box::pin(async { unreachable!("a member actuator never discovers") })
+        }
+        fn stop_member_hub(
+            &self,
+            _: blueroute_core::NetworkId,
+        ) -> crate::NetworkOperationFuture<'_, ()> {
+            Box::pin(async move {
+                self.stops.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                *self.hosted.lock().unwrap() = None;
+                Ok(())
+            })
+        }
+        fn member_hub_address(&self, _: blueroute_core::NetworkId) -> Option<IpPrefix> {
+            *self.hosted.lock().unwrap()
+        }
+        fn member_radio(
+            &self,
+            _: blueroute_core::NetworkId,
+        ) -> crate::NetworkOperationFuture<'_, Option<crate::HostingRadio>> {
+            Box::pin(async move {
+                self.radios
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(None)
+            })
+        }
+    }
+
+    /// T6e2c3c: a member hub yields to the bootstrap segment and to an overlapping hub with a
+    /// smaller NodeId, and only then stops hosting; otherwise it keeps hosting. A member that
+    /// hosts nothing never yields.
+    #[test]
+    fn a_member_hub_stops_only_when_outranked() {
+        let network = blueroute_core::NetworkId::from_bytes([0x5a; 16]);
+        let pool = blueroute_core::Ipv4AddressPool::default();
+        let bootstrap = blueroute_core::Ipv4StarAddressPlan::for_network(network, pool)
+            .unwrap()
+            .segment;
+        let mine = prefix([10, 201, 91, 1], 24);
+        let ops = MemberOps::default();
+        let me = node(5);
+        let stops = || ops.stops.load(std::sync::atomic::Ordering::SeqCst);
+        let check = |hubs: &[(u8, IpPrefix)]| {
+            let hubs: BTreeMap<NodeId, IpPrefix> = hubs
+                .iter()
+                .map(|(id, prefix)| (node(*id), *prefix))
+                .collect();
+            yield_if_outranked(&ops, network, pool, me, &hubs).unwrap()
+        };
+        // Hosting nothing: nothing to yield.
+        assert!(!check(&[(1, bootstrap), (2, prefix([10, 201, 91, 0], 24))]));
+        assert_eq!(stops(), 0);
+        *ops.hosted.lock().unwrap() = Some(mine);
+        // Its own record, the bootstrap hub and a distinct segment do not outrank it.
+        assert!(!check(&[
+            (5, prefix([10, 201, 91, 0], 24)),
+            (1, bootstrap),
+            (9, prefix([10, 201, 92, 0], 24)),
+        ]));
+        // A larger NodeId on the same segment does not either.
+        assert!(!check(&[(9, prefix([10, 201, 91, 0], 24))]));
+        assert_eq!(stops(), 0);
+        // A smaller NodeId on an overlapping segment does: it stops hosting.
+        assert!(check(&[(2, prefix([10, 201, 91, 128], 25))]));
+        assert_eq!(stops(), 1);
+        assert_eq!(*ops.hosted.lock().unwrap(), None);
+    }
+
+    /// Until startup hands over the network operations a member does not act; without a radio
+    /// its actuator is not built, and it asks again on the next tick.
+    #[test]
+    fn a_member_acts_only_with_operations_and_a_radio() {
+        let network = blueroute_core::NetworkId::from_bytes([0x5a; 16]);
+        let acting = MemberActing {
+            operations: std::sync::OnceLock::new(),
+            exchange: std::sync::Arc::new(crate::topology_exchange::TopologyExchange::default()),
+            pool: blueroute_core::Ipv4AddressPool::default(),
+        };
+        let mut slot = None;
+        tick_member_actuator(&mut slot, &acting, network, node(5), 1_000);
+        assert!(slot.is_none());
+        let ops = std::sync::Arc::new(MemberOps::default());
+        let shared: std::sync::Arc<dyn crate::NetworkOperations> = ops.clone();
+        assert!(acting.operations.set(shared).is_ok());
+        tick_member_actuator(&mut slot, &acting, network, node(5), 2_000);
+        tick_member_actuator(&mut slot, &acting, network, node(5), 3_000);
+        assert!(slot.is_none());
+        assert_eq!(ops.radios.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(ops.stops.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 }

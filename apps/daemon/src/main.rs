@@ -202,6 +202,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
     ));
     let control_peers = AuthenticatedControlPeers::default();
     let topology_records = configure_topology_records(&control_peers);
+    // P9-004 T6e2c3c: a joined member acts on its own plan only with both switches on.
+    let member_acting = (topology_records && blueroute_daemon::acting_requested()).then(|| {
+        Arc::new(blueroute_daemon::MemberActing {
+            operations: std::sync::OnceLock::new(),
+            exchange: control_peers.topology_shared(),
+            pool: config.ipv4_address_pool,
+        })
+    });
     let peer_trust_operations = Arc::new(configure_vouched_admission(
         DurablePeerTrustOperations::with_peer_pin_store(
             NetworkMembershipStore::new(membership_path.clone()),
@@ -229,6 +237,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 registry: Arc::new(Mutex::new(ControlSessionRegistry::new())),
                 capabilities: capabilities.clone(),
                 peers: control_peers.clone(),
+                acting: member_acting.clone(),
             },
         )?
         .with_client_records(client_records.clone())
@@ -271,6 +280,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .await;
     let system_diagnostics = system_diagnostics_from_report(&capability_report);
     let worker_network_operations: Arc<dyn NetworkOperations> = network_operations.clone();
+    if let Some(acting) = &member_acting {
+        let _ = acting.operations.set(worker_network_operations.clone());
+    }
     let host_check: Arc<dyn NetworkOperations> = network_operations.clone();
     let worker_peer_trust = peer_trust_operations.clone();
     // A stored name wins; an unreadable file is reported and left untouched (not overwritten

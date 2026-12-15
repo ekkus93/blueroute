@@ -37,6 +37,8 @@ pub struct JoinControlConfig {
     pub capabilities: NodeCapabilities,
     /// Lists the host (with its reported Hello facts) while the session is up.
     pub peers: AuthenticatedControlPeers,
+    /// The member's actuator inputs, only with both switches on (P9-004 T6e2c3c).
+    pub acting: Option<Arc<crate::topology_actuator::MemberActing>>,
 }
 
 fn setup(network: NetworkId, capabilities: NodeCapabilities) -> ApprovedControlSetup {
@@ -103,6 +105,7 @@ pub fn run_join_control(
             exchange: config.peers.topology(),
             identity: &config.local,
             capabilities: &config.capabilities,
+            acting: config.acting.as_deref(),
         },
     )
 }

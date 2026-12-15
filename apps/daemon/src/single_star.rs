@@ -122,6 +122,14 @@ pub trait NetworkOperations: Send + Sync {
     fn member_hub_address(&self, _network: NetworkId) -> Option<blueroute_core::IpPrefix> {
         None
     }
+
+    /// This member's radio for its actuator (T6e2c3c); only for a client member of `network`.
+    fn member_radio(
+        &self,
+        _network: NetworkId,
+    ) -> NetworkOperationFuture<'_, Option<HostingRadio>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 fn member_hub_unavailable() -> CoreError {
@@ -255,6 +263,16 @@ pub trait StarHostRuntime: Send + Sync {
     /// The address this runtime hosts `network` with now, if it hosts it.
     fn hosted_address(&self, _network: NetworkId) -> Option<InterfaceAddress> {
         None
+    }
+
+    /// This node's radio for a member's actuator (T6e2c3c): its powered adapter, and the
+    /// bridge it would host `network` on. `None` for a runtime without a radio.
+    fn member_radio(
+        &self,
+        _network: NetworkId,
+        _bridge: NetworkInterfaceHandle,
+    ) -> NetworkOperationFuture<'_, Option<HostingRadio>> {
+        Box::pin(async { Ok(None) })
     }
 
     /// Make sure the hosted runtime is really up while the daemon keeps running (P13). Returns
@@ -1058,6 +1076,23 @@ impl StarHostRuntime for LinuxStarHostRuntime {
         let host = active.as_ref().filter(|host| host.network == network)?;
         Some(host.address.clone())
     }
+
+    fn member_radio(
+        &self,
+        network: NetworkId,
+        bridge: NetworkInterfaceHandle,
+    ) -> NetworkOperationFuture<'_, Option<HostingRadio>> {
+        Box::pin(async move {
+            let bluez = BluezBackend::connect_system().await?;
+            let adapter = select_powered_adapter(&bluez).await?;
+            Ok(Some(HostingRadio {
+                network,
+                adapter,
+                bridge,
+                bluez,
+            }))
+        })
+    }
 }
 
 impl LinuxStarHostRuntime {
@@ -1622,6 +1657,15 @@ where
     fn member_hub_address(&self, network: NetworkId) -> Option<blueroute_core::IpPrefix> {
         self.member_hub_address_inner(network)
             .map(|address| address.prefix)
+    }
+
+    fn member_radio(&self, network: NetworkId) -> NetworkOperationFuture<'_, Option<HostingRadio>> {
+        Box::pin(async move {
+            self.require_member_of(network)?;
+            self.runtime
+                .member_radio(network, bridge_name(network)?)
+                .await
+        })
     }
 
     fn observe_capabilities(&self, capabilities: &NodeCapabilities) {
