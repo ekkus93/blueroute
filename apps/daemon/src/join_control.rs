@@ -67,12 +67,14 @@ fn setup(network: NetworkId, capabilities: NodeCapabilities) -> ApprovedControlS
 
 /// Worker-thread body. Returns when stopped (`Ok`) or when authentication or an ownership check
 /// fails (`Err`); the session is always closed on the way out by dropping its owner.
+#[allow(clippy::too_many_arguments)]
 pub fn run_join_control(
     config: &JoinControlConfig,
     expected: PinnedControlTlsPeer,
     link: &JoinPanLink,
     lease: &JoinIpLease,
     pool: Ipv4AddressPool,
+    segment: Option<blueroute_core::IpPrefix>,
     stop: &AtomicBool,
     established: &Established,
 ) -> Result<(), CoreError> {
@@ -82,7 +84,7 @@ pub fn run_join_control(
         lease,
         pool,
         node,
-        segment: None,
+        segment,
     };
     let mut session = match connect_registered_panu_control_session(
         route(),

@@ -239,13 +239,18 @@ impl ClientRuntime for NoLinkRuntime {
             ))
         })
     }
-    fn lease_segment_free(&self, _network: NetworkId) -> BackendFuture<'_, bool> {
+    fn lease_segment_free(
+        &self,
+        _network: NetworkId,
+        _segment: Option<blueroute_core::IpPrefix>,
+    ) -> BackendFuture<'_, bool> {
         Box::pin(async { Ok(true) })
     }
     fn reestablish_panu(
         &self,
         _network: NetworkId,
         _hint: Option<PeerHandle>,
+        _segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, JoinPanLink> {
         Box::pin(async {
             Err(CoreError::new(
@@ -258,6 +263,7 @@ impl ClientRuntime for NoLinkRuntime {
         &self,
         _network: NetworkId,
         _link: &JoinPanLink,
+        _segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, JoinIpLease> {
         Box::pin(async {
             Err(CoreError::new(
@@ -272,6 +278,7 @@ impl ClientRuntime for NoLinkRuntime {
         _host: ClientHost,
         _link: JoinPanLink,
         _lease: JoinIpLease,
+        _segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, ()> {
         Box::pin(async {
             Err(CoreError::new(

@@ -85,6 +85,7 @@ pub async fn run_reconnect<Sleep, SleepFuture>(
     host: ClientHost,
     hint: Option<PeerHandle>,
     expected_lease: IpPrefix,
+    segment: Option<IpPrefix>,
     policy: ReconnectPolicy,
     stop: &AtomicBool,
     sleep: Sleep,
@@ -102,15 +103,22 @@ where
         }
         attempt += 1;
         progress(&ReconnectProgress::Attempting { attempt });
-        let error =
-            match reconcile_client_once(runtime, network, host, hint.clone(), expected_lease).await
-            {
-                ClientReconcileOutcome::Started => {
-                    return ReconnectEnd::Started { attempts: attempt };
-                }
-                ClientReconcileOutcome::Degraded(error) => return ReconnectEnd::Degraded(error),
-                ClientReconcileOutcome::Reconnecting(error) => error,
-            };
+        let error = match reconcile_client_once(
+            runtime,
+            network,
+            host,
+            hint.clone(),
+            expected_lease,
+            segment,
+        )
+        .await
+        {
+            ClientReconcileOutcome::Started => {
+                return ReconnectEnd::Started { attempts: attempt };
+            }
+            ClientReconcileOutcome::Degraded(error) => return ReconnectEnd::Degraded(error),
+            ClientReconcileOutcome::Reconnecting(error) => error,
+        };
         if attempt >= budget {
             return ReconnectEnd::GaveUp {
                 attempts: attempt,
@@ -217,7 +225,11 @@ mod tests {
             })
         }
 
-        fn lease_segment_free(&self, _network: NetworkId) -> BackendFuture<'_, bool> {
+        fn lease_segment_free(
+            &self,
+            _network: NetworkId,
+            _segment: Option<blueroute_core::IpPrefix>,
+        ) -> BackendFuture<'_, bool> {
             Box::pin(async { Ok(true) })
         }
 
@@ -225,6 +237,7 @@ mod tests {
             &self,
             _network: NetworkId,
             _hint: Option<PeerHandle>,
+            _segment: Option<blueroute_core::IpPrefix>,
         ) -> BackendFuture<'_, JoinPanLink> {
             Box::pin(async { Err(CoreError::new(ErrorKind::Internal, "not expected")) })
         }
@@ -233,6 +246,7 @@ mod tests {
             &self,
             _network: NetworkId,
             _link: &JoinPanLink,
+            _segment: Option<blueroute_core::IpPrefix>,
         ) -> BackendFuture<'_, JoinIpLease> {
             Box::pin(async { Err(CoreError::new(ErrorKind::Internal, "not expected")) })
         }
@@ -243,6 +257,7 @@ mod tests {
             _host: ClientHost,
             _link: JoinPanLink,
             _lease: JoinIpLease,
+            _segment: Option<blueroute_core::IpPrefix>,
         ) -> BackendFuture<'_, ()> {
             Box::pin(async { Ok(()) })
         }
@@ -278,6 +293,7 @@ mod tests {
                 host(),
                 Some(peer()),
                 lease_prefix(),
+                None,
                 policy,
                 &self.stop,
                 |slice| {
@@ -391,6 +407,7 @@ mod tests {
             host(),
             Some(peer()),
             lease_prefix(),
+            None,
             policy(5),
             &harness.stop,
             |slice| {

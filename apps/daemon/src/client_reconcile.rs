@@ -55,19 +55,31 @@ pub trait ClientRuntime: Send + Sync {
         hint: Option<PeerHandle>,
     ) -> BackendFuture<'_, ObservedClient>;
 
-    /// Whether the deterministic client segment is free of foreign networks.
-    fn lease_segment_free(&self, network: NetworkId) -> BackendFuture<'_, bool>;
+    /// Whether the client's segment is free of foreign networks. In every method `segment` is
+    /// the hub's segment for a member hub (P9-004 T6d3c3), or `None` for the network's first
+    /// host.
+    fn lease_segment_free(
+        &self,
+        network: NetworkId,
+        segment: Option<blueroute_core::IpPrefix>,
+    ) -> BackendFuture<'_, bool>;
 
-    /// Reconnect PANU to the host: the hint first, then the untrusted locator.
+    /// Reconnect PANU to the host: the hint first, then the untrusted locator. The locator only
+    /// finds the network's first host, so for a member hub's segment only the hint is dialled.
     fn reestablish_panu(
         &self,
         network: NetworkId,
         hint: Option<PeerHandle>,
+        segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, JoinPanLink>;
 
     /// Apply the deterministic owned lease on the link's interface (idempotent).
-    fn apply_lease(&self, network: NetworkId, link: &JoinPanLink)
-    -> BackendFuture<'_, JoinIpLease>;
+    fn apply_lease(
+        &self,
+        network: NetworkId,
+        link: &JoinPanLink,
+        segment: Option<blueroute_core::IpPrefix>,
+    ) -> BackendFuture<'_, JoinIpLease>;
 
     /// Start the supervised control session, dialing the pinned host.
     fn start_supervisor(
@@ -76,7 +88,20 @@ pub trait ClientRuntime: Send + Sync {
         host: ClientHost,
         link: JoinPanLink,
         lease: JoinIpLease,
+        segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, ()>;
+
+    /// The BlueZ device for a member hub's radio address on this node's adapter (T6d3c3).
+    /// `None` when there is no such device to dial.
+    fn radio_peer(&self, _radio: [u8; 6]) -> BackendFuture<'_, Option<PeerHandle>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Drop this network's PANU link before moving to another hub (T6d3c3): a client detaches
+    /// before it attaches.
+    fn release_link(&self, _network: NetworkId) -> BackendFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// The single approved host this client is joined to.
@@ -132,12 +157,14 @@ fn classify(error: CoreError) -> ClientReconcileOutcome {
 
 /// One observe-then-act pass for a persisted `Client`. `expected_lease` is the deterministic
 /// prefix for this network; an owned address with any other prefix is a mismatch, not adopted.
+/// `segment` is the hub's segment when the host is a member hub (P9-004 T6d3c3).
 pub async fn reconcile_client_once(
     runtime: &dyn ClientRuntime,
     network: NetworkId,
     host: ClientHost,
     hint: Option<PeerHandle>,
     expected_lease: IpPrefix,
+    segment: Option<IpPrefix>,
 ) -> ClientReconcileOutcome {
     let observed = match runtime.observe(network, hint.clone()).await {
         Ok(observed) => observed,
@@ -170,7 +197,10 @@ pub async fn reconcile_client_once(
         }
         // PANU down: re-establish. An owned profile that is still present is kept and reused.
         None => {
-            let link = match runtime.reestablish_panu(network, hint.clone()).await {
+            let link = match runtime
+                .reestablish_panu(network, hint.clone(), segment)
+                .await
+            {
                 Ok(link) => link,
                 Err(error) => return classify(error),
             };
@@ -192,7 +222,7 @@ pub async fn reconcile_client_once(
         .collect();
     let lease = match on_link.as_slice() {
         [] => {
-            match runtime.lease_segment_free(network).await {
+            match runtime.lease_segment_free(network, segment).await {
                 Ok(true) => {}
                 Ok(false) => {
                     return ClientReconcileOutcome::Degraded(CoreError::new(
@@ -202,7 +232,7 @@ pub async fn reconcile_client_once(
                 }
                 Err(error) => return classify(error),
             }
-            match runtime.apply_lease(network, &link).await {
+            match runtime.apply_lease(network, &link, segment).await {
                 Ok(lease) => lease,
                 Err(error) => return classify(error),
             }
@@ -216,7 +246,10 @@ pub async fn reconcile_client_once(
         }
     };
 
-    match runtime.start_supervisor(network, host, link, lease).await {
+    match runtime
+        .start_supervisor(network, host, link, lease, segment)
+        .await
+    {
         Ok(()) => ClientReconcileOutcome::Started,
         Err(error) => classify(error),
     }
@@ -333,7 +366,11 @@ mod tests {
             })
         }
 
-        fn lease_segment_free(&self, _network: NetworkId) -> BackendFuture<'_, bool> {
+        fn lease_segment_free(
+            &self,
+            _network: NetworkId,
+            _segment: Option<blueroute_core::IpPrefix>,
+        ) -> BackendFuture<'_, bool> {
             Box::pin(async move {
                 let mut script = self.0.lock().unwrap();
                 script.calls.push("segment");
@@ -345,6 +382,7 @@ mod tests {
             &self,
             _network: NetworkId,
             _hint: Option<PeerHandle>,
+            _segment: Option<blueroute_core::IpPrefix>,
         ) -> BackendFuture<'_, JoinPanLink> {
             Box::pin(async move {
                 let mut script = self.0.lock().unwrap();
@@ -364,6 +402,7 @@ mod tests {
             &self,
             network: NetworkId,
             link: &JoinPanLink,
+            _segment: Option<blueroute_core::IpPrefix>,
         ) -> BackendFuture<'_, JoinIpLease> {
             let interface = link.interface().as_str().to_owned();
             Box::pin(async move {
@@ -383,6 +422,7 @@ mod tests {
             _host: ClientHost,
             _link: JoinPanLink,
             _lease: JoinIpLease,
+            _segment: Option<blueroute_core::IpPrefix>,
         ) -> BackendFuture<'_, ()> {
             Box::pin(async move {
                 let mut script = self.0.lock().unwrap();
@@ -402,6 +442,7 @@ mod tests {
             host(),
             Some(peer()),
             lease_prefix(),
+            None,
         ))
     }
 

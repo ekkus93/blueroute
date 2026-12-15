@@ -8,8 +8,7 @@
 use std::sync::Arc;
 
 use blueroute_core::{
-    CoreError, ErrorKind, Ipv4AddressPool, Ipv4StarAddressPlan, NetworkId,
-    ensure_ipv4_segment_available,
+    CoreError, ErrorKind, Ipv4AddressPool, NetworkId, ensure_ipv4_segment_available,
 };
 use blueroute_linux::{
     BackendFuture, BluetoothBackend, BluezBackend, InterfaceAddress, IpNetworkBackend,
@@ -112,14 +111,23 @@ impl ClientRuntime for SystemClientRuntime {
         })
     }
 
-    fn lease_segment_free(&self, network: NetworkId) -> BackendFuture<'_, bool> {
+    fn lease_segment_free(
+        &self,
+        network: NetworkId,
+        segment: Option<blueroute_core::IpPrefix>,
+    ) -> BackendFuture<'_, bool> {
         Box::pin(async move {
-            let plan = Ipv4StarAddressPlan::for_network(network, self.pool)?;
+            let star = blueroute_core::star_addresses(
+                network,
+                self.pool,
+                segment,
+                self.control.local.node(),
+            )?;
             let active = NetworkManagerBackend::connect_system()
                 .await?
                 .active_ipv4_prefixes()
                 .await?;
-            match ensure_ipv4_segment_available(plan.segment, active) {
+            match ensure_ipv4_segment_available(star.segment, active) {
                 Ok(()) => Ok(true),
                 Err(error) if error.kind() == ErrorKind::AddressConflict => Ok(false),
                 Err(error) => Err(error),
@@ -131,20 +139,31 @@ impl ClientRuntime for SystemClientRuntime {
         &self,
         network: NetworkId,
         hint: Option<PeerHandle>,
+        segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, JoinPanLink> {
         Box::pin(async move {
             self.require_open()?;
             // The recorded device first: it is a hint, connecting to it proves nothing (the
             // pinned handshake does). A stale hint just fails over to the locator.
+            let node = self.control.local.node();
+            // A member hub (T6d3c3): its radio is the only way to it; the locator finds only
+            // the network's first host.
+            if segment.is_some() {
+                let hint = hint.ok_or_else(|| {
+                    CoreError::new(
+                        ErrorKind::PanFailure,
+                        "no device is known for the member hub's radio",
+                    )
+                })?;
+                return connect_managed_panu(self.pool, network, node, segment, hint).await;
+            }
             if let Some(hint) = hint
-                && let Ok(link) =
-                    connect_managed_panu(self.pool, network, self.control.local.node(), None, hint)
-                        .await
+                && let Ok(link) = connect_managed_panu(self.pool, network, node, None, hint).await
             {
                 return Ok(link);
             }
             let host = self.locator.locate(network).await?;
-            connect_managed_panu(self.pool, network, self.control.local.node(), None, host).await
+            connect_managed_panu(self.pool, network, node, None, host).await
         })
     }
 
@@ -152,12 +171,20 @@ impl ClientRuntime for SystemClientRuntime {
         &self,
         network: NetworkId,
         link: &JoinPanLink,
+        segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, JoinIpLease> {
         let link = link.clone();
         Box::pin(async move {
             self.require_open()?;
             // NetworkManager put the address up with the link (RIG-05); confirm it is there.
-            managed_panu_lease(self.pool, network, self.control.local.node(), None, &link).await
+            managed_panu_lease(
+                self.pool,
+                network,
+                self.control.local.node(),
+                segment,
+                &link,
+            )
+            .await
         })
     }
 
@@ -167,6 +194,7 @@ impl ClientRuntime for SystemClientRuntime {
         host: ClientHost,
         link: JoinPanLink,
         lease: JoinIpLease,
+        segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, ()> {
         Box::pin(async move {
             self.require_open()?;
@@ -187,10 +215,42 @@ impl ClientRuntime for SystemClientRuntime {
                 expected,
                 link,
                 lease,
+                segment,
             )
             .await?;
             if let Ok(mut retained) = self.retained.lock() {
                 retained.insert(network, attachment);
+            }
+            Ok(())
+        })
+    }
+
+    fn radio_peer(&self, radio: [u8; 6]) -> BackendFuture<'_, Option<PeerHandle>> {
+        Box::pin(async move {
+            let bluez = BluezBackend::connect_system().await?;
+            let adapter = blueroute_linux::select_hosting_adapter(&bluez.adapters().await?)?;
+            let name = adapter.as_str().rsplit('/').next().unwrap_or_default();
+            let device = blueroute_linux::BridgedClient {
+                adapter: name.to_owned(),
+                peer: radio,
+            }
+            .device()?;
+            // Reading the device fails when BlueZ has no object for it: nothing to dial. The
+            // connect itself refuses a device whose services lack the network host (RIG-21).
+            bluez.offers_nap(&device).await?;
+            Ok(Some(device))
+        })
+    }
+
+    fn release_link(&self, network: NetworkId) -> BackendFuture<'_, ()> {
+        Box::pin(async move {
+            self.require_open()?;
+            NetworkManagerBackend::connect_system()
+                .await?
+                .remove_owned_panu(network)
+                .await?;
+            if let Ok(mut retained) = self.retained.lock() {
+                retained.remove(&network);
             }
             Ok(())
         })
@@ -270,10 +330,10 @@ mod tests {
             fingerprint: SpkiSha256::from_verified_certificate_digest([0x74; 32]).unwrap(),
         };
         let refusals = [
-            futures_lite::future::block_on(runtime.reestablish_panu(network, None))
+            futures_lite::future::block_on(runtime.reestablish_panu(network, None, None))
                 .map(|_| ())
                 .unwrap_err(),
-            futures_lite::future::block_on(runtime.apply_lease(network, &link()))
+            futures_lite::future::block_on(runtime.apply_lease(network, &link(), None))
                 .map(|_| ())
                 .unwrap_err(),
             futures_lite::future::block_on(runtime.start_supervisor(
@@ -286,8 +346,10 @@ mod tests {
                         blueroute_core::IpPrefix::new("192.168.77.2".parse().unwrap(), 24).unwrap(),
                     owner: network,
                 }),
+                None,
             ))
             .unwrap_err(),
+            futures_lite::future::block_on(runtime.release_link(network)).unwrap_err(),
         ];
         for error in refusals {
             assert_eq!(error.kind(), ErrorKind::CapabilityUnavailable);

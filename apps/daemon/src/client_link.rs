@@ -13,6 +13,13 @@
 //!
 //! Health is derived from the published state, so the UI can show `Reconnecting` while trying
 //! and `Degraded` when it needs the user, without a separate channel.
+//!
+//! P9-004 T6d3c3: when this member's plan attaches it to a member hub, `retarget` moves it. The
+//! target is held in memory only, so a restart reconnects to the network's first host. A move
+//! stops the current run, drops the current link and reconnects to the hub's radio, from the
+//! client's own address in the hub's segment, expecting the hub's pinned or vouched key. A
+//! reconnect to a member hub that ends without a session forgets the target and goes back to
+//! the network's first host, so a failed move never leaves the client without a way back.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,15 +27,15 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use blueroute_core::{
-    CoreError, ErrorKind, HealthLevel, Ipv4AddressPool, Ipv4StarAddressPlan, MembershipRole,
-    MembershipState, NetworkId,
+    CoreError, ErrorKind, HealthLevel, IpPrefix, Ipv4AddressPool, Ipv4StarAddressPlan,
+    MembershipRole, MembershipState, NetworkId,
 };
 use blueroute_linux::{BackendFuture, NetworkMembershipStore, PeerHandle};
 use blueroute_protocol::ClientLinkState;
 
 use crate::{
-    ClientHost, ClientRecordStore, ClientRuntime, ControlSupervisors, JoinIpLease, JoinPanLink,
-    ObservedClient, PeerPinStore, ReconnectEnd, ReconnectPolicy, ReconnectProgress,
+    ClientHost, ClientRecordStore, ClientRuntime, ClientTarget, ControlSupervisors, JoinIpLease,
+    JoinPanLink, ObservedClient, PeerPinStore, ReconnectEnd, ReconnectPolicy, ReconnectProgress,
     SupervisedState, current_network, run_reconnect, single_approved_host,
 };
 
@@ -67,6 +74,9 @@ const WAIT_SLICE: Duration = Duration::from_millis(100);
 /// How one bounded reconnect ended, for `run`.
 enum Reconnected {
     Established(NetworkId),
+    /// A reconnect to a member hub ended without a session; the target is forgotten, so
+    /// reconnect again, to the network's first host (T6d3c3).
+    FellBack,
     /// It ended because no powered adapter was available: wait for one, then start again.
     AwaitAdapter,
     Over,
@@ -104,6 +114,18 @@ pub struct ClientReconnector {
     watch_interval: Duration,
     observer: Mutex<Option<Observer>>,
     inner: Mutex<Inner>,
+    /// The member hub this client's plan attaches it to, for one network (T6d3c3). Memory only.
+    target: Mutex<Option<(NetworkId, ClientTarget)>>,
+}
+
+/// Where one reconnect goes.
+struct Destination {
+    network: NetworkId,
+    host: ClientHost,
+    hint: Option<PeerHandle>,
+    expected: IpPrefix,
+    /// The member hub's target, or `None` for the network's first host.
+    target: Option<ClientTarget>,
 }
 
 fn lock_error() -> CoreError {
@@ -160,7 +182,85 @@ impl ClientReconnector {
             watch_interval,
             observer: Mutex::new(None),
             inner: Mutex::new(Inner::default()),
+            target: Mutex::new(None),
         })
+    }
+
+    /// Move this client to `target`'s member hub, or back to the network's first host with
+    /// `None` (P9-004 T6d3c3; memory only). The same target again changes nothing. Otherwise
+    /// the current run and session stop, the current link is dropped (a client detaches before
+    /// it attaches), and a reconnect to the new destination starts. If the link cannot be
+    /// dropped, the target is forgotten and the client reconnects where it was.
+    pub fn retarget(
+        self: &Arc<Self>,
+        network: NetworkId,
+        target: Option<ClientTarget>,
+    ) -> Result<(), CoreError> {
+        if !self.is_client()? {
+            return Err(CoreError::new(
+                ErrorKind::InvalidState,
+                "this node is not a joined client, so it has no hub to move from",
+            ));
+        }
+        {
+            let mut slot = self.target.lock().map_err(|_| lock_error())?;
+            let wanted = target.map(|target| (network, target));
+            if *slot == wanted {
+                return Ok(());
+            }
+            *slot = wanted;
+        }
+        self.stop_run();
+        let _ = self.supervisors.stop(network);
+        let released = futures_lite::future::block_on(self.runtime.release_link(network));
+        if released.is_err()
+            && let Ok(mut slot) = self.target.lock()
+        {
+            *slot = None;
+        }
+        self.begin(Phase::Reconnect)?;
+        released
+    }
+
+    /// The member hub target for `network`, if any. An unreadable slot means none: the client
+    /// then reconnects to the network's first host.
+    fn target_for(&self, network: NetworkId) -> Option<ClientTarget> {
+        self.target.lock().ok().and_then(|slot| {
+            slot.as_ref()
+                .filter(|(held, _)| *held == network)
+                .map(|(_, target)| target.clone())
+        })
+    }
+
+    /// Forget `target` if it is still the one held; `true` when it was.
+    fn forget_target(&self, network: NetworkId, target: &ClientTarget) -> bool {
+        let Ok(mut slot) = self.target.lock() else {
+            return false;
+        };
+        if slot.as_ref() == Some(&(network, target.clone())) {
+            *slot = None;
+            return true;
+        }
+        false
+    }
+
+    /// End the current run without reporting it, and wait for its thread unless this is it.
+    fn stop_run(&self) {
+        let run = {
+            let Ok(mut inner) = self.inner.lock() else {
+                return;
+            };
+            inner.generation += 1;
+            if let Some(run) = &inner.run {
+                run.stop.store(true, Ordering::SeqCst);
+            }
+            inner.run.take()
+        };
+        if let Some(thread) = run.and_then(|mut run| run.thread.take())
+            && thread.thread().id() != thread::current().id()
+        {
+            let _ = thread.join();
+        }
     }
 
     /// After the computer wakes from sleep (P13-005): conditions may have changed (back in range,
@@ -221,6 +321,9 @@ impl ClientReconnector {
     /// Stop the run for a leave. A late result from it is ignored, and `start_supervisor` is
     /// refused from now on, so it cannot bring a session back after the leave tears it down.
     pub fn cancel(&self) {
+        if let Ok(mut slot) = self.target.lock() {
+            *slot = None;
+        }
         let notify = {
             let Ok(mut inner) = self.inner.lock() else {
                 return;
@@ -245,6 +348,9 @@ impl ClientReconnector {
 
     /// The leave finished: this node is no longer a client, so there is no state to report.
     pub fn cleared(&self) {
+        if let Ok(mut slot) = self.target.lock() {
+            *slot = None;
+        }
         if let Ok(mut inner) = self.inner.lock() {
             inner.generation += 1;
             if let Some(run) = &inner.run {
@@ -380,6 +486,7 @@ impl ClientReconnector {
                         eprintln!("BlueRoute sees a powered Bluetooth adapter again; reconnecting");
                         continue;
                     }
+                    Reconnected::FellBack => continue,
                     Reconnected::Over => return,
                 },
                 Phase::Watch(network) => network,
@@ -457,14 +564,24 @@ impl ClientReconnector {
         let attention = |reason: String| {
             self.set_state(generation, ClientLinkState::NeedsAttention { reason });
         };
-        let prepared = self.prepare();
-        let (network, host, hint, expected_lease) = match prepared {
-            Ok(prepared) => prepared,
-            Err(error) => {
+        let destination = match self.prepare() {
+            Ok(destination) => destination,
+            Err((network, Some(target), error)) => {
+                return self.fall_back(network, &target, &error);
+            }
+            Err((_, None, error)) => {
                 attention(error.message().to_owned());
                 return Reconnected::Over;
             }
         };
+        let Destination {
+            network,
+            host,
+            hint,
+            expected,
+            target,
+        } = destination;
+        let segment = target.as_ref().map(|target| target.segment);
         let runtime = CancellableRuntime {
             inner: self.runtime.clone(),
             stop: stop.clone(),
@@ -476,7 +593,8 @@ impl ClientReconnector {
             network,
             host,
             hint,
-            expected_lease,
+            expected,
+            segment,
             self.policy,
             stop,
             |delay| {
@@ -496,6 +614,14 @@ impl ClientReconnector {
                 self.set_state(generation, state);
             },
         ));
+        if let Some(target) = &target {
+            match &end {
+                ReconnectEnd::Degraded(error) | ReconnectEnd::GaveUp { last: error, .. } => {
+                    return self.fall_back(network, target, error);
+                }
+                ReconnectEnd::Started { .. } | ReconnectEnd::Stopped => {}
+            }
+        }
         match end {
             ReconnectEnd::Started { .. } => {
                 self.set_state(generation, ClientLinkState::Established);
@@ -523,29 +649,42 @@ impl ClientReconnector {
         }
     }
 
-    #[allow(clippy::type_complexity)]
-    fn prepare(
-        &self,
-    ) -> Result<
-        (
-            NetworkId,
-            ClientHost,
-            Option<PeerHandle>,
-            blueroute_core::IpPrefix,
-        ),
-        CoreError,
-    > {
-        let registry = self.memberships.load()?;
-        let network = current_network(&registry)?.ok_or_else(|| {
-            CoreError::new(ErrorKind::InvalidState, "this node is not in a network")
-        })?;
+    /// Where to reconnect: the member hub target if one is held, otherwise the network's first
+    /// host. A failure while preparing a target's destination carries that target, so the
+    /// caller falls back instead of stopping.
+    #[allow(clippy::result_large_err)]
+    fn prepare(&self) -> Result<Destination, (NetworkId, Option<ClientTarget>, CoreError)> {
+        let registry = self
+            .memberships
+            .load()
+            .map_err(|error| (NetworkId::from_bytes([0; 16]), None, error))?;
+        let network = current_network(&registry)
+            .and_then(|network| {
+                network.ok_or_else(|| {
+                    CoreError::new(ErrorKind::InvalidState, "this node is not in a network")
+                })
+            })
+            .map_err(|error| (NetworkId::from_bytes([0; 16]), None, error))?;
         let membership = registry.network(&network).ok_or_else(|| {
-            CoreError::new(
-                ErrorKind::InvalidState,
-                "joined network is missing from membership",
+            (
+                network,
+                None,
+                CoreError::new(
+                    ErrorKind::InvalidState,
+                    "joined network is missing from membership",
+                ),
             )
         })?;
-        let host = single_approved_host(membership, &self.pins.load()?)?;
+        if let Some(target) = self.target_for(network) {
+            return self
+                .target_destination(network, &target)
+                .map_err(|error| (network, Some(target), error));
+        }
+        let host = single_approved_host(
+            membership,
+            &self.pins.load().map_err(|e| (network, None, e))?,
+        )
+        .map_err(|error| (network, None, error))?;
         // The recorded device path is only a hint; an unreadable record just means no hint.
         let hint = self
             .records
@@ -553,9 +692,79 @@ impl ClientReconnector {
             .ok()
             .flatten()
             .and_then(|record| record.device_hint().cloned());
-        let expected = Ipv4StarAddressPlan::for_network(network, self.pool)?
-            .client(self.runtime.local_node())?;
-        Ok((network, host, hint, expected))
+        let expected = Ipv4StarAddressPlan::for_network(network, self.pool)
+            .and_then(|plan| plan.client(self.runtime.local_node()))
+            .map_err(|error| (network, None, error))?;
+        Ok(Destination {
+            network,
+            host,
+            hint,
+            expected,
+            target: None,
+        })
+    }
+
+    /// The destination for a member hub: its radio's device, its pinned or vouched key, and
+    /// this client's address in its segment.
+    fn target_destination(
+        &self,
+        network: NetworkId,
+        target: &ClientTarget,
+    ) -> Result<Destination, CoreError> {
+        if target.pin.network() != network || target.pin.node() != target.hub {
+            return Err(CoreError::new(
+                ErrorKind::AuthenticationFailed,
+                "the member hub's key is not pinned for this hub and network",
+            ));
+        }
+        if target.lease
+            != blueroute_core::client_address(target.segment, self.runtime.local_node())?
+        {
+            return Err(CoreError::new(
+                ErrorKind::AddressConflict,
+                "the target's address is not this client's address in the hub's segment",
+            ));
+        }
+        let device = futures_lite::future::block_on(self.runtime.radio_peer(target.radio))?
+            .ok_or_else(|| {
+                CoreError::new(
+                    ErrorKind::PanFailure,
+                    "no device is known for the member hub's radio",
+                )
+            })?;
+        Ok(Destination {
+            network,
+            host: ClientHost {
+                node: target.hub,
+                fingerprint: target.pin.fingerprint(),
+            },
+            hint: Some(device),
+            expected: target.lease,
+            target: Some(target.clone()),
+        })
+    }
+
+    /// A reconnect to a member hub failed: forget the target if it is still held, drop the
+    /// link and reconnect to the network's first host.
+    fn fall_back(
+        &self,
+        network: NetworkId,
+        target: &ClientTarget,
+        error: &CoreError,
+    ) -> Reconnected {
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                "component": "client_link",
+                "event": "member_hub_fallback",
+                "outcome": "failed",
+                "failure_class": format!("{:?}", error.kind()),
+            })
+        );
+        if self.forget_target(network, target) {
+            let _ = futures_lite::future::block_on(self.runtime.release_link(network));
+        }
+        Reconnected::FellBack
     }
 
     #[cfg(test)]
@@ -594,24 +803,30 @@ impl ClientRuntime for CancellableRuntime {
         self.inner.observe(network, hint)
     }
 
-    fn lease_segment_free(&self, network: NetworkId) -> BackendFuture<'_, bool> {
-        self.inner.lease_segment_free(network)
+    fn lease_segment_free(
+        &self,
+        network: NetworkId,
+        segment: Option<blueroute_core::IpPrefix>,
+    ) -> BackendFuture<'_, bool> {
+        self.inner.lease_segment_free(network, segment)
     }
 
     fn reestablish_panu(
         &self,
         network: NetworkId,
         hint: Option<PeerHandle>,
+        segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, JoinPanLink> {
-        self.inner.reestablish_panu(network, hint)
+        self.inner.reestablish_panu(network, hint, segment)
     }
 
     fn apply_lease(
         &self,
         network: NetworkId,
         link: &JoinPanLink,
+        segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, JoinIpLease> {
-        self.inner.apply_lease(network, link)
+        self.inner.apply_lease(network, link, segment)
     }
 
     fn start_supervisor(
@@ -620,6 +835,7 @@ impl ClientRuntime for CancellableRuntime {
         host: ClientHost,
         link: JoinPanLink,
         lease: JoinIpLease,
+        segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, ()> {
         Box::pin(async move {
             let cancelled = || {
@@ -632,7 +848,7 @@ impl ClientRuntime for CancellableRuntime {
                 return Err(cancelled());
             }
             self.inner
-                .start_supervisor(network, host, link, lease)
+                .start_supervisor(network, host, link, lease, segment)
                 .await?;
             // A leave may have cancelled while the session was starting: take it down again.
             if self.stop.load(Ordering::SeqCst) {
@@ -641,6 +857,14 @@ impl ClientRuntime for CancellableRuntime {
             }
             Ok(())
         })
+    }
+
+    fn radio_peer(&self, radio: [u8; 6]) -> BackendFuture<'_, Option<PeerHandle>> {
+        self.inner.radio_peer(radio)
+    }
+
+    fn release_link(&self, network: NetworkId) -> BackendFuture<'_, ()> {
+        self.inner.release_link(network)
     }
 }
 
@@ -670,6 +894,32 @@ mod tests {
         PeerHandle::new("/org/bluez/hci0/dev_AA_00_00_00_00_01").unwrap()
     }
 
+    fn hub_node() -> NodeId {
+        NodeId::from_bytes([0x90; 16])
+    }
+
+    fn hub_device() -> PeerHandle {
+        PeerHandle::new("/org/bluez/hci0/dev_02_00_00_00_00_09").unwrap()
+    }
+
+    fn hub_segment() -> IpPrefix {
+        IpPrefix::new("10.201.91.0".parse().unwrap(), 24).unwrap()
+    }
+
+    /// A member hub this client's plan attaches it to (T6d3c3).
+    fn hub_target() -> ClientTarget {
+        let key = SpkiSha256::from_verified_certificate_digest([0x91; 32]).unwrap();
+        let local = NodeId::from_bytes([0x71; 16]);
+        ClientTarget {
+            hub: hub_node(),
+            radio: [2, 0, 0, 0, 0, 9],
+            pin: crate::PinnedControlTlsPeer::new(net(), hub_node(), key).unwrap(),
+            segment: hub_segment(),
+            lease: blueroute_core::client_address(hub_segment(), local).unwrap(),
+            endpoint: "10.201.91.1:7468".parse().unwrap(),
+        }
+    }
+
     /// Each `observe` pops the next scripted result; a link that is up with its owned lease
     /// present leads straight to the supervisor, so the script alone drives the outcome.
     /// With `live` set, `start_supervisor` registers a real supervised worker that runs until it
@@ -683,6 +933,11 @@ mod tests {
         /// What `adapter_ready` reports, and how often it was asked.
         adapter: Arc<AtomicBool>,
         adapter_checks: AtomicUsize,
+        /// The device `radio_peer` finds for a member hub's radio (T6d3c3), if any.
+        radio: Mutex<Option<PeerHandle>>,
+        /// Each started session's host and segment, and how often a link was dropped.
+        starts: Mutex<Vec<(NodeId, Option<IpPrefix>)>>,
+        releases: AtomicUsize,
     }
 
     impl Scripted {
@@ -698,6 +953,9 @@ mod tests {
                 lose: Arc::new(AtomicBool::new(false)),
                 adapter: Arc::new(AtomicBool::new(true)),
                 adapter_checks: AtomicUsize::new(0),
+                radio: Mutex::new(None),
+                starts: Mutex::new(Vec::new()),
+                releases: AtomicUsize::new(0),
             })
         }
     }
@@ -742,22 +1000,27 @@ mod tests {
         fn observe(
             &self,
             network: NetworkId,
-            _hint: Option<PeerHandle>,
+            hint: Option<PeerHandle>,
         ) -> BackendFuture<'_, ObservedClient> {
             Box::pin(async move {
                 let next = self.script.lock().unwrap().pop_front().unwrap_or(Ok(()));
-                let prefix = Ipv4StarAddressPlan::for_network(network, self.pool)
-                    .unwrap()
-                    .client(self.local_node())
-                    .unwrap();
+                // The member hub's radio is linked on its own interface, with this client's
+                // address in the hub's segment; anything else is the first host's star.
+                let (interface, device, prefix) = if hint.as_ref() == Some(&hub_device()) {
+                    let lease = blueroute_core::client_address(hub_segment(), self.local_node());
+                    ("bnep1", hub_device(), lease.unwrap())
+                } else {
+                    let plan = Ipv4StarAddressPlan::for_network(network, self.pool).unwrap();
+                    ("bnep0", peer(), plan.client(self.local_node()).unwrap())
+                };
                 next.map(|()| ObservedClient {
                     panu: Some(PanAttachment {
                         role: PanRole::Panu,
-                        interface: NetworkInterfaceHandle::new("bnep0").unwrap(),
-                        peer: Some(peer()),
+                        interface: NetworkInterfaceHandle::new(interface).unwrap(),
+                        peer: Some(device),
                     }),
                     owned_addresses: vec![InterfaceAddress {
-                        interface: NetworkInterfaceHandle::new("bnep0").unwrap(),
+                        interface: NetworkInterfaceHandle::new(interface).unwrap(),
                         prefix,
                         owner: network,
                     }],
@@ -766,7 +1029,22 @@ mod tests {
             })
         }
 
-        fn lease_segment_free(&self, _network: NetworkId) -> BackendFuture<'_, bool> {
+        fn radio_peer(&self, _radio: [u8; 6]) -> BackendFuture<'_, Option<PeerHandle>> {
+            Box::pin(async move { Ok(self.radio.lock().unwrap().clone()) })
+        }
+
+        fn release_link(&self, _network: NetworkId) -> BackendFuture<'_, ()> {
+            Box::pin(async move {
+                self.releases.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+        }
+
+        fn lease_segment_free(
+            &self,
+            _network: NetworkId,
+            _segment: Option<blueroute_core::IpPrefix>,
+        ) -> BackendFuture<'_, bool> {
             Box::pin(async { Ok(true) })
         }
 
@@ -774,6 +1052,7 @@ mod tests {
             &self,
             _network: NetworkId,
             _hint: Option<PeerHandle>,
+            _segment: Option<blueroute_core::IpPrefix>,
         ) -> BackendFuture<'_, JoinPanLink> {
             Box::pin(async { Err(CoreError::new(ErrorKind::Internal, "not expected")) })
         }
@@ -782,6 +1061,7 @@ mod tests {
             &self,
             _network: NetworkId,
             _link: &JoinPanLink,
+            _segment: Option<blueroute_core::IpPrefix>,
         ) -> BackendFuture<'_, JoinIpLease> {
             Box::pin(async { Err(CoreError::new(ErrorKind::Internal, "not expected")) })
         }
@@ -789,11 +1069,13 @@ mod tests {
         fn start_supervisor(
             &self,
             _network: NetworkId,
-            _host: ClientHost,
+            host: ClientHost,
             _link: JoinPanLink,
             _lease: JoinIpLease,
+            segment: Option<blueroute_core::IpPrefix>,
         ) -> BackendFuture<'_, ()> {
             Box::pin(async move {
+                self.starts.lock().unwrap().push((host.node, segment));
                 self.supervisor_starts.fetch_add(1, Ordering::SeqCst);
                 if let Some(supervisors) = &self.live {
                     supervise_until_lost(supervisors, self.lose.clone());
@@ -1086,9 +1368,14 @@ mod tests {
             node: host_node(),
             fingerprint: SpkiSha256::from_verified_certificate_digest([0x83; 32]).unwrap(),
         };
-        let error =
-            futures_lite::future::block_on(guarded.start_supervisor(net(), host, link, lease))
-                .unwrap_err();
+        let error = futures_lite::future::block_on(guarded.start_supervisor(
+            net(),
+            host,
+            link,
+            lease,
+            None,
+        ))
+        .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidState);
         assert_eq!(fx.runtime.supervisor_starts.load(Ordering::SeqCst), 0);
     }
@@ -1364,5 +1651,103 @@ mod tests {
         fx.reconnector.wait_for_run();
         assert_eq!(fx.runtime.supervisor_starts.load(Ordering::SeqCst), 1);
         assert_eq!(fx.reconnector.state(), Some(ClientLinkState::Established));
+    }
+
+    fn last_start(fx: &Fixture) -> Option<(NodeId, Option<IpPrefix>)> {
+        fx.runtime.starts.lock().unwrap().last().copied()
+    }
+
+    /// T6d3c3: a target moves the client. The link is dropped first, then it dials the hub's
+    /// radio from its address in the hub's segment, expecting the hub's key. The same target
+    /// again changes nothing, and `None` brings it back to the network's first host.
+    #[test]
+    fn a_member_hub_target_moves_the_client_and_none_brings_it_back() {
+        let fx = live_fixture(Vec::new(), 3);
+        *fx.runtime.radio.lock().unwrap() = Some(hub_device());
+        assert!(fx.reconnector.start().unwrap());
+        until(|| fx.runtime.supervisor_starts.load(Ordering::SeqCst) == 1);
+        assert_eq!(last_start(&fx), Some((host_node(), None)));
+
+        fx.reconnector.retarget(net(), Some(hub_target())).unwrap();
+        until(|| fx.runtime.supervisor_starts.load(Ordering::SeqCst) == 2);
+        assert_eq!(last_start(&fx), Some((hub_node(), Some(hub_segment()))));
+        assert_eq!(fx.runtime.releases.load(Ordering::SeqCst), 1);
+        until(|| fx.reconnector.state() == Some(ClientLinkState::Established));
+
+        fx.reconnector.retarget(net(), Some(hub_target())).unwrap();
+        assert_eq!(fx.runtime.releases.load(Ordering::SeqCst), 1);
+        assert_eq!(fx.runtime.supervisor_starts.load(Ordering::SeqCst), 2);
+
+        fx.reconnector.retarget(net(), None).unwrap();
+        until(|| fx.runtime.supervisor_starts.load(Ordering::SeqCst) == 3);
+        assert_eq!(last_start(&fx), Some((host_node(), None)));
+        assert_eq!(fx.runtime.releases.load(Ordering::SeqCst), 2);
+        fx.reconnector.cleared();
+    }
+
+    /// T6d3c3: a move that cannot reach the hub forgets the target and goes back to the
+    /// network's first host, whether the hub's radio is unknown or its session needs a person.
+    #[test]
+    fn a_move_that_fails_falls_back_to_the_first_host() {
+        for radio_known in [false, true] {
+            let fx = live_fixture(Vec::new(), 3);
+            assert!(fx.reconnector.start().unwrap());
+            until(|| fx.runtime.supervisor_starts.load(Ordering::SeqCst) == 1);
+            if radio_known {
+                *fx.runtime.radio.lock().unwrap() = Some(hub_device());
+                fx.runtime
+                    .script
+                    .lock()
+                    .unwrap()
+                    .push_back(Err(CoreError::new(
+                        ErrorKind::AuthenticationFailed,
+                        "the hub's key did not match",
+                    )));
+            }
+            fx.reconnector.retarget(net(), Some(hub_target())).unwrap();
+            until(|| fx.runtime.supervisor_starts.load(Ordering::SeqCst) == 2);
+            assert_eq!(last_start(&fx), Some((host_node(), None)), "{radio_known}");
+            assert!(fx.reconnector.target_for(net()).is_none());
+            // Dropped once for the move and once for the way back.
+            assert_eq!(fx.runtime.releases.load(Ordering::SeqCst), 2);
+            fx.reconnector.cleared();
+        }
+    }
+
+    /// T6d3c3: a target must name this client's own address and the hub's own pin; a leave
+    /// forgets it, and only a joined client can be moved.
+    #[test]
+    fn a_target_is_checked_and_a_leave_forgets_it() {
+        let fx = live_fixture(Vec::new(), 3);
+        *fx.runtime.radio.lock().unwrap() = Some(hub_device());
+        let mut foreign = hub_target();
+        foreign.lease = blueroute_core::client_address(hub_segment(), host_node()).unwrap();
+        assert_eq!(
+            fx.reconnector
+                .target_destination(net(), &foreign)
+                .err()
+                .map(|e| e.kind()),
+            Some(ErrorKind::AddressConflict)
+        );
+        let mut wrong_pin = hub_target();
+        wrong_pin.hub = host_node();
+        assert_eq!(
+            fx.reconnector
+                .target_destination(net(), &wrong_pin)
+                .err()
+                .map(|e| e.kind()),
+            Some(ErrorKind::AuthenticationFailed)
+        );
+        fx.reconnector.retarget(net(), Some(hub_target())).unwrap();
+        fx.reconnector.cleared();
+        assert!(fx.reconnector.target_for(net()).is_none());
+
+        let host = fixture(Some(MembershipRole::Host), true, Vec::new(), 3);
+        assert!(
+            host.reconnector
+                .retarget(net(), Some(hub_target()))
+                .is_err()
+        );
+        assert!(host.reconnector.target_for(net()).is_none());
     }
 }

@@ -2653,6 +2653,25 @@ Re-targeting is runtime only, like a member hub's role: after a restart the clie
 - Sabotage checked: skipping the segment check, and dialling the first host instead of the member hub, each fail the tests.
 - Next: T6d3c3, the reconnector moves the client's link and session when its actuator attaches it to another hub.
 
+**T6d3c3 decision (2026-12-14, maintainer): option (a).** The actuator only records the hub, and the reconnector carries out the whole move, so the client's link has one owner.
+
+**T6d3c3a, the reconnector carries out a move (software, 2026-12-14, not wired):**
+- `ClientReconnector::retarget(network, Option<ClientTarget>)` holds the target in memory only.
+  - The same target again changes nothing.
+  - Otherwise it stops the current run and session, drops the link (`ClientRuntime::release_link`, owned PANU profile removal behind the closed gate), and reconnects.
+  - If the link cannot be dropped, it forgets the target and reconnects where it was.
+- A reconnect to a target:
+  - finds the hub's radio device (`ClientRuntime::radio_peer`) and dials only that, never the locator;
+  - dials from `client_address(segment, node)` and expects the target's pin;
+  - is refused when the target names another address, or a pin for another hub or network.
+- One that ends degraded or gives up forgets the target, drops the link and reconnects to the first host. A leave forgets the target.
+- The client runtime methods take the hub's optional segment, through to the supervised control route.
+- Tests: the move and the way back; the same target twice; a fallback for an unknown radio and for a session that needs a person; the target checks; a leave and a non-client.
+- Sabotage checked: not forgetting a failed target, not dropping the link, skipping the address or pin check, ignoring the target. Each fails the tests.
+- Next: T6d3c3b.
+  - The member actuator runs on its own thread, because a move ends the session whose loop ticks it today.
+  - Its client-side `attach` and `detach` go through `retarget`, waiting with a bound for the observed link.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

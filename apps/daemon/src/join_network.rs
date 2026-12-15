@@ -891,10 +891,20 @@ pub(crate) async fn start_supervised_control(
     expected: PinnedControlTlsPeer,
     link: JoinPanLink,
     lease: JoinIpLease,
+    segment: Option<blueroute_core::IpPrefix>,
 ) -> Result<(), CoreError> {
     supervisors
         .start(expected.network(), move |stop, established| {
-            run_join_control(&control, expected, &link, &lease, pool, stop, established)
+            run_join_control(
+                &control,
+                expected,
+                &link,
+                &lease,
+                pool,
+                segment,
+                stop,
+                established,
+            )
         })
         .await
 }
@@ -1155,6 +1165,7 @@ impl JoinRuntime for LinuxJoinRuntime {
                 expected,
                 link.clone(),
                 lease.clone(),
+                None,
             )
             .await?;
             Ok(JoinControlSession::new(network))
