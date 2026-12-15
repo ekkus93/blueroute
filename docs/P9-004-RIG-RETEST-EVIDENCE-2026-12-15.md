@@ -79,6 +79,10 @@ Seen during the re-run:
 - H's diagnostics still head the proposed topology "nothing acts on it", which is no longer true
   with acting on.
 - The leave's wait came in under its 20 s limit, but not by a wide margin.
+- **RIG-33 (open):** after acting was switched off on both machines (H restarted, then C 27 s
+  later), C's first reconnect failed in setup ("TLS/Hello/registry admission failed") just as H
+  logged the old session ending. C stopped at `needs_attention` with its link up, health
+  Degraded, and did not retry. `network reconnect` was established 3 s later and Healthy.
 
 ## Not run
 

@@ -476,6 +476,15 @@ link loss found eight more defects, all fixed and verified on the rig; see
   authorization failure. The client reconnected at once and its link stayed up. With acting on
   the store has more readers, so this is likelier. Expected: a lock held by another reader is
   retried within the check's bound, not taken as a failure.
+- [ ] **RIG-33 (OPEN, seen once 2026-12-15, acting off):** A client daemon restarted 27 s
+  after its host's restart. The host logged the old session ending at the same moment the new
+  one arrived, and the client's first reconnect failed in setup ("outbound PANU control
+  TLS/Hello/registry admission failed"). The client took that as needing a person: it stopped
+  at `needs_attention`, health Degraded, with its link still up. A plain `network reconnect`
+  was established 3 s later. The host's reason is not recorded (its journal was not read).
+  Likely cause: the host still held the old session's registration when the new Hello came in.
+  Expected: a refusal that a retry fixes is retried within the reconnect budget, while a
+  key mismatch still needs a person ([rig re-test 2026-12-15](P9-004-RIG-RETEST-EVIDENCE-2026-12-15.md)).
 - [x] **RIG-24:** A client restores an owned address removed from its live link, instead of
   stopping at `needs_attention`.
 - [x] **RIG-25:** Leave and cleanup treat a Bluetooth object BlueZ no longer has as absent, in
