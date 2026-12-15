@@ -252,6 +252,7 @@ fn scenario_refused_joins_then_an_admitted_join() {
             .unwrap();
         let runtime = LinuxJoinRuntime::default()
             .hardware_verified_for_tests()
+            .local_node_for_tests(blueroute_core::NodeId::from_bytes([0x71; 16]))
             .with_pending_join(pending)
             .with_locator_for_tests(Arc::new(FixedLocator));
         let operations = TransactionalJoinNetworkOperations::with_runtime(

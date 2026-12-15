@@ -680,6 +680,27 @@ fn within_policy_ceiling(
     }
 }
 
+/// P9-004 T6d3c2: admit a newly authenticated client only if no admitted session peer holds
+/// its address in this hub's segment (each client's address comes from its NodeId alone); a
+/// peer already admitted is not its own rival. This keeps two clients off one address; it
+/// authorizes nobody. A production listener binds only at a hub address the plan allows
+/// (SPEC invariant 20), so its segment is known; with none (a loopback test listener) there
+/// is no address to compare and nothing is refused for it.
+fn address_free(
+    segment: Option<blueroute_core::IpPrefix>,
+    active: impl IntoIterator<Item = NodeId>,
+    candidate: NodeId,
+) -> Result<(), &'static str> {
+    let Some(segment) = segment else {
+        return Ok(());
+    };
+    match blueroute_core::colliding_client(segment, candidate, active) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err("another admitted client already has this client's address"),
+        Err(_) => Err("this client's address cannot be computed in this hub's segment"),
+    }
+}
+
 fn heartbeat_due(last_sent: Instant, now: Instant) -> bool {
     now.checked_duration_since(last_sent)
         .is_some_and(|elapsed| elapsed >= HEARTBEAT_INTERVAL)
@@ -1072,11 +1093,19 @@ fn run_worker(
                     operations.as_ref(),
                 )) {
                     Ok(mut registered) => {
-                        if let Err(reason) = within_policy_ceiling(
+                        let admissible = within_policy_ceiling(
                             capabilities.connection_policy_ceiling.as_ref(),
                             sessions.iter().map(RegisteredControlSession::peer),
                             registered.peer(),
-                        ) {
+                        )
+                        .and_then(|()| {
+                            address_free(
+                                hosted_segment(owner.network(), owner.endpoint()),
+                                sessions.iter().map(RegisteredControlSession::peer),
+                                registered.peer(),
+                            )
+                        });
+                        if let Err(reason) = admissible {
                             // Tell the peer, then drop the session: that closes the socket and
                             // retires its registry generation. Its PANU link is not touched.
                             eprintln!("BlueRoute refused an authenticated peer: {reason}");
@@ -4088,6 +4117,27 @@ mod tests {
         assert!(within_policy_ceiling(None, [], node(1)).is_err());
         let zero = Sourced::new(0, CapabilitySource::Configured);
         assert!(within_policy_ceiling(Some(&zero), [], node(1)).is_err());
+    }
+
+    /// T6d3c2: a client whose NodeId gives the same address as an admitted client's is refused;
+    /// distinct addresses, and the same client again, are admitted; with no segment there is
+    /// nothing to compare.
+    #[test]
+    fn a_client_with_an_admitted_clients_address_is_refused() {
+        let segment = blueroute_core::IpPrefix::new(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::new(10, 201, 40, 0)),
+            24,
+        )
+        .unwrap();
+        let first = NodeId::from_bytes([1; 16]);
+        let mut twin = [0u8; 16];
+        twin[..4].copy_from_slice(&(u32::from_be_bytes([1, 1, 1, 1]) + 253).to_be_bytes());
+        let twin = NodeId::from_bytes(twin);
+        let other = NodeId::from_bytes([2; 16]);
+        assert_eq!(address_free(Some(segment), [first], other), Ok(()));
+        assert_eq!(address_free(Some(segment), [first], first), Ok(()));
+        assert!(address_free(Some(segment), [other, first], twin).is_err());
+        assert_eq!(address_free(None, [first], twin), Ok(()));
     }
 
     #[test]

@@ -553,7 +553,8 @@ impl ClientReconnector {
             .ok()
             .flatten()
             .and_then(|record| record.device_hint().cloned());
-        let expected = Ipv4StarAddressPlan::for_network(network, self.pool)?.first_client;
+        let expected = Ipv4StarAddressPlan::for_network(network, self.pool)?
+            .client(self.runtime.local_node())?;
         Ok((network, host, hint, expected))
     }
 
@@ -581,6 +582,10 @@ struct CancellableRuntime {
 }
 
 impl ClientRuntime for CancellableRuntime {
+    fn local_node(&self) -> blueroute_core::NodeId {
+        self.inner.local_node()
+    }
+
     fn observe(
         &self,
         network: NetworkId,
@@ -723,6 +728,10 @@ mod tests {
     }
 
     impl ClientRuntime for Scripted {
+        fn local_node(&self) -> blueroute_core::NodeId {
+            blueroute_core::NodeId::from_bytes([0x71; 16])
+        }
+
         fn adapter_ready(&self) -> BackendFuture<'_, bool> {
             Box::pin(async move {
                 self.adapter_checks.fetch_add(1, Ordering::SeqCst);
@@ -739,7 +748,8 @@ mod tests {
                 let next = self.script.lock().unwrap().pop_front().unwrap_or(Ok(()));
                 let prefix = Ipv4StarAddressPlan::for_network(network, self.pool)
                     .unwrap()
-                    .first_client;
+                    .client(self.local_node())
+                    .unwrap();
                 next.map(|()| ObservedClient {
                     panu: Some(PanAttachment {
                         role: PanRole::Panu,

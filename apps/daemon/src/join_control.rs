@@ -76,7 +76,13 @@ pub fn run_join_control(
     stop: &AtomicBool,
     established: &Established,
 ) -> Result<(), CoreError> {
-    let route = || PanuControlRoute { link, lease, pool };
+    let node = config.local.node();
+    let route = || PanuControlRoute {
+        link,
+        lease,
+        pool,
+        node,
+    };
     let mut session = match connect_registered_panu_control_session(
         route(),
         &config.local,

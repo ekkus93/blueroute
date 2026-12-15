@@ -222,6 +222,10 @@ pub(crate) struct NoLinkRuntime {
 }
 
 impl ClientRuntime for NoLinkRuntime {
+    fn local_node(&self) -> blueroute_core::NodeId {
+        blueroute_core::NodeId::from_bytes([0x71; 16])
+    }
+
     fn observe(
         &self,
         _network: NetworkId,

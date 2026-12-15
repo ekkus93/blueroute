@@ -8,10 +8,10 @@
 //! seeing each other's records, [`hub_must_yield`] says which re-chooses, the same on every node.
 //!
 //! Within a segment the hub is `.1`. A client's address comes from [`client_address`]: a slot
-//! derived from its NodeId, probing past clients of the same star that claimed the slot first,
-//! so every node computes the same address for the same star.
+//! derived from its NodeId alone, so every node computes the same address and it never moves.
+//! A hub refuses a client whose slot an admitted client already holds ([`colliding_client`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
 
 use crate::{
@@ -101,48 +101,35 @@ fn slot_range(prefix: IpPrefix) -> Result<(u32, u32), CoreError> {
     Ok((u32::from(network), (1_u32 << host_bits) - 3))
 }
 
-/// The address of `client` in the star whose hub hosts `prefix`, given the star's clients.
-/// Clients are placed in order of their preferred slot, then NodeId; each takes its preferred
-/// slot or, if an earlier one holds it, the next free one. `client` must be in `star_clients`.
-pub fn client_address(
-    prefix: IpPrefix,
-    client: NodeId,
-    star_clients: &BTreeSet<NodeId>,
-) -> Result<IpPrefix, CoreError> {
-    if !star_clients.contains(&client) {
-        return Err(CoreError::new(
-            ErrorKind::InvalidInput,
-            "the client is not in this star",
-        ));
-    }
+/// The address of `client` in the segment `prefix` (P9-004 T6d3c2): `.2` plus a slot taken
+/// from the first four bytes of its NodeId. It depends on nothing but the client and the
+/// segment, so a joining client knows it before it holds any record, and it never moves when
+/// others join or leave. Two clients of one star can share a slot; the hub refuses the later
+/// one ([`colliding_client`]) rather than let both use one address.
+pub fn client_address(prefix: IpPrefix, client: NodeId) -> Result<IpPrefix, CoreError> {
     let (network, slots) = slot_range(prefix)?;
-    if star_clients.len() as u64 > u64::from(slots) {
-        return Err(CoreError::new(
-            ErrorKind::CapabilityUnavailable,
-            "more clients than addresses in the hub segment",
-        ));
-    }
-    let preferred = |node: &NodeId| {
-        let bytes = node.as_bytes();
-        u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) % slots
-    };
-    let mut order: Vec<(u32, NodeId)> = star_clients
-        .iter()
-        .map(|node| (preferred(node), *node))
-        .collect();
-    order.sort();
-    let mut used = BTreeSet::new();
-    for (start, node) in order {
-        let mut slot = start;
-        while !used.insert(slot) {
-            slot = (slot + 1) % slots;
-        }
-        if node == client {
-            let address = Ipv4Addr::from(network + 2 + slot);
-            return IpPrefix::new(IpAddr::V4(address), prefix.prefix_len);
+    let bytes = client.as_bytes();
+    let slot = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) % slots;
+    IpPrefix::new(
+        IpAddr::V4(Ipv4Addr::from(network + 2 + slot)),
+        prefix.prefix_len,
+    )
+}
+
+/// The first of `others` whose address in `prefix` is `candidate`'s, if any: the hub admits
+/// `candidate` only when there is none (T6d3c2).
+pub fn colliding_client(
+    prefix: IpPrefix,
+    candidate: NodeId,
+    others: impl IntoIterator<Item = NodeId>,
+) -> Result<Option<NodeId>, CoreError> {
+    let wanted = client_address(prefix, candidate)?;
+    for other in others {
+        if other != candidate && client_address(prefix, other)? == wanted {
+            return Ok(Some(other));
         }
     }
-    unreachable!("the client is in the star")
+    Ok(None)
 }
 
 /// The hub's own address in its segment: `.1`.
@@ -272,34 +259,62 @@ mod tests {
         );
     }
 
+    /// T6d3c2: a client's address comes from its NodeId alone, inside the segment's client
+    /// range, the same whoever else is in the star. Two NodeIds that share a slot share an
+    /// address, and the collision check names the other one; distinct slots do not collide.
     #[test]
-    fn clients_get_distinct_stable_addresses_inside_the_segment() {
+    fn a_clients_address_comes_from_its_node_id_alone() {
         let hub = prefix(201, 40, 0, 24);
         assert_eq!(hub_address(hub).unwrap(), prefix(201, 40, 1, 24));
-        // Nodes 1 and 254 prefer the same slot (their first bytes agree modulo 253).
-        let colliding = NodeId::from_bytes([1, 1, 1, 254, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let star: BTreeSet<NodeId> = [node(1), node(2), colliding].into();
-        let addresses: BTreeSet<IpPrefix> = star
-            .iter()
-            .map(|client| client_address(hub, *client, &star).unwrap())
-            .collect();
-        assert_eq!(addresses.len(), 3);
-        for address in &addresses {
+        for value in [1, 2, 7, 200, 255] {
+            let address = client_address(hub, node(value)).unwrap();
             let IpAddr::V4(v4) = address.address else {
                 panic!()
             };
-            let last = v4.octets()[3];
-            assert!((2..=254).contains(&last), "{v4}");
+            assert!((2..=254).contains(&v4.octets()[3]), "{v4}");
             assert_eq!(v4.octets()[..3], [10, 201, 40]);
+            assert_eq!(address.prefix_len, 24);
         }
-        // A client that does not collide keeps its address when others join or leave.
-        let alone: BTreeSet<NodeId> = [node(2)].into();
+        // The slot is the first four bytes, big-endian, modulo 253: these land on .7 and .8.
+        let id = |bytes: [u8; 4]| {
+            let mut full = [0u8; 16];
+            full[..4].copy_from_slice(&bytes);
+            NodeId::from_bytes(full)
+        };
         assert_eq!(
-            client_address(hub, node(2), &alone).unwrap(),
-            client_address(hub, node(2), &star).unwrap()
+            client_address(hub, id([0, 0, 0, 5])).unwrap(),
+            prefix(201, 40, 7, 24)
         );
-        assert!(client_address(hub, node(7), &star).is_err());
-        assert!(client_address(prefix(201, 40, 0, 30), node(2), &alone).is_err());
+        assert_eq!(
+            client_address(hub, id([0, 0, 0, 6])).unwrap(),
+            prefix(201, 40, 8, 24)
+        );
+        // 256 = 253 + 3: the high bytes count too.
+        assert_eq!(
+            client_address(hub, id([0, 0, 1, 0])).unwrap(),
+            prefix(201, 40, 5, 24)
+        );
+        // Nodes 1 and this one prefer the same slot (their first four bytes agree modulo 253).
+        let first = u32::from_be_bytes([1, 1, 1, 1]);
+        let twin_value = first + 253;
+        let mut twin = [0u8; 16];
+        twin[..4].copy_from_slice(&twin_value.to_be_bytes());
+        let twin = NodeId::from_bytes(twin);
+        assert_eq!(
+            client_address(hub, twin).unwrap(),
+            client_address(hub, node(1)).unwrap()
+        );
+        assert_eq!(
+            colliding_client(hub, twin, [node(2), node(1)]).unwrap(),
+            Some(node(1))
+        );
+        assert_eq!(
+            colliding_client(hub, node(2), [node(1), twin]).unwrap(),
+            None
+        );
+        // Its own NodeId never counts as a collision.
+        assert_eq!(colliding_client(hub, node(1), [node(1)]).unwrap(), None);
+        assert!(client_address(prefix(201, 40, 0, 30), node(2)).is_err());
     }
 
     /// T6e2c1: the bootstrap host's address serves the bootstrap segment, and nothing else on

@@ -612,6 +612,8 @@ Logical node identity is independent of Bluetooth MAC address, IP address, inter
 
 NetworkManager shared-mode DHCP may be used for early single-star prototypes, but final multi-segment addressing must support deterministic orchestration. The addressing abstraction must prevent an early DHCP choice from becoming a protocol assumption.
 
+Since P9-004 T6d3c2 (2026-12-14; maintainer decision) a hub is `.1` of its segment and each client's address in a segment comes from its own NodeId alone: `.2` plus the first four NodeId bytes (big-endian) modulo the segment's client slots (`client_address`). A joining client knows it before it holds any record, and it never moves when others join or leave. Two clients of one star can share a slot (about 1 in 250 per pair in a /24). The hub then refuses the later one at admission (`colliding_client`), so both never use one address. That refusal guards addresses and authorizes nobody. This replaces the bootstrap plan's shared `.2` for every joined client. `first_client` remains only for the hardware example tools. The join path changed with it and needs a rig re-test before it counts as tested again.
+
 ### 15.4 IPv6
 
 IPv6/ULA support is planned. Core destination and identity models must not require redesign when IPv6 is added.

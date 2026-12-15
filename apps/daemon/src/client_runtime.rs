@@ -59,6 +59,10 @@ impl SystemClientRuntime {
 }
 
 impl ClientRuntime for SystemClientRuntime {
+    fn local_node(&self) -> blueroute_core::NodeId {
+        self.control.local.node()
+    }
+
     fn adapter_ready(&self) -> BackendFuture<'_, bool> {
         Box::pin(async {
             let bluez = BluezBackend::connect_system().await?;
@@ -133,12 +137,13 @@ impl ClientRuntime for SystemClientRuntime {
             // The recorded device first: it is a hint, connecting to it proves nothing (the
             // pinned handshake does). A stale hint just fails over to the locator.
             if let Some(hint) = hint
-                && let Ok(link) = connect_managed_panu(self.pool, network, hint).await
+                && let Ok(link) =
+                    connect_managed_panu(self.pool, network, self.control.local.node(), hint).await
             {
                 return Ok(link);
             }
             let host = self.locator.locate(network).await?;
-            connect_managed_panu(self.pool, network, host).await
+            connect_managed_panu(self.pool, network, self.control.local.node(), host).await
         })
     }
 
@@ -151,7 +156,7 @@ impl ClientRuntime for SystemClientRuntime {
         Box::pin(async move {
             self.require_open()?;
             // NetworkManager put the address up with the link (RIG-05); confirm it is there.
-            managed_panu_lease(self.pool, network, &link).await
+            managed_panu_lease(self.pool, network, self.control.local.node(), &link).await
         })
     }
 

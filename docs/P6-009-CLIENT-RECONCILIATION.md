@@ -21,7 +21,8 @@ bridge, address and advertisement for someone else's network.
 indistinguishable from a host, so `LeaveNetwork` falls back to host leave.
 
 **F3: durable ownership evidence already exists for most resources.**
-- IP: the client address is deterministic from the `NetworkId` (`Ipv4StarAddressPlan::first_client`)
+- IP: the client address is deterministic from the `NetworkId` and, since P9-004 T6d3c2, the
+  client's NodeId (`Ipv4StarAddressPlan::client`; it was the shared `first_client` before)
   and the NetworkManager profile/address carries BlueRoute ownership metadata (`user.data`, scoped
   by `NetworkId`). `NetworkManagerBackend::addresses()` lists owned addresses; the backend can
   remove one by owner.

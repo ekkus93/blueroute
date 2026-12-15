@@ -4,9 +4,9 @@
 //! node's own trust: the hub's segment from the hub's own signed record, its radio address
 //! from an unambiguous radio hint, and the key to expect from a direct pin or a vouch chain
 //! rooted in this node's approvals ([`crate::DurablePeerTrustOperations::control_pin_for`]).
-//! The client's own address in that segment comes from
-//! [`blueroute_core::client_address`] over the hub's clients in the same plan, so every node
-//! computes the same one. Any missing or inconsistent piece means no target: the client keeps
+//! The client's own address in that segment comes from its NodeId alone
+//! ([`blueroute_core::client_address`]); if another client of the same star shares it, there
+//! is no target. Any missing or inconsistent piece means no target: the client keeps
 //! the link it has and dials nothing new (fail closed).
 
 use std::collections::BTreeMap;
@@ -73,14 +73,21 @@ pub fn client_target(
             "the assigned hub's segment is not one the plan allows",
         ));
     }
-    let clients = inputs
+    let clients: Vec<NodeId> = inputs
         .adopted
         .stars
         .iter()
         .find(|star| star.hub == hub)
-        .map(|star| star.clients.iter().copied().collect())
+        .map(|star| star.clients.clone())
         .ok_or_else(|| missing("the adopted plan has no star for the assigned hub"))?;
-    let lease = blueroute_core::client_address(segment, inputs.node, &clients)?;
+    let lease = blueroute_core::client_address(segment, inputs.node)?;
+    // Another client of the same star on this address: the hub would refuse one of the two.
+    if blueroute_core::colliding_client(segment, inputs.node, clients)?.is_some() {
+        return Err(CoreError::new(
+            ErrorKind::AddressConflict,
+            "another client of the assigned hub has this node's address",
+        ));
+    }
     let radio = *inputs
         .radios
         .get(&hub)
@@ -198,10 +205,9 @@ mod tests {
             std::net::Ipv4Addr::new(10, 201, 91, 1)
         );
         assert_eq!(target.endpoint.port(), CONTROL_TCP_PORT);
-        let clients: BTreeSet<NodeId> = [node(3), node(5)].into();
         assert_eq!(
             target.lease,
-            blueroute_core::client_address(target.segment, node(3), &clients).unwrap()
+            blueroute_core::client_address(target.segment, node(3)).unwrap()
         );
         let other = client_target(&inputs(5), |hub| Ok(pin(hub.as_bytes()[0])))
             .unwrap()
@@ -263,5 +269,23 @@ mod tests {
             ))
         };
         assert!(check(&segments(), &radios, &refused).is_err());
+        // Another client of hub 2 with node 3's address: no target.
+        let mut twin = [0u8; 16];
+        twin[..4].copy_from_slice(&(u32::from_be_bytes([3, 3, 3, 3]) + 253).to_be_bytes());
+        let mut shared = plan.clone();
+        shared.stars[1].clients.push(NodeId::from_bytes(twin));
+        let error = client_target(
+            &TargetInputs {
+                network: network(),
+                pool: Ipv4AddressPool::default(),
+                node: node(3),
+                adopted: &shared,
+                hub_segments: &segments(),
+                radios: &radios,
+            },
+            good,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::AddressConflict);
     }
 }

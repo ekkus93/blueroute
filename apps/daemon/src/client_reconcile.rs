@@ -40,6 +40,9 @@ pub struct ObservedClient {
 
 /// The system effects the reconciler uses. Fakeable so every row runs without hardware.
 pub trait ClientRuntime: Send + Sync {
+    /// This node: its client address comes from its NodeId (P9-004 T6d3c2).
+    fn local_node(&self) -> NodeId;
+
     /// Whether a powered Bluetooth adapter is available. A reconnect that ended for want of one
     /// waits on this, then starts again (P13-004).
     fn adapter_ready(&self) -> BackendFuture<'_, bool> {
@@ -311,6 +314,10 @@ mod tests {
     }
 
     impl ClientRuntime for Fake {
+        fn local_node(&self) -> NodeId {
+            NodeId::from_bytes([0x71; 16])
+        }
+
         fn observe(
             &self,
             _network: NetworkId,

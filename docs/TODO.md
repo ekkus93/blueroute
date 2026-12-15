@@ -2620,6 +2620,27 @@ Re-targeting is runtime only, like a member hub's role: after a restart the clie
 - Sabotage checked: skipping the segment check, and accepting a key for another member, each fail the tests.
 - Found: the existing join and reconnect path gives every client the bootstrap plan's `first_client` (`.2`), so two clients of one star would collide. A target uses `client_address` instead. T6d3c2 must reconcile the two.
 
+**T6d3c2 decision (2026-12-14, maintainer):** every client gets its own address (option 2), taken from its NodeId alone, and the hub refuses a client whose address an admitted client holds. Not probing, because a joining client cannot know the star's other clients. Not a UUID, because the problem is the 8-bit space, not the ID. Not hub-assigned or IPv6, which need more work.
+
+**T6d3c2a, a client's own address everywhere (software, 2026-12-14; HARDWARE RE-TEST NEEDED):**
+- `client_address(segment, node)` is `.2` plus the first four NodeId bytes modulo the client slots, with no probing.
+- `colliding_client` names an admitted client with the same address. `Ipv4StarAddressPlan::client(node)`.
+- The join path (`connect_managed_panu`, `managed_panu_lease`, the coordinator's expected lease via `JoinRuntime::client_address`) uses the joining node's address.
+- So do restart reconnection (`ClientRuntime::local_node`) and the dial (`PanuControlRoute.node`, `planned_panu_control_endpoint`).
+- The coordinator computes the address after the read-only preflight, still before any mutation.
+- The hub refuses a client whose address an admitted session peer holds (`address_free`, next to the policy ceiling). With no known segment, as with a loopback test listener (a production listener always has one, invariant 20), it compares nothing.
+- `client_target` refuses when another client of the star shares the address.
+- SPEC §15.3 and P6-009 updated.
+- Tests:
+  - exact addresses from NodeId bytes, and that the address ignores the rest of the star;
+  - the collision check, and the hub's refusal;
+  - a lease of another node's address is not this node's;
+  - the client target's collision case.
+  - Every existing join, reconnect and closure test, and the private-bus join and closure tests, pass with the new addresses.
+- Sabotage checked: admitting a colliding client, skipping the lease check, and using only the first NodeId byte each fail the tests.
+- Hardware: the two-machine rig join and reconnect ran with `.2`. They now use a NodeId-derived address and must be re-run before the join path counts as tested again.
+- Still T6d3c2b: the dial and lease for a member hub's target, and the vouched-key pin check.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

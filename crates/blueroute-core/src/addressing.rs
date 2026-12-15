@@ -11,6 +11,8 @@ use crate::{CoreError, ErrorKind, IpPrefix, Ipv4AddressPool, NetworkId};
 pub struct Ipv4StarAddressPlan {
     pub segment: IpPrefix,
     pub host: IpPrefix,
+    /// `.2`: only the hardware example tools use it. A joined client's address is
+    /// [`Ipv4StarAddressPlan::client`] (P9-004 T6d3c2).
     pub first_client: IpPrefix,
 }
 
@@ -44,6 +46,12 @@ impl Ipv4StarAddressPlan {
                 pool.segment_prefix_len,
             )?,
         })
+    }
+
+    /// `node`'s address as a client of this segment's hub: from its NodeId alone
+    /// ([`crate::client_address`]).
+    pub fn client(&self, node: crate::NodeId) -> Result<IpPrefix, CoreError> {
+        crate::client_address(self.segment, node)
     }
 }
 

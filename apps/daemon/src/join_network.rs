@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use blueroute_core::{
     CoreError, DisplayName, ErrorKind, Ipv4AddressPool, Ipv4StarAddressPlan, MembershipRegistry,
-    MembershipRole, MembershipState, NetworkId, NetworkMembership, ensure_ipv4_segment_available,
+    MembershipRole, MembershipState, NetworkId, NetworkMembership, NodeId,
+    ensure_ipv4_segment_available,
 };
 use blueroute_linux::{
     BluezBackend, InterfaceAddress, IpNetworkBackend, IpNetworkObservationBackend,
@@ -111,6 +112,9 @@ pub trait JoinRuntime: Send + Sync {
     /// device advertises `network`, which is returned. Nothing is changed, so a failure here
     /// leaves the next join free (RIG-04: a host not yet seen used to block every later join).
     fn preflight(&self, network: NetworkId) -> JoinNetworkFuture<'_, PeerHandle>;
+    /// This node's address as a client of `network`'s first host (P9-004 T6d3c2): from its
+    /// own NodeId, so it is known before any mutation.
+    fn client_address(&self, network: NetworkId) -> Result<blueroute_core::IpPrefix, CoreError>;
     /// Connect PANU to the device `preflight` located.
     fn establish_panu(
         &self,
@@ -475,9 +479,11 @@ where
 
             // Derive the exact address before permitting any runtime mutation.
             // Once PANU setup starts, a mismatch must trigger quarantined cleanup.
-            let expected_client =
-                Ipv4StarAddressPlan::for_network(network, self.expected_ipv4_pool)?.first_client;
+            // The runtime must work in the same address pool as this coordinator.
+            Ipv4StarAddressPlan::for_network(network, self.expected_ipv4_pool)?;
             let host = self.runtime.preflight(network).await?;
+            // Still before any mutation: this node's own address from its NodeId.
+            let expected_client = self.runtime.client_address(network)?;
             // PANU activation may have side effects even when its future
             // fails or is canceled. Never release ownership without cleanup.
             transition.mutation_started();
@@ -752,6 +758,9 @@ pub struct LinuxJoinRuntime {
     supervisors: Arc<ControlSupervisors>,
     retained: RetainedLinks,
     hardware_verified: bool,
+    /// Tests that run without a control configuration name the joining node here.
+    #[cfg(test)]
+    test_node: Option<NodeId>,
 }
 
 impl Default for LinuxJoinRuntime {
@@ -764,6 +773,8 @@ impl Default for LinuxJoinRuntime {
             supervisors: Arc::new(ControlSupervisors::new()),
             retained: Arc::default(),
             hardware_verified: false,
+            #[cfg(test)]
+            test_node: None,
         }
     }
 }
@@ -798,6 +809,26 @@ impl LinuxJoinRuntime {
         self
     }
 
+    /// This node's identity, from its control configuration: what its client address comes
+    /// from (T6d3c2). Without one there is no address, and nothing joins.
+    fn local_node(&self) -> Result<NodeId, CoreError> {
+        #[cfg(test)]
+        if self.control.is_none()
+            && let Some(node) = self.test_node
+        {
+            return Ok(node);
+        }
+        self.control
+            .as_ref()
+            .map(|control| control.local.node())
+            .ok_or_else(|| {
+                CoreError::new(
+                    ErrorKind::InvalidState,
+                    "joining needs this node's control identity",
+                )
+            })
+    }
+
     /// The workers that own live control sessions, so leave and health reporting can reach them.
     pub fn supervisors(&self) -> Arc<ControlSupervisors> {
         self.supervisors.clone()
@@ -812,6 +843,12 @@ impl LinuxJoinRuntime {
     #[cfg(test)]
     fn hardware_verified_for_tests(mut self) -> Self {
         self.hardware_verified = true;
+        self
+    }
+
+    #[cfg(test)]
+    fn local_node_for_tests(mut self, node: NodeId) -> Self {
+        self.test_node = Some(node);
         self
     }
 
@@ -870,9 +907,11 @@ pub(crate) async fn start_supervised_control(
 pub(crate) async fn connect_managed_panu(
     pool: Ipv4AddressPool,
     network: NetworkId,
+    node: NodeId,
     host: PeerHandle,
 ) -> Result<JoinPanLink, CoreError> {
     let plan = Ipv4StarAddressPlan::for_network(network, pool)?;
+    let client = plan.client(node)?;
     let network_manager = NetworkManagerBackend::connect_system().await?;
     ensure_ipv4_segment_available(plan.segment, network_manager.active_ipv4_prefixes().await?)?;
     let bluez = BluezBackend::connect_system().await?;
@@ -893,7 +932,7 @@ pub(crate) async fn connect_managed_panu(
         host,
         |peer| async move {
             let interface = network_manager
-                .connect_owned_panu(network, peer_bd_address(&peer)?, plan.first_client)
+                .connect_owned_panu(network, peer_bd_address(&peer)?, client)
                 .await?;
             let error = match bluez.observe_panu(&peer).await {
                 Ok(Some(attachment)) if attachment.interface == interface => {
@@ -929,12 +968,13 @@ pub(crate) async fn connect_managed_panu(
 pub(crate) async fn managed_panu_lease(
     pool: Ipv4AddressPool,
     network: NetworkId,
+    node: NodeId,
     link: &JoinPanLink,
 ) -> Result<JoinIpLease, CoreError> {
     let plan = Ipv4StarAddressPlan::for_network(network, pool)?;
     let address = InterfaceAddress {
         interface: link.interface().clone(),
-        prefix: plan.first_client,
+        prefix: plan.client(node)?,
         owner: network,
     };
     if NetworkManagerBackend::connect_system()
@@ -1004,6 +1044,10 @@ where
 }
 
 impl JoinRuntime for LinuxJoinRuntime {
+    fn client_address(&self, network: NetworkId) -> Result<blueroute_core::IpPrefix, CoreError> {
+        Ipv4StarAddressPlan::for_network(network, self.pool)?.client(self.local_node()?)
+    }
+
     fn preflight(&self, network: NetworkId) -> JoinNetworkFuture<'_, PeerHandle> {
         Box::pin(async move {
             self.require_open()?;
@@ -1027,7 +1071,7 @@ impl JoinRuntime for LinuxJoinRuntime {
     ) -> JoinNetworkFuture<'_, JoinPanLink> {
         Box::pin(async move {
             self.require_open()?;
-            connect_managed_panu(self.pool, network, host).await
+            connect_managed_panu(self.pool, network, self.local_node()?, host).await
         })
     }
 
@@ -1057,7 +1101,9 @@ impl JoinRuntime for LinuxJoinRuntime {
         link: &'a JoinPanLink,
     ) -> JoinNetworkFuture<'a, JoinIpLease> {
         // NetworkManager put the address up with the link; confirm it is there.
-        Box::pin(async move { managed_panu_lease(self.pool, network, link).await })
+        Box::pin(
+            async move { managed_panu_lease(self.pool, network, self.local_node()?, link).await },
+        )
     }
 
     fn remove_ip(&self, lease: JoinIpLease) -> JoinNetworkFuture<'_, ()> {
@@ -1316,7 +1362,17 @@ mod tests {
         }
     }
 
+    /// The joining node in these tests: its client address comes from this NodeId.
+    const JOINER: NodeId = NodeId::from_bytes([0x71; 16]);
+
     impl JoinRuntime for FakeRuntime {
+        fn client_address(
+            &self,
+            network: NetworkId,
+        ) -> Result<blueroute_core::IpPrefix, CoreError> {
+            Ipv4StarAddressPlan::for_network(network, Ipv4AddressPool::default())?.client(JOINER)
+        }
+
         fn preflight(&self, _network: NetworkId) -> JoinNetworkFuture<'_, PeerHandle> {
             Box::pin(async move {
                 self.push(Step::Preflight);
@@ -1390,7 +1446,9 @@ mod tests {
                             .lease_interface_override
                             .clone()
                             .unwrap_or_else(|| link.interface().clone()),
-                        prefix: self.lease_prefix_override.unwrap_or(plan.first_client),
+                        prefix: self
+                            .lease_prefix_override
+                            .unwrap_or(plan.client(JOINER).unwrap()),
                         owner: self.lease_owner_override.unwrap_or(_network),
                     }))
                 }
