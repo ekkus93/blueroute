@@ -444,7 +444,7 @@ link loss found eight more defects, all fixed and verified on the rig; see
   the earlier "1.7 % against 1.0 %" was within that noise, not a regression. (A first version that
   rechecked every 5 s with no membership read was faster still but left the listener up to 5 s
   after a leave; the existing worker tests caught it.)
-- [ ] **RIG-30 (SOFTWARE COMPLETE / HARDWARE RE-TEST NEEDED, 2026-12-15):** A client leave
+- [x] **RIG-30 (PASSED ON ONE ADAPTER PAIR, 2026-12-15, `6290d0c`; [rig re-test 2026-12-15](P9-004-RIG-RETEST-EVIDENCE-2026-12-15.md)):** A client leave
   during a reconnect could leave the link behind. On the rig (build `fa588ae`, acting on) the
   leave deleted the client's owned profile, and the reconnect run, already inside a step, added
   and activated it again 0.2 s later: `Left`, but the link and profile stayed and the next join
@@ -455,7 +455,7 @@ link loss found eight more defects, all fixed and verified on the rig; see
   starts a run until the leave finishes or the user retries. Tests: a leave waits for a run
   held inside a step; a run that does not stop in time refuses the leave and any move.
   Sabotage checked: dropping the run handle on cancel (the old behaviour) fails both.
-- [ ] **RIG-31 (SOFTWARE COMPLETE / HARDWARE RE-TEST NEEDED, 2026-12-15):** With acting on,
+- [x] **RIG-31 (PASSED ON ONE ADAPTER PAIR, 2026-12-15, `6290d0c`: readmitted 1 s after a client restart and 1.7 s after a host restart; [rig re-test 2026-12-15](P9-004-RIG-RETEST-EVIDENCE-2026-12-15.md)):** With acting on,
   the first host refused a joined client's next control session after the client's daemon
   restarted, and the client could not recover until the host restarted. Two causes: a joined
   client signed no radio hint, so the host's actuator could never name the client's link and
@@ -470,6 +470,12 @@ link loss found eight more defects, all fixed and verified on the rig; see
   Sabotage checked: a client signing no address, refusing clients still linked during their
   release, not computing the refusals, and refusing everyone once any refusal exists. Not
   tested: the join control's BlueZ read of the link's adapter address (needs a real link).
+- [ ] **RIG-32 (OPEN, seen once 2026-12-15):** A joined client's session ended because its
+  periodic check of durable peer approval found the approval store briefly locked by another
+  reader in the same daemon (the error says "retry safely"), and supervision treated that as an
+  authorization failure. The client reconnected at once and its link stayed up. With acting on
+  the store has more readers, so this is likelier. Expected: a lock held by another reader is
+  retried within the check's bound, not taken as a failure.
 - [x] **RIG-24:** A client restores an owned address removed from its live link, instead of
   stopping at `needs_attention`.
 - [x] **RIG-25:** Leave and cleanup treat a Bluetooth object BlueZ no longer has as absent, in
