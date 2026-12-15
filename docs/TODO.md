@@ -2601,6 +2601,25 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
   - the client re-targeting of T6d3c (dialling the assigned hub's control listener) is not done, so a client moved to a member hub has a radio link but no control session to it yet.
 - Hardware: a member hub needs a third NAP-capable Linux machine; nothing here is hardware-tested.
 
+**T6d3c split (2026-12-14):** the client side is the riskiest code, so:
+- T6d3c1: a pure client target;
+- T6d3c2: the dial and lease accept a target, and the pin check accepts a vouched key as SPEC invariant 19 allows;
+- T6d3c3: the reconnector moves the session when the actuator attaches the client elsewhere.
+
+Re-targeting is runtime only, like a member hub's role: after a restart the client reconnects to the host it joined.
+
+**T6d3c1, where a client dials (software, 2026-12-14, pure, not wired):**
+- `client_target` takes the hub from the client's adopted plan.
+- From verified records it takes:
+  - the hub's segment, which must be one the plan allows;
+  - the hub's unambiguous radio address.
+- `pin_for` (`control_pin_for`) gives the key, which must be scoped to that hub and network.
+- The client's own address is `client_address` over that hub's clients in the same plan. The endpoint is the hub's `.1`.
+- Any missing or inconsistent piece means no target.
+- Tests: a client of a member hub, a second client of it, a member hub's own uplink, and a hub with none; each missing or wrong piece refuses.
+- Sabotage checked: skipping the segment check, and accepting a key for another member, each fail the tests.
+- Found: the existing join and reconnect path gives every client the bootstrap plan's `first_client` (`.2`), so two clients of one star would collide. A target uses `client_address` instead. T6d3c2 must reconcile the two.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

@@ -12,6 +12,7 @@ mod client_reconcile;
 mod client_reconnect;
 mod client_record;
 mod client_runtime;
+mod client_target;
 mod closing;
 #[cfg(test)]
 mod closure_tests;
@@ -76,6 +77,7 @@ pub use client_reconcile::{
 pub use client_reconnect::{ReconnectEnd, ReconnectPolicy, ReconnectProgress, run_reconnect};
 pub use client_record::{ClientRecord, ClientRecordStore};
 pub use client_runtime::SystemClientRuntime;
+pub use client_target::{ClientTarget, TargetInputs, client_target};
 pub use control_listener::{
     CONTROL_TCP_PORT, ObservedControlListener, bind_owned_nap_control_listener,
     bind_owned_nap_control_listener_at, owned_nap_control_address, owned_nap_control_address_at,
