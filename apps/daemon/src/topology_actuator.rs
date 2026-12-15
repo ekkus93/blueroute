@@ -57,6 +57,24 @@ pub trait LocalNapBackend {
     fn stop_hosting(&mut self) -> Result<(), CoreError> {
         Err(hosting_unavailable())
     }
+    /// The plan the operator has adopted, given before any step runs (T6d3c3b).
+    fn adopted(&mut self, _plan: Option<&NapSelection>) {}
+}
+
+/// How a member client moves between hubs (P9-004 T6d3c3b, decision (a)): the reconnector
+/// carries out the whole move, so the client's link has one owner. Both calls return once the
+/// link is observed in its new state, or fail after a bound.
+pub trait ClientMoves: Send {
+    /// Leave `hub`: the link is dropped and not brought back until `join` (or a bounded wait,
+    /// after which the client reconnects to the network's first host).
+    fn leave(&mut self, hub: NodeId) -> Result<(), CoreError>;
+    /// Join `hub` as the adopted `plan` assigns, through the unambiguous `radios`.
+    fn join(
+        &mut self,
+        hub: NodeId,
+        plan: &NapSelection,
+        radios: &BTreeMap<NodeId, [u8; 6]>,
+    ) -> Result<(), CoreError>;
 }
 
 fn hosting_unavailable() -> CoreError {
@@ -261,6 +279,9 @@ pub struct RadioNapBackend<L> {
     hosting: bool,
     /// A member's own hosting, which the plan can start and stop (T6e2c2).
     member_hub: Option<MemberHub>,
+    /// A member client's moves between hubs (T6d3c3b), and the plan they follow.
+    moves: Option<Box<dyn ClientMoves>>,
+    plan: Option<NapSelection>,
 }
 
 impl<L: RadioLinks> RadioNapBackend<L> {
@@ -272,7 +293,16 @@ impl<L: RadioLinks> RadioNapBackend<L> {
             scope: None,
             hosting: false,
             member_hub: None,
+            moves: None,
+            plan: None,
         }
+    }
+
+    /// This member client moves between hubs through `moves` instead of linking the radio
+    /// itself (T6d3c3b).
+    pub fn with_client_moves(mut self, moves: Box<dyn ClientMoves>) -> Self {
+        self.moves = Some(moves);
+        self
     }
 
     /// This member can host a segment of its own when its plan makes it a hub (T6e2c2).
@@ -389,13 +419,28 @@ impl<L: RadioLinks> LocalNapBackend for RadioNapBackend<L> {
     }
 
     fn attach(&mut self, hub: NodeId) -> Result<(), CoreError> {
+        let radios = self.resolved().0;
+        if let Some(moves) = self.moves.as_mut() {
+            let plan = self
+                .plan
+                .as_ref()
+                .ok_or_else(|| mismatch("no adopted plan to join a hub by"))?;
+            return moves.join(hub, plan, &radios);
+        }
         let address = self.address_of(hub)?;
         self.links.connect_panu(address)
     }
 
     fn detach(&mut self, hub: NodeId) -> Result<(), CoreError> {
+        if let Some(moves) = self.moves.as_mut() {
+            return moves.leave(hub);
+        }
         let address = self.address_of(hub)?;
         self.links.disconnect_panu(address)
+    }
+
+    fn adopted(&mut self, plan: Option<&NapSelection>) {
+        self.plan = plan.cloned();
     }
 
     fn start_hosting(&mut self) -> Result<(), CoreError> {
@@ -719,6 +764,7 @@ impl<B: LocalNapBackend> TopologyActuator<B> {
         steps: &[LocalNapStep],
         mut observed: LocalNapObservation,
     ) -> Result<LocalNapObservation, CoreError> {
+        self.backend.adopted(self.operator.adopted());
         let allowed = self.operator.admissible_clients(&observed.links)?;
         // Clients already linked and still permitted keep their place (a reconnecting control
         // session must be able to reserve again); everyone else permitted waits for an Admit.
@@ -1219,6 +1265,61 @@ mod tests {
             map.insert(node(*value), [0x02, 0, 0, 0, 0, *address]);
         }
         Box::new(move || map.clone())
+    }
+
+    type MoveLog = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+    struct RecordedMoves(MoveLog);
+
+    impl ClientMoves for RecordedMoves {
+        fn leave(&mut self, hub: NodeId) -> Result<(), CoreError> {
+            self.0.lock().unwrap().push(format!("leave {hub:?}"));
+            Ok(())
+        }
+        fn join(
+            &mut self,
+            hub: NodeId,
+            plan: &NapSelection,
+            radios: &BTreeMap<NodeId, [u8; 6]>,
+        ) -> Result<(), CoreError> {
+            let named: Vec<u8> = radios.values().map(|address| address[5]).collect();
+            self.0.lock().unwrap().push(format!(
+                "join {hub:?} stars={} radios={named:?}",
+                plan.stars.len()
+            ));
+            Ok(())
+        }
+    }
+
+    /// T6d3c3b: with client moves, attach and detach go through them, never the radio; a join
+    /// needs an adopted plan and sees only unambiguous radio hints.
+    #[test]
+    fn a_member_client_moves_through_its_moves_not_the_radio() {
+        let log = MoveLog::default();
+        // Node 9 claims node 4's address: neither is passed on.
+        let mut backend = RadioNapBackend::new(StandInLinks::default(), directory(&[(9, 4)]))
+            .with_client_moves(Box::new(RecordedMoves(log.clone())));
+        assert!(backend.attach(node(2)).is_err());
+        let plan = NapSelection {
+            stars: vec![blueroute_core::NapAssignment {
+                hub: node(2),
+                clients: vec![node(3)],
+            }],
+            unserved: BTreeSet::new(),
+        };
+        backend.adopted(Some(&plan));
+        backend.attach(node(2)).unwrap();
+        backend.detach(node(2)).unwrap();
+        backend.adopted(None);
+        assert!(backend.attach(node(2)).is_err());
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![
+                format!("join {:?} stars=1 radios=[1, 2, 3]", node(2)),
+                format!("leave {:?}", node(2)),
+            ]
+        );
+        assert!(backend.links.calls.lock().unwrap().is_empty());
     }
 
     /// Links are told apart by role and bridge, and named by the verified hints; an unnamed NAP

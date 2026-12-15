@@ -69,7 +69,9 @@ pub use client_leave::{
     ClientLeaveBackend, SystemClientLeave, disconnect_host_clients, leave_client_observed,
     leave_observed, remove_owned_network_state,
 };
-pub use client_link::{ClientReconnector, health_for_client_link};
+pub use client_link::{
+    ClientReconnector, MoveInputs, PARK_LIMIT, ReconnectorMoves, health_for_client_link,
+};
 pub use client_reconcile::{
     ClientHost, ClientReconcileOutcome, ClientRuntime, ObservedClient, reconcile_client_once,
     single_approved_host,
@@ -143,7 +145,7 @@ pub use state_publisher::{
     StatePublisherWorker, spawn_state_publisher,
 };
 pub use topology_actuator::{
-    LocalNapBackend, LocalNapObservation, MemberActing, MemberHosting, MemberHub,
+    ClientMoves, LocalNapBackend, LocalNapObservation, MemberActing, MemberHosting, MemberHub,
     OperationsMemberHosting, RadioDirectory, RadioNapBackend, SegmentInputs, SegmentSource,
     TOPOLOGY_ACT_ENV, TopologyActuator, acting_requested, execute_local_steps,
 };

@@ -49,7 +49,13 @@ enum Phase {
     Reconnect,
     /// The session for this network is already up (a fresh join): only watch it.
     Watch(NetworkId),
+    /// The link was dropped to move to another hub (T6d3c3b): wait for the move, at most
+    /// [`PARK_LIMIT`], then reconnect to wherever the client is meant to be.
+    Park,
 }
+
+/// How long a client waits without a link for its move to name the next hub (T6d3c3b).
+pub const PARK_LIMIT: Duration = Duration::from_secs(60);
 
 /// The health a published client-link state implies. `None` (not a client) adds nothing.
 pub fn health_for_client_link(state: Option<&ClientLinkState>) -> HealthLevel {
@@ -68,6 +74,8 @@ type Observer = Arc<dyn Fn(Option<&ClientLinkState>) + Send + Sync>;
 
 /// How often a client whose reconnect stopped for want of a powered adapter looks for one again.
 const ADAPTER_POLL: Duration = Duration::from_secs(2);
+/// How often a move checks whether its session is up.
+const MOVE_POLL: Duration = Duration::from_millis(20);
 /// Sleep in slices this short so a cancel (leave, retry) is not held up by a long wait.
 const WAIT_SLICE: Duration = Duration::from_millis(100);
 
@@ -116,6 +124,10 @@ pub struct ClientReconnector {
     inner: Mutex<Inner>,
     /// The member hub this client's plan attaches it to, for one network (T6d3c3). Memory only.
     target: Mutex<Option<(NetworkId, ClientTarget)>>,
+    /// The link was dropped for a move and the next hub is not named yet (T6d3c3b).
+    parked: AtomicBool,
+    /// How long a park lasts, in milliseconds: [`PARK_LIMIT`] outside tests.
+    park_limit_ms: std::sync::atomic::AtomicU64,
 }
 
 /// Where one reconnect goes.
@@ -183,7 +195,76 @@ impl ClientReconnector {
             observer: Mutex::new(None),
             inner: Mutex::new(Inner::default()),
             target: Mutex::new(None),
+            parked: AtomicBool::new(false),
+            park_limit_ms: std::sync::atomic::AtomicU64::new(PARK_LIMIT.as_millis() as u64),
         })
+    }
+
+    /// Drop the link to move to another hub (T6d3c3b): the session stops and the link goes,
+    /// and nothing reconnects until `retarget` names the next hub or [`PARK_LIMIT`] passes,
+    /// after which the client reconnects to the network's first host.
+    pub fn park(self: &Arc<Self>, network: NetworkId) -> Result<(), CoreError> {
+        if !self.is_client()? {
+            return Err(CoreError::new(
+                ErrorKind::InvalidState,
+                "this node is not a joined client, so it has no hub to leave",
+            ));
+        }
+        if let Ok(mut slot) = self.target.lock() {
+            *slot = None;
+        }
+        self.parked.store(true, Ordering::SeqCst);
+        self.stop_run();
+        let _ = self.supervisors.stop(network);
+        let released = futures_lite::future::block_on(self.runtime.release_link(network));
+        if released.is_err() {
+            // The link may still be up: reconnect where it was rather than wait without one.
+            self.parked.store(false, Ordering::SeqCst);
+            self.begin(Phase::Reconnect)?;
+            return released;
+        }
+        self.begin(Phase::Park)
+    }
+
+    /// The network's first host: the one member this client approved itself.
+    pub fn first_host(&self, network: NetworkId) -> Result<blueroute_core::NodeId, CoreError> {
+        let registry = self.memberships.load()?;
+        let membership = registry.network(&network).ok_or_else(|| {
+            CoreError::new(ErrorKind::InvalidState, "this node is not in that network")
+        })?;
+        Ok(single_approved_host(membership, &self.pins.load()?)?.node)
+    }
+
+    /// Wait until a session to `target` (`None`: the first host) is established, at most
+    /// `limit`. Fails at once when the target was forgotten after a failed move.
+    fn wait_established(
+        &self,
+        network: NetworkId,
+        target: &Option<ClientTarget>,
+        limit: Duration,
+    ) -> Result<(), CoreError> {
+        let deadline = std::time::Instant::now() + limit;
+        loop {
+            let held = self.target_for(network);
+            if &held != target {
+                return Err(CoreError::new(
+                    ErrorKind::PanFailure,
+                    "the move to the hub failed; the client went back to the network's first host",
+                ));
+            }
+            if self.state() == Some(ClientLinkState::Established)
+                && !self.parked.load(Ordering::SeqCst)
+            {
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(CoreError::new(
+                    ErrorKind::PanFailure,
+                    "the move to the hub did not finish in time",
+                ));
+            }
+            thread::sleep(MOVE_POLL);
+        }
     }
 
     /// Move this client to `target`'s member hub, or back to the network's first host with
@@ -205,11 +286,12 @@ impl ClientReconnector {
         {
             let mut slot = self.target.lock().map_err(|_| lock_error())?;
             let wanted = target.map(|target| (network, target));
-            if *slot == wanted {
+            if *slot == wanted && !self.parked.load(Ordering::SeqCst) {
                 return Ok(());
             }
             *slot = wanted;
         }
+        self.parked.store(false, Ordering::SeqCst);
         self.stop_run();
         let _ = self.supervisors.stop(network);
         let released = futures_lite::future::block_on(self.runtime.release_link(network));
@@ -324,6 +406,7 @@ impl ClientReconnector {
         if let Ok(mut slot) = self.target.lock() {
             *slot = None;
         }
+        self.parked.store(false, Ordering::SeqCst);
         let notify = {
             let Ok(mut inner) = self.inner.lock() else {
                 return;
@@ -351,6 +434,7 @@ impl ClientReconnector {
         if let Ok(mut slot) = self.target.lock() {
             *slot = None;
         }
+        self.parked.store(false, Ordering::SeqCst);
         if let Ok(mut inner) = self.inner.lock() {
             inner.generation += 1;
             if let Some(run) = &inner.run {
@@ -436,6 +520,10 @@ impl ClientReconnector {
             inner.state = Some(match phase {
                 Phase::Reconnect => ClientLinkState::Connecting { attempt: 1 },
                 Phase::Watch(_) => ClientLinkState::Established,
+                Phase::Park => ClientLinkState::Waiting {
+                    attempt: 0,
+                    retry_in_seconds: PARK_LIMIT.as_secs(),
+                },
             });
             (inner.generation, stop, done)
         };
@@ -490,6 +578,13 @@ impl ClientReconnector {
                     Reconnected::Over => return,
                 },
                 Phase::Watch(network) => network,
+                Phase::Park => {
+                    if !self.wait_parked(generation, stop) {
+                        return;
+                    }
+                    phase = Phase::Reconnect;
+                    continue;
+                }
             };
             match self.watch(generation, stop, network) {
                 Some(reason) => {
@@ -536,6 +631,25 @@ impl ClientReconnector {
             }
             thread::sleep(self.watch_interval);
         }
+    }
+
+    /// Wait out a park. `false` when this run was cancelled or superseded first, as a move
+    /// to the next hub does.
+    fn wait_parked(&self, generation: u64, stop: &AtomicBool) -> bool {
+        let limit = Duration::from_millis(self.park_limit_ms.load(Ordering::SeqCst));
+        let deadline = std::time::Instant::now() + limit;
+        loop {
+            if stop.load(Ordering::SeqCst) || !self.is_current(generation) {
+                return false;
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            thread::sleep(WAIT_SLICE.min(deadline - now));
+        }
+        self.parked.store(false, Ordering::SeqCst);
+        !stop.load(Ordering::SeqCst) && self.is_current(generation)
     }
 
     /// Wait until a powered adapter is available. `false` when this run was cancelled or
@@ -780,6 +894,82 @@ impl ClientReconnector {
         if let Some(handle) = self.take_run_thread() {
             handle.join().unwrap();
         }
+    }
+}
+
+/// What a member client's moves need besides the reconnector (T6d3c3b).
+pub struct MoveInputs {
+    pub network: NetworkId,
+    pub pool: Ipv4AddressPool,
+    /// Each hub's segment, from its own verified record.
+    pub hub_segments:
+        Box<dyn Fn() -> std::collections::BTreeMap<blueroute_core::NodeId, IpPrefix> + Send>,
+    /// The key this node expects of a member: a direct pin or a vouch.
+    pub pin_for: Box<
+        dyn Fn(blueroute_core::NodeId) -> Result<crate::PinnedControlTlsPeer, CoreError> + Send,
+    >,
+    /// How long a join may take before the step fails.
+    pub limit: Duration,
+}
+
+/// [`crate::topology_actuator::ClientMoves`] through the reconnector (T6d3c3b, decision (a)).
+/// Leaving parks the client; joining the network's first host clears any target, and joining
+/// a member hub sets the target `client_target` computes from the adopted plan. A join returns
+/// once the session is up.
+pub struct ReconnectorMoves {
+    reconnector: Arc<ClientReconnector>,
+    inputs: MoveInputs,
+}
+
+impl ReconnectorMoves {
+    pub fn new(reconnector: Arc<ClientReconnector>, inputs: MoveInputs) -> Self {
+        Self {
+            reconnector,
+            inputs,
+        }
+    }
+}
+
+impl crate::topology_actuator::ClientMoves for ReconnectorMoves {
+    fn leave(&mut self, _hub: blueroute_core::NodeId) -> Result<(), CoreError> {
+        self.reconnector.park(self.inputs.network)
+    }
+
+    fn join(
+        &mut self,
+        hub: blueroute_core::NodeId,
+        plan: &blueroute_core::NapSelection,
+        radios: &std::collections::BTreeMap<blueroute_core::NodeId, [u8; 6]>,
+    ) -> Result<(), CoreError> {
+        let network = self.inputs.network;
+        let target = if hub == self.reconnector.first_host(network)? {
+            None
+        } else {
+            let hub_segments = (self.inputs.hub_segments)();
+            let pin_for = &self.inputs.pin_for;
+            let target = crate::client_target(
+                &crate::TargetInputs {
+                    network,
+                    pool: self.inputs.pool,
+                    node: self.reconnector.runtime.local_node(),
+                    adopted: plan,
+                    hub_segments: &hub_segments,
+                    radios,
+                },
+                pin_for,
+            )?
+            .filter(|target| target.hub == hub)
+            .ok_or_else(|| {
+                CoreError::new(
+                    ErrorKind::InvalidState,
+                    "the adopted plan does not attach this node to that hub",
+                )
+            })?;
+            Some(target)
+        };
+        self.reconnector.retarget(network, target.clone())?;
+        self.reconnector
+            .wait_established(network, &target, self.inputs.limit)
     }
 }
 
@@ -1749,5 +1939,113 @@ mod tests {
                 .is_err()
         );
         assert!(host.reconnector.target_for(net()).is_none());
+    }
+
+    fn moves(fx: &Fixture) -> ReconnectorMoves {
+        let key = SpkiSha256::from_verified_certificate_digest([0x91; 32]).unwrap();
+        ReconnectorMoves::new(
+            fx.reconnector.clone(),
+            MoveInputs {
+                network: net(),
+                pool: Ipv4AddressPool::default(),
+                hub_segments: Box::new(|| [(hub_node(), hub_segment())].into()),
+                pin_for: Box::new(move |node| {
+                    crate::PinnedControlTlsPeer::new(net(), node, key)
+                        .map_err(|_| CoreError::new(ErrorKind::AuthenticationFailed, "no pin"))
+                }),
+                limit: Duration::from_secs(5),
+            },
+        )
+    }
+
+    /// The adopted plan: this client in `hub`'s star.
+    fn plan_under(hub: NodeId) -> blueroute_core::NapSelection {
+        blueroute_core::NapSelection {
+            stars: vec![blueroute_core::NapAssignment {
+                hub,
+                clients: vec![NodeId::from_bytes([0x71; 16])],
+            }],
+            unserved: Default::default(),
+        }
+    }
+
+    fn radios() -> std::collections::BTreeMap<NodeId, [u8; 6]> {
+        [(hub_node(), [2, 0, 0, 0, 0, 9])].into()
+    }
+
+    /// T6d3c3b: leaving parks the client with no link and no reconnect; joining a member hub
+    /// moves it there and returns once the session is up; leaving that hub and joining the
+    /// first host brings it back.
+    #[test]
+    fn leave_parks_and_join_moves_between_the_first_host_and_a_member_hub() {
+        use crate::topology_actuator::ClientMoves;
+        let fx = live_fixture(Vec::new(), 3);
+        *fx.runtime.radio.lock().unwrap() = Some(hub_device());
+        assert!(fx.reconnector.start().unwrap());
+        until(|| fx.reconnector.state() == Some(ClientLinkState::Established));
+        let mut moves = moves(&fx);
+
+        moves.leave(host_node()).unwrap();
+        assert!(matches!(
+            fx.reconnector.state(),
+            Some(ClientLinkState::Waiting { attempt: 0, .. })
+        ));
+        assert_eq!(fx.runtime.releases.load(Ordering::SeqCst), 1);
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(fx.runtime.supervisor_starts.load(Ordering::SeqCst), 1);
+
+        moves
+            .join(hub_node(), &plan_under(hub_node()), &radios())
+            .unwrap();
+        assert_eq!(fx.reconnector.state(), Some(ClientLinkState::Established));
+        assert_eq!(last_start(&fx), Some((hub_node(), Some(hub_segment()))));
+
+        moves.leave(hub_node()).unwrap();
+        moves
+            .join(host_node(), &plan_under(host_node()), &radios())
+            .unwrap();
+        assert_eq!(last_start(&fx), Some((host_node(), None)));
+        assert!(fx.reconnector.target_for(net()).is_none());
+        fx.reconnector.cleared();
+    }
+
+    /// T6d3c3b: a park that no join ends reconnects to the first host after its limit.
+    #[test]
+    fn a_park_no_join_ends_reconnects_to_the_first_host() {
+        use crate::topology_actuator::ClientMoves;
+        let fx = live_fixture(Vec::new(), 3);
+        fx.reconnector.park_limit_ms.store(30, Ordering::SeqCst);
+        assert!(fx.reconnector.start().unwrap());
+        until(|| fx.runtime.supervisor_starts.load(Ordering::SeqCst) == 1);
+        moves(&fx).leave(host_node()).unwrap();
+        until(|| fx.runtime.supervisor_starts.load(Ordering::SeqCst) == 2);
+        assert_eq!(last_start(&fx), Some((host_node(), None)));
+        until(|| fx.reconnector.state() == Some(ClientLinkState::Established));
+        fx.reconnector.cleared();
+    }
+
+    /// T6d3c3b: a join to a hub the adopted plan does not assign changes nothing; a join whose
+    /// move fails reports the failure, with the client back on the first host.
+    #[test]
+    fn a_join_off_the_plan_or_one_that_fails_is_reported() {
+        use crate::topology_actuator::ClientMoves;
+        let fx = live_fixture(Vec::new(), 3);
+        assert!(fx.reconnector.start().unwrap());
+        until(|| fx.reconnector.state() == Some(ClientLinkState::Established));
+        let mut moves = moves(&fx);
+        let refused = moves
+            .join(hub_node(), &plan_under(host_node()), &radios())
+            .unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::InvalidState);
+        assert_eq!(fx.runtime.releases.load(Ordering::SeqCst), 0);
+
+        // No device for the hub's radio: the move falls back.
+        let failed = moves
+            .join(hub_node(), &plan_under(hub_node()), &radios())
+            .unwrap_err();
+        assert_eq!(failed.kind(), ErrorKind::PanFailure);
+        until(|| fx.runtime.supervisor_starts.load(Ordering::SeqCst) == 2);
+        assert_eq!(last_start(&fx), Some((host_node(), None)));
+        fx.reconnector.cleared();
     }
 }

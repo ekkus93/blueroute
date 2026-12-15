@@ -2672,6 +2672,31 @@ Re-targeting is runtime only, like a member hub's role: after a restart the clie
   - The member actuator runs on its own thread, because a move ends the session whose loop ticks it today.
   - Its client-side `attach` and `detach` go through `retarget`, waiting with a bound for the observed link.
 
+**T6d3c3b1, the actuator's moves through the reconnector (software, 2026-12-15, not wired):**
+- `ClientMoves` (leave, join).
+  - `RadioNapBackend::with_client_moves` sends `attach` and `detach` through it instead of the radio.
+  - The actuator gives the backend its adopted plan before any step (`LocalNapBackend::adopted`). A join needs that plan and sees only unambiguous radio hints.
+- `ReconnectorMoves`:
+  - leave parks the reconnector (`ClientReconnector::park`);
+  - join to the first host (`first_host`) clears the target, and join to a member hub sets the `client_target` of the adopted plan;
+  - a join returns once the session is up, within `MoveInputs::limit`, and fails at once when the move fell back.
+- A park drops the link and reconnects nothing until `retarget`, or until `PARK_LIMIT` (60 s) passes, which reconnects to the first host. If the link cannot be dropped, the client reconnects where it was.
+- Tests:
+  - leave, then join a member hub and back;
+  - a park that no join ends;
+  - a join off the plan, and one that fails;
+  - the backend's delegation.
+- Sabotage checked, each failing the tests:
+  - a parked client not moved by a same-target join;
+  - no link drop on park;
+  - a park that never ends;
+  - no first-host case;
+  - a join that does not wait;
+  - attach linking the radio itself.
+- Next: T6d3c3b2.
+  - The member actuator on its own thread, with `ReconnectorMoves` built in `main` from the reconnector, the exchange and `control_pin_for`.
+  - The outbound session loop stops ticking it.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation
