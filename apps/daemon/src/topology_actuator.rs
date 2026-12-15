@@ -621,6 +621,8 @@ pub struct MemberActing {
     pub reconnector: std::sync::OnceLock<std::sync::Arc<crate::ClientReconnector>>,
     /// The keys this node expects of members: a direct pin or a vouch.
     pub trust: std::sync::OnceLock<std::sync::Arc<crate::DurablePeerTrustOperations>>,
+    /// The peer board the control worker admits sessions through (T6d3d).
+    pub peers: crate::AuthenticatedControlPeers,
 }
 
 /// How long one move between hubs may take before its step fails (T6d3c3b2).
@@ -652,6 +654,7 @@ pub fn spawn_member_acting(
                     ),
                     None => slot = None,
                 }
+                publish_member_scope(&acting.peers, &slot);
             }
         })
         .map_err(|error| {
@@ -667,6 +670,21 @@ pub fn spawn_member_acting(
 pub struct MemberActuator {
     network: blueroute_core::NetworkId,
     inner: TopologyActuator<RadioNapBackend<blueroute_linux::LinuxRadioLinks>>,
+    /// The clients its plan lets this member hub's NAP admit, restricted from the first tick.
+    scope: blueroute_core::NapPlanScope,
+}
+
+/// Publish the member actuator's allow-list on the peer board, or clear it with no actuator
+/// (P9-004 T6d3d for member hubs). The control worker admits a member hub's sessions through
+/// it, as it admits the first host's through the host actuator's.
+pub fn publish_member_scope(
+    peers: &crate::AuthenticatedControlPeers,
+    slot: &Option<MemberActuator>,
+) {
+    peers.publish_member_plan_scope(
+        slot.as_ref()
+            .map(|member| (member.network, member.scope.clone())),
+    );
 }
 
 /// How often a member's actuator ticks: often enough for the operator's timers, rarely enough
@@ -794,15 +812,27 @@ pub fn tick_member_actuator(
                         limit: MOVE_LIMIT,
                     },
                 );
-                Ok(TopologyActuator::new(
-                    operator,
-                    RadioNapBackend::new(links, directory)
-                        .with_member_hub(hub)
-                        .with_client_moves(Box::new(moves)),
+                // T6d3d: the control worker admits this member hub's sessions through it.
+                let scope = blueroute_core::NapPlanScope::default();
+                Ok((
+                    TopologyActuator::new(
+                        operator,
+                        RadioNapBackend::new(links, directory)
+                            .with_member_hub(hub)
+                            .with_client_moves(Box::new(moves))
+                            .with_plan_scope(scope.clone()),
+                    ),
+                    scope,
                 ))
             });
         match built {
-            Ok(inner) => *slot = Some(MemberActuator { network, inner }),
+            Ok((inner, scope)) => {
+                *slot = Some(MemberActuator {
+                    network,
+                    inner,
+                    scope,
+                })
+            }
             Err(error) => {
                 *slot = None;
                 report("build", &error);
@@ -1891,6 +1921,7 @@ mod tests {
             node: node(5),
             reconnector: std::sync::OnceLock::new(),
             trust: std::sync::OnceLock::new(),
+            peers: crate::AuthenticatedControlPeers::default(),
         };
         let mut slot = None;
         let ops = std::sync::Arc::new(MemberOps::default());

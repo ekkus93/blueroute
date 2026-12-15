@@ -211,6 +211,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             node: local_node,
             reconnector: std::sync::OnceLock::new(),
             trust: std::sync::OnceLock::new(),
+            peers: control_peers.clone(),
         })
     });
     let peer_trust_operations = Arc::new(configure_vouched_admission(

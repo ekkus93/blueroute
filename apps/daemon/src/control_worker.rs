@@ -92,6 +92,9 @@ struct PeerBoard {
     /// for (P9-004 T6d3d). Published by the worker only with acting on; `None` restricts
     /// nothing.
     plan_scope: Option<(NetworkId, blueroute_core::NapPlanScope)>,
+    /// The same for a member hub's actuator, published by its own thread. Admission requires
+    /// every published allow-list to admit the client.
+    member_plan_scope: Option<(NetworkId, blueroute_core::NapPlanScope)>,
     /// Tests only: the per-session `NetworkClosed` write budget, to force the real write to fail.
     #[cfg(test)]
     write_budget_for_tests: Option<Duration>,
@@ -246,24 +249,38 @@ impl AuthenticatedControlPeers {
         }
     }
 
-    /// Whether the published allow-list lets `client` hold a session for `network`. An
+    /// Publish a member hub actuator's allow-list, or `None` (T6d3d).
+    pub(crate) fn publish_member_plan_scope(
+        &self,
+        scope: Option<(NetworkId, blueroute_core::NapPlanScope)>,
+    ) {
+        if let Ok(mut board) = self.0.lock() {
+            board.member_plan_scope = scope;
+        }
+    }
+
+    /// Whether every published allow-list lets `client` hold a session for `network`. An
     /// unreadable board refuses.
     pub(crate) fn plan_admits(
         &self,
         network: NetworkId,
         client: NodeId,
     ) -> Result<(), &'static str> {
-        let scope = self
-            .0
-            .lock()
-            .map_err(|_| "the control peer board is unreadable")?
-            .plan_scope
-            .clone();
-        crate::topology_actuator::plan_admits(
-            scope.as_ref().map(|(built_for, scope)| (*built_for, scope)),
-            network,
-            client,
-        )
+        let scopes = {
+            let board = self
+                .0
+                .lock()
+                .map_err(|_| "the control peer board is unreadable")?;
+            [board.plan_scope.clone(), board.member_plan_scope.clone()]
+        };
+        for scope in &scopes {
+            crate::topology_actuator::plan_admits(
+                scope.as_ref().map(|(built_for, scope)| (*built_for, scope)),
+                network,
+                client,
+            )?;
+        }
+        Ok(())
     }
 
     pub(crate) fn admission_closed(&self, network: NetworkId) -> bool {
@@ -4146,6 +4163,13 @@ mod tests {
     /// and a client the plan assigns later is admitted then.
     #[test]
     fn running_worker_admits_only_the_clients_the_published_plan_assigns() {
+        // The first host's actuator and a member hub's publish into separate slots.
+        for member_hub in [false, true] {
+            worker_admits_only_the_published_plan(member_hub);
+        }
+    }
+
+    fn worker_admits_only_the_published_plan(member_hub: bool) {
         use crate::{PeerPinStore, PeerTrustOperations, PinnedControlTlsPeer};
         use blueroute_core::{CapabilitySource, NodeId};
 
@@ -4204,7 +4228,11 @@ mod tests {
         scope
             .restrict(std::collections::BTreeSet::from([first.node()]))
             .unwrap();
-        board.publish_plan_scope(Some((network, scope.clone())));
+        if member_hub {
+            board.publish_member_plan_scope(Some((network, scope.clone())));
+        } else {
+            board.publish_plan_scope(Some((network, scope.clone())));
+        }
         let worker = spawn_daemon_control_worker_with_peers(
             NetworkMembershipStore::new(host_path),
             operations.clone(),
@@ -4387,5 +4415,35 @@ mod tests {
         assert!(setup.facts.direct_neighbors.is_empty());
         assert_eq!(setup.facts.segment, None);
         assert_eq!(setup.active_deadline.stage(), ConnectionStage::Active);
+    }
+
+    /// P9-004 T6d3d: admission needs every published allow-list to admit the client, the first
+    /// host's and a member hub's alike; one for another network, or none, restricts nothing.
+    #[test]
+    fn the_board_admits_only_what_every_published_plan_admits() {
+        use std::collections::BTreeSet;
+        let network = NetworkId::from_bytes([7; 16]);
+        let other = NetworkId::from_bytes([8; 16]);
+        let (a, b) = (NodeId::from_bytes([1; 16]), NodeId::from_bytes([2; 16]));
+        let board = AuthenticatedControlPeers::default();
+        assert_eq!(board.plan_admits(network, a), Ok(()));
+        let host = blueroute_core::NapPlanScope::default();
+        host.restrict(BTreeSet::from([a, b])).unwrap();
+        let member = blueroute_core::NapPlanScope::default();
+        member.restrict(BTreeSet::from([a])).unwrap();
+        board.publish_plan_scope(Some((network, host)));
+        board.publish_member_plan_scope(Some((network, member.clone())));
+        assert_eq!(board.plan_admits(network, a), Ok(()));
+        assert!(board.plan_admits(network, b).is_err());
+        board.publish_member_plan_scope(Some((other, member)));
+        assert_eq!(board.plan_admits(network, b), Ok(()));
+        // A member actuator that is gone clears its slot.
+        crate::topology_actuator::publish_member_scope(&board, &None);
+        assert_eq!(board.plan_admits(network, b), Ok(()));
+        board.publish_plan_scope(None);
+        assert_eq!(
+            board.plan_admits(network, NodeId::from_bytes([3; 16])),
+            Ok(())
+        );
     }
 }
