@@ -19,7 +19,7 @@ use crate::{
     SegmentId, SegmentIpv4Allocator, normalized_ipv4_prefix,
 };
 
-fn overlap(a: IpPrefix, b: IpPrefix) -> bool {
+pub(crate) fn overlap(a: IpPrefix, b: IpPrefix) -> bool {
     crate::ensure_ipv4_segment_available(a, [b]).is_err()
 }
 

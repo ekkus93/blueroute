@@ -2510,6 +2510,20 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
 5. T6d3d, the NAP admission ledger.
 6. T7.
 
+**T7 split (2026-12-15):** routes are never sent between nodes (design D9, P8-005): every node computes its own from the verified records. So the stages are:
+1. T7a, the pure planner: which remote segments this node routes to, through which router, and whether it must forward.
+2. T7b, the Linux side: bind each route to a prefix, next-hop address and interface, and apply and withdraw it on BlueRoute-owned profiles only.
+3. T7c, daemon wiring behind the acting switch: reconcile routes and the forwarding lease on each tick, and remove both on leave, on loss of approval and when acting is off.
+4. T7d, a test against real kernel routing where CI allows (network namespaces), then hardware. Two hubs and a routed client need a third NAP-capable machine.
+
+**T7a, the route planner (software, 2026-12-15, pure):** `blueroute_core::plan_segment_routes` and `segment_forwarding`.
+- A node routes each segment it can reach but is not on to a router on one of its own segments.
+- A member carries traffic between segments only with both a router approval and its own routing claim. Links count only when both ends report them.
+- A segment whose prefix overlaps another segment's is neither routed to nor through.
+- Only an approved, routing member on two or more segments forwards.
+- Tests: two stars, a three-star chain, two routers under one hub, a missing approval, a missing claim, overlapping prefixes, an unconfirmed link and a lone star. Sabotage checked: ignoring the approval, keeping overlapping segments and naming the far router as the next hop each fail the tests.
+- Nothing calls it yet.
+
 **T6e1, per-hub addressing (software, 2026-12-14, pure):** `blueroute_core::hub_addressing` (design D8).
 - `choose_hub_segment` gives a hub other than the bootstrap host the allocator's deterministic choice for its `segment_id`. It avoids the bootstrap segment, other hubs' announced segments and the host's own routes.
 - `hub_must_yield` settles overlapping announcements the same way on every node:

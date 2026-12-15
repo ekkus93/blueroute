@@ -20,6 +20,7 @@ mod route_reconciliation;
 mod route_recovery;
 mod secret;
 mod segment_allocator;
+mod segment_routes;
 mod topology;
 mod topology_connect;
 mod topology_executor;
@@ -67,6 +68,7 @@ pub use route_reconciliation::{RouteReconciliationPlan, plan_route_reconciliatio
 pub use route_recovery::reconcile_observed_topology_routes;
 pub use secret::Secret;
 pub use segment_allocator::{MAX_PREFIX_PROBES, MAX_RESERVED_PAN_SEGMENTS, SegmentIpv4Allocator};
+pub use segment_routes::{SegmentRoute, plan_segment_routes, segment_forwarding};
 pub use topology::{LinkHealth, LinkState, PanLink, PanSegment, Reachability, TopologyGraph};
 pub use topology_connect::{
     ConnectedNapPlan, LocalNapDiff, LocalNapPart, LocalNapStep, connect_nap_stars, diff_local_nap,
