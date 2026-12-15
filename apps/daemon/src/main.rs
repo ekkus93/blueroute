@@ -208,6 +208,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
             operations: std::sync::OnceLock::new(),
             exchange: control_peers.topology_shared(),
             pool: config.ipv4_address_pool,
+            node: local_node,
+            reconnector: std::sync::OnceLock::new(),
+            trust: std::sync::OnceLock::new(),
         })
     });
     let peer_trust_operations = Arc::new(configure_vouched_admission(
@@ -237,7 +240,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 registry: Arc::new(Mutex::new(ControlSessionRegistry::new())),
                 capabilities: capabilities.clone(),
                 peers: control_peers.clone(),
-                acting: member_acting.clone(),
             },
         )?
         .with_client_records(client_records.clone())
@@ -282,6 +284,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let worker_network_operations: Arc<dyn NetworkOperations> = network_operations.clone();
     if let Some(acting) = &member_acting {
         let _ = acting.operations.set(worker_network_operations.clone());
+        let _ = acting.trust.set(peer_trust_operations.clone());
+        // T6d3c3b2: a member acts only through the client link's owner, on its own thread.
+        if let Some(reconnector) = &client_reconnector {
+            let _ = acting.reconnector.set(reconnector.clone());
+            blueroute_daemon::spawn_member_acting(acting.clone())?;
+        }
     }
     let host_check: Arc<dyn NetworkOperations> = network_operations.clone();
     let worker_peer_trust = peer_trust_operations.clone();

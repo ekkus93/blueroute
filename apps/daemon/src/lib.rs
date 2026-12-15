@@ -145,9 +145,10 @@ pub use state_publisher::{
     StatePublisherWorker, spawn_state_publisher,
 };
 pub use topology_actuator::{
-    ClientMoves, LocalNapBackend, LocalNapObservation, MemberActing, MemberHosting, MemberHub,
-    OperationsMemberHosting, RadioDirectory, RadioNapBackend, SegmentInputs, SegmentSource,
-    TOPOLOGY_ACT_ENV, TopologyActuator, acting_requested, execute_local_steps,
+    ClientMoves, LocalNapBackend, LocalNapObservation, MOVE_LIMIT, MemberActing, MemberHosting,
+    MemberHub, OperationsMemberHosting, RadioDirectory, RadioNapBackend, SegmentInputs,
+    SegmentSource, TOPOLOGY_ACT_ENV, TopologyActuator, acting_requested, execute_local_steps,
+    spawn_member_acting,
 };
 pub use topology_exchange::{TopologyExchange, sending_requested as topology_records_requested};
 use zbus::fdo;

@@ -530,8 +530,6 @@ pub fn run_registered_panu_supervision_until_stopped(
     let admitted = last_heartbeat;
     let mut backends = None;
     let mut records_offered_at = None;
-    let mut member_actuator = None;
-    let mut member_ticked_at: Option<Instant> = None;
     run_bounded_supervision_until_stopped(
         session,
         stop,
@@ -617,7 +615,7 @@ pub fn run_registered_panu_supervision_until_stopped(
                     topology.identity,
                 );
             }
-            let offered = crate::topology_exchange::offer_records_if_due(
+            crate::topology_exchange::offer_records_if_due(
                 topology.exchange,
                 session,
                 &mut records_offered_at,
@@ -629,22 +627,7 @@ pub fn run_registered_panu_supervision_until_stopped(
                     "authenticated outbound PANU topology record failed",
                     error.to_string(),
                 )
-            });
-            // T6e2c3c: with both switches on, this member acts on its own adopted plan.
-            if let Some(acting) = topology.acting
-                && member_ticked_at
-                    .is_none_or(|at| at.elapsed() >= crate::topology_actuator::MEMBER_TICK_INTERVAL)
-            {
-                member_ticked_at = Some(Instant::now());
-                crate::topology_actuator::tick_member_actuator(
-                    &mut member_actuator,
-                    acting,
-                    session.network(),
-                    topology.identity.node(),
-                    now_ms,
-                );
-            }
-            offered
+            })
         },
         RegisteredControlSession::cancel,
     )
@@ -656,8 +639,6 @@ pub struct JoinerTopology<'a> {
     pub exchange: &'a crate::topology_exchange::TopologyExchange,
     pub identity: &'a LocalControlTlsIdentity,
     pub capabilities: &'a blueroute_core::NodeCapabilities,
-    /// Set only with both switches on in an `experimental-join` build (T6e2c3c).
-    pub acting: Option<&'a crate::topology_actuator::MemberActing>,
 }
 
 /// Classify a failed TLS/Hello/registry setup. Running out of time, or a transport error, is the

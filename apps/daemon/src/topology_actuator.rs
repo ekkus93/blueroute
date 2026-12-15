@@ -559,12 +559,58 @@ pub fn tick_host_actuator(
 }
 
 /// What a joined member needs to act on its plan (T6e2c3c): set only in an `experimental-join`
-/// build with both switches on. The network operations arrive after startup builds them;
-/// until then the member does not act.
+/// build with both switches on. The network operations, reconnector and trust arrive after
+/// startup builds them; until all three are set the member does not act.
 pub struct MemberActing {
     pub operations: std::sync::OnceLock<std::sync::Arc<dyn crate::NetworkOperations>>,
     pub exchange: std::sync::Arc<crate::topology_exchange::TopologyExchange>,
     pub pool: blueroute_core::Ipv4AddressPool,
+    /// This node.
+    pub node: NodeId,
+    /// The client link's owner, which carries out every move between hubs (T6d3c3b).
+    pub reconnector: std::sync::OnceLock<std::sync::Arc<crate::ClientReconnector>>,
+    /// The keys this node expects of members: a direct pin or a vouch.
+    pub trust: std::sync::OnceLock<std::sync::Arc<crate::DurablePeerTrustOperations>>,
+}
+
+/// How long one move between hubs may take before its step fails (T6d3c3b2).
+pub const MOVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Run a joined member's actuator on its own thread (T6d3c3b2): a move ends the control
+/// session, so the actuator cannot tick inside it. Every [`MEMBER_TICK_INTERVAL`] it acts for
+/// the network this node is a joined client of, and for nothing while it is not one.
+pub fn spawn_member_acting(
+    acting: std::sync::Arc<MemberActing>,
+) -> Result<std::thread::JoinHandle<()>, CoreError> {
+    std::thread::Builder::new()
+        .name("blueroute-member-actuator".to_owned())
+        .spawn(move || {
+            let mut slot = None;
+            loop {
+                std::thread::sleep(MEMBER_TICK_INTERVAL);
+                let network = acting
+                    .reconnector
+                    .get()
+                    .and_then(|reconnector| reconnector.joined_network());
+                match network {
+                    Some(network) => tick_member_actuator(
+                        &mut slot,
+                        &acting,
+                        network,
+                        acting.node,
+                        crate::unix_time_ms(),
+                    ),
+                    None => slot = None,
+                }
+            }
+        })
+        .map_err(|error| {
+            CoreError::with_diagnostic(
+                ErrorKind::Internal,
+                "failed to start the member actuator",
+                error.to_string(),
+            )
+        })
 }
 
 /// A member's actuator, for the network it was built for.
@@ -630,7 +676,11 @@ pub fn tick_member_actuator(
             })
         );
     };
-    let Some(operations) = acting.operations.get() else {
+    let (Some(operations), Some(reconnector), Some(trust)) = (
+        acting.operations.get(),
+        acting.reconnector.get(),
+        acting.trust.get(),
+    ) else {
         return;
     };
     let hubs = acting.exchange.hub_segments(now_ms);
@@ -679,9 +729,26 @@ pub fn tick_member_actuator(
                     segments,
                 );
                 let operator = LocalNapOperator::new(node, ACTING_POLICY, now_ms)?;
+                // T6d3c3b: every move between hubs goes through the client link's owner.
+                let segments_source = acting.exchange.clone();
+                let trust = trust.clone();
+                let moves = crate::ReconnectorMoves::new(
+                    reconnector.clone(),
+                    crate::MoveInputs {
+                        network,
+                        pool: acting.pool,
+                        hub_segments: Box::new(move || {
+                            segments_source.hub_segments(crate::unix_time_ms())
+                        }),
+                        pin_for: Box::new(move |member| trust.control_pin_for(network, member)),
+                        limit: MOVE_LIMIT,
+                    },
+                );
                 Ok(TopologyActuator::new(
                     operator,
-                    RadioNapBackend::new(links, directory).with_member_hub(hub),
+                    RadioNapBackend::new(links, directory)
+                        .with_member_hub(hub)
+                        .with_client_moves(Box::new(moves)),
                 ))
             });
         match built {
@@ -1708,26 +1775,101 @@ mod tests {
         assert_eq!(*ops.hosted.lock().unwrap(), None);
     }
 
-    /// Until startup hands over the network operations a member does not act; without a radio
-    /// its actuator is not built, and it asks again on the next tick.
+    /// A client runtime that is never asked to do anything here.
+    struct IdleRuntime;
+
+    impl crate::ClientRuntime for IdleRuntime {
+        fn local_node(&self) -> NodeId {
+            node(5)
+        }
+        fn observe(
+            &self,
+            _network: blueroute_core::NetworkId,
+            _hint: Option<blueroute_linux::PeerHandle>,
+        ) -> blueroute_linux::BackendFuture<'_, crate::ObservedClient> {
+            Box::pin(async { Err(CoreError::new(ErrorKind::Internal, "not expected")) })
+        }
+        fn lease_segment_free(
+            &self,
+            _network: blueroute_core::NetworkId,
+            _segment: Option<IpPrefix>,
+        ) -> blueroute_linux::BackendFuture<'_, bool> {
+            Box::pin(async { Err(CoreError::new(ErrorKind::Internal, "not expected")) })
+        }
+        fn reestablish_panu(
+            &self,
+            _network: blueroute_core::NetworkId,
+            _hint: Option<blueroute_linux::PeerHandle>,
+            _segment: Option<IpPrefix>,
+        ) -> blueroute_linux::BackendFuture<'_, crate::JoinPanLink> {
+            Box::pin(async { Err(CoreError::new(ErrorKind::Internal, "not expected")) })
+        }
+        fn apply_lease(
+            &self,
+            _network: blueroute_core::NetworkId,
+            _link: &crate::JoinPanLink,
+            _segment: Option<IpPrefix>,
+        ) -> blueroute_linux::BackendFuture<'_, crate::JoinIpLease> {
+            Box::pin(async { Err(CoreError::new(ErrorKind::Internal, "not expected")) })
+        }
+        fn start_supervisor(
+            &self,
+            _network: blueroute_core::NetworkId,
+            _host: crate::ClientHost,
+            _link: crate::JoinPanLink,
+            _lease: crate::JoinIpLease,
+            _segment: Option<IpPrefix>,
+        ) -> blueroute_linux::BackendFuture<'_, ()> {
+            Box::pin(async { Err(CoreError::new(ErrorKind::Internal, "not expected")) })
+        }
+    }
+
+    /// Until startup hands over the network operations, the reconnector and the trust, a
+    /// member does not act (T6d3c3b2); without a radio its actuator is not built, and it asks
+    /// again on the next tick.
     #[test]
-    fn a_member_acts_only_with_operations_and_a_radio() {
+    fn a_member_acts_only_with_its_inputs_and_a_radio() {
+        let temp = tempfile::tempdir().unwrap();
         let network = blueroute_core::NetworkId::from_bytes([0x5a; 16]);
         let acting = MemberActing {
             operations: std::sync::OnceLock::new(),
             exchange: std::sync::Arc::new(crate::topology_exchange::TopologyExchange::default()),
             pool: blueroute_core::Ipv4AddressPool::default(),
+            node: node(5),
+            reconnector: std::sync::OnceLock::new(),
+            trust: std::sync::OnceLock::new(),
         };
         let mut slot = None;
-        tick_member_actuator(&mut slot, &acting, network, node(5), 1_000);
-        assert!(slot.is_none());
         let ops = std::sync::Arc::new(MemberOps::default());
         let shared: std::sync::Arc<dyn crate::NetworkOperations> = ops.clone();
         assert!(acting.operations.set(shared).is_ok());
+        tick_member_actuator(&mut slot, &acting, network, node(5), 1_000);
+        assert_eq!(ops.radios.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        let memberships = blueroute_linux::NetworkMembershipStore::new(temp.path().join("m"));
+        let pins = crate::PeerPinStore::new(temp.path().join("pins"));
+        let reconnector = crate::ClientReconnector::new(
+            blueroute_linux::NetworkMembershipStore::new(temp.path().join("m")),
+            crate::PeerPinStore::new(temp.path().join("pins")),
+            std::sync::Arc::new(crate::ClientRecordStore::new(temp.path().join("client"))),
+            std::sync::Arc::new(IdleRuntime),
+            std::sync::Arc::new(crate::ControlSupervisors::new()),
+            blueroute_core::Ipv4AddressPool::default(),
+            crate::ReconnectPolicy::default(),
+        );
+        assert!(acting.reconnector.set(reconnector).is_ok());
         tick_member_actuator(&mut slot, &acting, network, node(5), 2_000);
+        assert_eq!(ops.radios.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let trust = crate::DurablePeerTrustOperations::with_peer_pin_store(memberships, pins);
+        assert!(acting.trust.set(std::sync::Arc::new(trust)).is_ok());
+
         tick_member_actuator(&mut slot, &acting, network, node(5), 3_000);
+        tick_member_actuator(&mut slot, &acting, network, node(5), 4_000);
         assert!(slot.is_none());
         assert_eq!(ops.radios.load(std::sync::atomic::Ordering::SeqCst), 2);
         assert_eq!(ops.stops.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // In no network, the reconnector names none to act for.
+        let reconnector = acting.reconnector.get().unwrap();
+        assert_eq!(reconnector.joined_network(), None);
     }
 }

@@ -226,6 +226,17 @@ impl ClientReconnector {
         self.begin(Phase::Park)
     }
 
+    /// The network this node is a joined client of, if any (T6d3c3b2). An unreadable store
+    /// counts as none: the member does not act.
+    pub fn joined_network(&self) -> Option<NetworkId> {
+        if !self.is_client().unwrap_or(false) {
+            return None;
+        }
+        current_network(&self.memberships.load().ok()?)
+            .ok()
+            .flatten()
+    }
+
     /// The network's first host: the one member this client approved itself.
     pub fn first_host(&self, network: NetworkId) -> Result<blueroute_core::NodeId, CoreError> {
         let registry = self.memberships.load()?;
@@ -2047,5 +2058,17 @@ mod tests {
         until(|| fx.runtime.supervisor_starts.load(Ordering::SeqCst) == 2);
         assert_eq!(last_start(&fx), Some((host_node(), None)));
         fx.reconnector.cleared();
+    }
+
+    /// T6d3c3b2: the member actuator acts only for the network this node is a joined client
+    /// of; a host or a node with no role names none.
+    #[test]
+    fn only_a_joined_client_names_a_network_to_act_for() {
+        let client = fixture(Some(MembershipRole::Client), true, Vec::new(), 3);
+        assert_eq!(client.reconnector.joined_network(), Some(net()));
+        let host = fixture(Some(MembershipRole::Host), true, Vec::new(), 3);
+        assert_eq!(host.reconnector.joined_network(), None);
+        let unknown = fixture(None, true, Vec::new(), 3);
+        assert_eq!(unknown.reconnector.joined_network(), None);
     }
 }

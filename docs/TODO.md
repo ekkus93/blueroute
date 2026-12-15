@@ -2697,6 +2697,20 @@ Re-targeting is runtime only, like a member hub's role: after a restart the clie
   - The member actuator on its own thread, with `ReconnectorMoves` built in `main` from the reconnector, the exchange and `control_pin_for`.
   - The outbound session loop stops ticking it.
 
+**T6d3c3b2, the member actuator on its own thread, wired (software, 2026-12-15; HARDWARE NOT RUN):**
+- `spawn_member_acting` ticks every `MEMBER_TICK_INTERVAL`:
+  - only for the network this node is a joined client of (`ClientReconnector::joined_network`);
+  - only once the operations, the reconnector and the trust are set (`MemberActing` gains `node`, `reconnector`, `trust`).
+- `tick_member_actuator` builds the radio backend with `ReconnectorMoves`: hub segments from the exchange, `control_pin_for` for keys, and `MOVE_LIMIT` (60 s) per move.
+- `main` sets the inputs and starts the thread only in an `experimental-join` build with both switches on and a client runtime.
+- The outbound session loop no longer ticks it. `JoinControlConfig.acting` and `JoinerTopology.acting` are gone.
+- Tests:
+  - a member acts only with all three inputs and a radio;
+  - only a joined client names a network to act for.
+- Sabotage checked: dropping the joined-client check fails the tests.
+- Whether the built actuator really uses `ReconnectorMoves` has no unit test, since building one needs a radio. It is code-reviewed only, and the first three-machine run must confirm it.
+- With this, a client can move between hubs in software (T6d3c complete in software). On hardware this needs a third NAP-capable machine.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation
