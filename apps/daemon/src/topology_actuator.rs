@@ -150,6 +150,36 @@ pub trait MemberHosting: Send {
     fn hosting(&mut self) -> Result<Option<IpPrefix>, CoreError>;
 }
 
+/// [`MemberHosting`] over the daemon's network operations (T6e2c3b): the host's own setup and
+/// teardown, at a member hub's address, under the same transition guard as create and leave.
+pub struct OperationsMemberHosting<O: ?Sized> {
+    operations: std::sync::Arc<O>,
+    network: blueroute_core::NetworkId,
+}
+
+impl<O: crate::NetworkOperations + ?Sized> OperationsMemberHosting<O> {
+    pub fn new(operations: std::sync::Arc<O>, network: blueroute_core::NetworkId) -> Self {
+        Self {
+            operations,
+            network,
+        }
+    }
+}
+
+impl<O: crate::NetworkOperations + ?Sized> MemberHosting for OperationsMemberHosting<O> {
+    fn start(&mut self, host: IpPrefix) -> Result<(), CoreError> {
+        futures_lite::future::block_on(self.operations.start_member_hub(self.network, host))
+    }
+
+    fn stop(&mut self) -> Result<(), CoreError> {
+        futures_lite::future::block_on(self.operations.stop_member_hub(self.network))
+    }
+
+    fn hosting(&mut self) -> Result<Option<IpPrefix>, CoreError> {
+        Ok(self.operations.member_hub_address(self.network))
+    }
+}
+
 /// What a member choosing its segment must avoid: other hubs' announced segments from
 /// verified records, and this host's own routes and addresses.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

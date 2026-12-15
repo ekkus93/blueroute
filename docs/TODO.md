@@ -2572,6 +2572,18 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
 - Tests: notes lapse unless renewed; the uplink merge; the first-host check.
 - Sabotage checked: running the fixed actuator on any address, dropping the uplink, and keeping a note one millisecond too long each fail the tests.
 
+**T6e2c3b, the member hub runtime calls (software, 2026-12-14, not wired):**
+- `NetworkOperations::start_member_hub`, `stop_member_hub` and `member_hub_address`:
+  - they run under the create/leave transition guard;
+  - only for a client member of the current network with no closure pending;
+  - only at a plan-allowed hub address off the bootstrap segment, on the network's own bridge.
+- `StarHostRuntime::stop_member_host` and `hosted_address`. The Linux stop tears down only the active host's own state. With nothing hosted it does nothing: it never takes the network-wide removal that `stop_host` falls back to, which on a member would remove its uplink. Its teardown is shared with `stop_host` (`finish_stop`).
+- `OperationsMemberHosting` adapts these calls to the actuator's `MemberHosting`.
+- SPEC invariant 22.
+- Test: a client member starts and stops as a member hub; the first host, a non-member, the bootstrap address and a disallowed address are refused; stopping with nothing hosted does nothing; the wide stop is never used; the bootstrap address is never reported as a member hub's.
+- Sabotage checked: skipping the member check, allowing the bootstrap segment, using the wide stop, and reporting the first host's address each fail the test.
+- Not yet: the adapter is exercised only once T6e2c3c wires it.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

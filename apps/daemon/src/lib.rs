@@ -141,7 +141,8 @@ pub use state_publisher::{
     StatePublisherWorker, spawn_state_publisher,
 };
 pub use topology_actuator::{
-    LocalNapBackend, LocalNapObservation, RadioDirectory, RadioNapBackend, TOPOLOGY_ACT_ENV,
+    LocalNapBackend, LocalNapObservation, MemberHosting, MemberHub, OperationsMemberHosting,
+    RadioDirectory, RadioNapBackend, SegmentInputs, SegmentSource, TOPOLOGY_ACT_ENV,
     TopologyActuator, acting_requested, execute_local_steps,
 };
 pub use topology_exchange::{TopologyExchange, sending_requested as topology_records_requested};

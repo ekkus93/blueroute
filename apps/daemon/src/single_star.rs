@@ -102,6 +102,33 @@ pub trait NetworkOperations: Send + Sync {
     fn hosting_radio(&self) -> Option<HostingRadio> {
         None
     }
+
+    /// Start hosting `network` as a member hub at `host` (P9-004 T6e2c3b). Only a member of
+    /// the current network, never its first host, and only outside any other transition.
+    fn start_member_hub(
+        &self,
+        _network: NetworkId,
+        _host: blueroute_core::IpPrefix,
+    ) -> NetworkOperationFuture<'_, ()> {
+        Box::pin(async { Err(member_hub_unavailable()) })
+    }
+
+    /// Stop this member's hosting of `network`; nothing hosted is nothing to do.
+    fn stop_member_hub(&self, _network: NetworkId) -> NetworkOperationFuture<'_, ()> {
+        Box::pin(async { Err(member_hub_unavailable()) })
+    }
+
+    /// The address this member hosts `network` with now, if it is a member hub.
+    fn member_hub_address(&self, _network: NetworkId) -> Option<blueroute_core::IpPrefix> {
+        None
+    }
+}
+
+fn member_hub_unavailable() -> CoreError {
+    CoreError::new(
+        ErrorKind::CapabilityUnavailable,
+        "this node cannot host a segment as a member hub",
+    )
 }
 
 /// What the topology actuator needs of a running host's radio (P9-004 T6d3b).
@@ -212,6 +239,23 @@ pub trait StarHostRuntime: Send + Sync {
         bridge: NetworkInterfaceHandle,
         address: InterfaceAddress,
     ) -> NetworkOperationFuture<'_, ()>;
+
+    /// Stop a member hub's hosting (P9-004 T6e2c3b). Unlike `stop_host`, nothing hosted is
+    /// nothing to do: it never falls back to removing the network's owned state, which on a
+    /// member would include its own uplink. A runtime without member hubs refuses.
+    fn stop_member_host(
+        &self,
+        _network: NetworkId,
+        _bridge: NetworkInterfaceHandle,
+        _address: InterfaceAddress,
+    ) -> NetworkOperationFuture<'_, ()> {
+        Box::pin(async { Err(member_hub_unavailable()) })
+    }
+
+    /// The address this runtime hosts `network` with now, if it hosts it.
+    fn hosted_address(&self, _network: NetworkId) -> Option<InterfaceAddress> {
+        None
+    }
 
     /// Make sure the hosted runtime is really up while the daemon keeps running (P13). Returns
     /// whether anything had to be redone. The default just (re)starts the host, which is all a
@@ -990,22 +1034,54 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                 return crate::remove_owned_network_state(&backend, network).await;
             };
 
-            cleanup_active_host(&active).await?;
+            self.finish_stop(network, &active).await
+        })
+    }
 
-            let mut slot = self.active.lock().map_err(lock_error)?;
-            if slot
-                .as_ref()
-                .is_some_and(|current| current.network == network)
-            {
-                *slot = None;
-                Ok(())
-            } else {
-                Err(CoreError::new(
-                    ErrorKind::InvalidState,
-                    "BlueRoute host runtime changed unexpectedly during cleanup",
-                ))
+    fn stop_member_host(
+        &self,
+        network: NetworkId,
+        bridge: NetworkInterfaceHandle,
+        address: InterfaceAddress,
+    ) -> NetworkOperationFuture<'_, ()> {
+        Box::pin(async move {
+            let _transition = self.claim_transition().await?;
+            match self.retained_for_stop(network, &bridge, &address)? {
+                Some(active) => self.finish_stop(network, &active).await,
+                None => Ok(()),
             }
         })
+    }
+
+    fn hosted_address(&self, network: NetworkId) -> Option<InterfaceAddress> {
+        let active = self.active.lock().ok()?;
+        let host = active.as_ref().filter(|host| host.network == network)?;
+        Some(host.address.clone())
+    }
+}
+
+impl LinuxStarHostRuntime {
+    /// Tear down `active` (scoped to its own address, bridge, NAP and advertisement) and clear
+    /// the slot. The caller holds the transition guard.
+    async fn finish_stop(
+        &self,
+        network: NetworkId,
+        active: &ActiveLinuxStarHost,
+    ) -> Result<(), CoreError> {
+        cleanup_active_host(active).await?;
+        let mut slot = self.active.lock().map_err(lock_error)?;
+        if slot
+            .as_ref()
+            .is_some_and(|current| current.network == network)
+        {
+            *slot = None;
+            Ok(())
+        } else {
+            Err(CoreError::new(
+                ErrorKind::InvalidState,
+                "BlueRoute host runtime changed unexpectedly during cleanup",
+            ))
+        }
     }
 }
 
@@ -1056,6 +1132,40 @@ where
     R: StarHostRuntime,
     G: NetworkIdGenerator,
 {
+    /// A member hub's precondition (T6e2c3b): this node is a client member of `network`, the
+    /// current network, and no committed closure is pending.
+    fn require_member_of(&self, network: NetworkId) -> Result<(), CoreError> {
+        if self.closing.load()?.is_some() {
+            return Err(CoreError::new(
+                ErrorKind::InvalidState,
+                "the network is closing",
+            ));
+        }
+        let registry = self.store.load()?;
+        let member = current_network(&registry)? == Some(network)
+            && registry.network(&network).is_some_and(|membership| {
+                membership.state == MembershipState::Member
+                    && membership.role == Some(MembershipRole::Client)
+            });
+        if member {
+            Ok(())
+        } else {
+            Err(CoreError::new(
+                ErrorKind::InvalidState,
+                "only a client member of the current network can be a member hub",
+            ))
+        }
+    }
+
+    /// The runtime's hosted address for `network` when it is a member hub's, never the first
+    /// host's bootstrap address.
+    fn member_hub_address_inner(&self, network: NetworkId) -> Option<InterfaceAddress> {
+        let address = self.runtime.hosted_address(network)?;
+        let bootstrap =
+            Ipv4StarAddressPlan::for_network(network, self.config.ipv4_address_pool).ok()?;
+        (address.prefix != bootstrap.host).then_some(address)
+    }
+
     pub fn with_runtime_and_generator(
         store: NetworkMembershipStore,
         config: DaemonConfig,
@@ -1465,6 +1575,53 @@ where
 {
     fn hosting_radio(&self) -> Option<HostingRadio> {
         self.runtime.hosting_radio()
+    }
+
+    fn start_member_hub(
+        &self,
+        network: NetworkId,
+        host: blueroute_core::IpPrefix,
+    ) -> NetworkOperationFuture<'_, ()> {
+        Box::pin(async move {
+            let _transition = TransitionGuard::claim(&self.creating)?;
+            self.require_member_of(network)?;
+            // Only a member hub's address: never the bootstrap host's.
+            let segment =
+                blueroute_core::hub_segment_of(network, self.config.ipv4_address_pool, host)?;
+            let bootstrap =
+                Ipv4StarAddressPlan::for_network(network, self.config.ipv4_address_pool)?;
+            if segment == bootstrap.segment {
+                return Err(CoreError::new(
+                    ErrorKind::InvalidInput,
+                    "a member hub never hosts the bootstrap segment",
+                ));
+            }
+            let bridge = bridge_name(network)?;
+            let address = InterfaceAddress {
+                owner: network,
+                interface: bridge.clone(),
+                prefix: host,
+            };
+            self.runtime.start_host(network, bridge, address).await
+        })
+    }
+
+    fn stop_member_hub(&self, network: NetworkId) -> NetworkOperationFuture<'_, ()> {
+        Box::pin(async move {
+            let _transition = TransitionGuard::claim(&self.creating)?;
+            self.require_member_of(network)?;
+            let Some(address) = self.member_hub_address_inner(network) else {
+                return Ok(());
+            };
+            self.runtime
+                .stop_member_host(network, address.interface.clone(), address)
+                .await
+        })
+    }
+
+    fn member_hub_address(&self, network: NetworkId) -> Option<blueroute_core::IpPrefix> {
+        self.member_hub_address_inner(network)
+            .map(|address| address.prefix)
     }
 
     fn observe_capabilities(&self, capabilities: &NodeCapabilities) {
@@ -3474,6 +3631,134 @@ mod tests {
                         "raw listener must close after endpoint or membership mismatch"
                     );
                 }
+            }
+        });
+    }
+
+    /// A runtime for member hub tests: records what it started, and whether the wide
+    /// `stop_host` was ever asked (it must not be, on a member).
+    #[derive(Clone, Default)]
+    struct MemberRuntime {
+        hosted: Arc<Mutex<Option<InterfaceAddress>>>,
+        wide_stops: Arc<AtomicUsize>,
+        member_stops: Arc<AtomicUsize>,
+    }
+
+    impl StarHostRuntime for MemberRuntime {
+        fn start_host(
+            &self,
+            _network: NetworkId,
+            _bridge: NetworkInterfaceHandle,
+            address: InterfaceAddress,
+        ) -> NetworkOperationFuture<'_, ()> {
+            Box::pin(async move {
+                *self.hosted.lock().unwrap() = Some(address);
+                Ok(())
+            })
+        }
+
+        fn stop_host(
+            &self,
+            _network: NetworkId,
+            _bridge: NetworkInterfaceHandle,
+            _address: InterfaceAddress,
+        ) -> NetworkOperationFuture<'_, ()> {
+            Box::pin(async move {
+                self.wide_stops.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+        }
+
+        fn stop_member_host(
+            &self,
+            _network: NetworkId,
+            _bridge: NetworkInterfaceHandle,
+            address: InterfaceAddress,
+        ) -> NetworkOperationFuture<'_, ()> {
+            Box::pin(async move {
+                self.member_stops.fetch_add(1, Ordering::SeqCst);
+                let mut hosted = self.hosted.lock().unwrap();
+                if hosted.as_ref() == Some(&address) {
+                    *hosted = None;
+                }
+                Ok(())
+            })
+        }
+
+        fn hosted_address(&self, network: NetworkId) -> Option<InterfaceAddress> {
+            self.hosted
+                .lock()
+                .unwrap()
+                .clone()
+                .filter(|address| address.owner == network)
+        }
+    }
+
+    /// P9-004 T6e2c3b: a client member of the current network starts hosting at a member hub's
+    /// address on the network's own bridge, and stops through the member stop, never the wide
+    /// `stop_host`. The first host, a non-member, the bootstrap address and an address the plan
+    /// does not allow are refused; stopping with nothing hosted does nothing.
+    #[test]
+    fn a_client_member_hosts_and_stops_as_a_member_hub_only() {
+        futures_lite::future::block_on(async {
+            let network = NetworkId::from_bytes([0x5a; 16]);
+            let config = DaemonConfig::default();
+            let plan = Ipv4StarAddressPlan::for_network(network, config.ipv4_address_pool).unwrap();
+            let member_host =
+                blueroute_core::IpPrefix::new(IpAddr::V4([10, 201, 91, 1].into()), 24).unwrap();
+            let build = |label: &str, role: Option<MembershipRole>| {
+                let (temp, _, store) = temp_store(label);
+                if let Some(role) = role {
+                    store
+                        .save(&registry_with_role(network, Some(role)))
+                        .unwrap();
+                }
+                let runtime = MemberRuntime::default();
+                let operations = SingleStarNetworkOperations::with_runtime_and_generator(
+                    store,
+                    config.clone(),
+                    nap_capabilities(Some(true)),
+                    runtime.clone(),
+                    SequenceGenerator::new([]),
+                );
+                (temp, runtime, operations)
+            };
+
+            let (_temp, runtime, client) = build("member-hub", Some(MembershipRole::Client));
+            assert_eq!(client.member_hub_address(network), None);
+            client.stop_member_hub(network).await.unwrap();
+            assert_eq!(runtime.member_stops.load(Ordering::SeqCst), 0);
+            for refused in [
+                plan.host,
+                blueroute_core::IpPrefix::new(IpAddr::V4([10, 201, 91, 7].into()), 24).unwrap(),
+            ] {
+                assert!(client.start_member_hub(network, refused).await.is_err());
+            }
+            assert!(runtime.hosted.lock().unwrap().is_none());
+            client.start_member_hub(network, member_host).await.unwrap();
+            let hosted = runtime.hosted.lock().unwrap().clone().unwrap();
+            assert_eq!(hosted.interface, bridge_name(network).unwrap());
+            assert_eq!(hosted.prefix, member_host);
+            assert_eq!(client.member_hub_address(network), Some(member_host));
+            client.stop_member_hub(network).await.unwrap();
+            assert_eq!(client.member_hub_address(network), None);
+            assert_eq!(runtime.member_stops.load(Ordering::SeqCst), 1);
+            assert_eq!(runtime.wide_stops.load(Ordering::SeqCst), 0);
+
+            // The first host's bootstrap address is never reported as a member hub's.
+            *runtime.hosted.lock().unwrap() = Some(local_star_address(network, &config).unwrap());
+            assert_eq!(client.member_hub_address(network), None);
+
+            for (label, role) in [("hub-host", Some(MembershipRole::Host)), ("hub-none", None)] {
+                let (_temp, runtime, operations) = build(label, role);
+                assert!(
+                    operations
+                        .start_member_hub(network, member_host)
+                        .await
+                        .is_err()
+                );
+                assert!(operations.stop_member_hub(network).await.is_err());
+                assert!(runtime.hosted.lock().unwrap().is_none());
             }
         });
     }
