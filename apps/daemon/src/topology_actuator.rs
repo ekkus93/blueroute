@@ -524,6 +524,26 @@ pub fn tick_host_actuator(
     node: NodeId,
     now_ms: u64,
 ) {
+    let network = radio.network;
+    tick_host_actuator_with(slot, network, exchange, node, now_ms, move || {
+        blueroute_linux::LinuxRadioLinks::new(
+            radio.bluez.clone(),
+            adapter_name(&radio.adapter),
+            radio.bridge.clone(),
+        )
+    });
+}
+
+/// [`tick_host_actuator`] with the radio links built by `links`, called only when the actuator
+/// must be (re)built. Tests pass links over a stand-in kernel (T6d3e).
+pub(crate) fn tick_host_actuator_with(
+    slot: &mut Option<HostActuator>,
+    network: blueroute_core::NetworkId,
+    exchange: std::sync::Arc<crate::topology_exchange::TopologyExchange>,
+    node: NodeId,
+    now_ms: u64,
+    links: impl FnOnce() -> Result<blueroute_linux::LinuxRadioLinks, CoreError>,
+) {
     let report = |event: &str, error: &CoreError| {
         eprintln!(
             "{}",
@@ -535,16 +555,8 @@ pub fn tick_host_actuator(
             })
         );
     };
-    if slot
-        .as_ref()
-        .is_none_or(|host| host.network != radio.network)
-    {
-        let built = blueroute_linux::LinuxRadioLinks::new(
-            radio.bluez.clone(),
-            adapter_name(&radio.adapter),
-            radio.bridge.clone(),
-        )
-        .and_then(|links| {
+    if slot.as_ref().is_none_or(|host| host.network != network) {
+        let built = links().and_then(|links| {
             let directory_source = exchange.clone();
             let directory: RadioDirectory =
                 Box::new(move || directory_source.radio_directory(crate::unix_time_ms()));
@@ -566,7 +578,7 @@ pub fn tick_host_actuator(
         match built {
             Ok((inner, scope)) => {
                 *slot = Some(HostActuator {
-                    network: radio.network,
+                    network,
                     inner,
                     scope,
                 });
@@ -899,6 +911,9 @@ impl<B: LocalNapBackend> TopologyActuator<B> {
         execute_local_steps(steps, observed, &mut self.backend)
     }
 }
+
+#[cfg(test)]
+mod host_bus_tests;
 
 #[cfg(test)]
 mod tests {

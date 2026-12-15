@@ -2723,6 +2723,18 @@ Re-targeting is runtime only, like a member hub's role: after a restart the clie
 - Not unit-tested: the worker call site, since a host actuator needs a real radio. The private-bus stand-in test (T6d3e) is the place to cover it.
 - Still open: a member hub's sessions against its own plan (its actuator runs on another thread).
 
+**T6d3e, the running host's actuator over a private bus (software, 2026-12-15):**
+- `topology_actuator::host_bus_tests` (CI step and CLAUDE.md entry added) drives the real `tick_host_actuator` through the real `LinuxRadioLinks` and `BluezBackend`, against a stand-in BlueZ and a stand-in kernel BNEP table.
+  - The plan comes from real signed records: the first host, a member hub it approved as a router, and two clients. The kernel still shows one client bridged after that client's own record names the member hub.
+  - Before adoption nothing is released and both clients may keep sessions. The plan is adopted only after the agreement minimum.
+  - Then the moved client is released, BlueZ first and the kernel session second (RIG-02). The other client is untouched, no PANU link changes, and the host's admission refuses the moved client.
+- Production change: `LinuxRadioLinks::with_bnep_control`. The BNEP access is now a `Box<dyn BnepControl>`, the kernel in production. `tick_host_actuator_with` builds the actuator from supplied links.
+- Sabotage checked, each failing the test:
+  - releasing the kernel session before BlueZ;
+  - not handing the allow-list to admission;
+  - ignoring a client's own move.
+- Still not covered: the control worker's call to `plan_admits` itself. Covering it needs the whole worker with acting on.
+
 **SOFTWARE PARTIAL (2026-10-16):** `NapTopologyOperator` and `execute_nap_plan` define an observation-gated backend-neutral executor with ordered link intents, route reconciliation, stale-state rejection and failure-stop/replan behavior. Fake-backend tests pass exact-head CI [38998619932](https://github.com/ekkus93/blueroute/actions/runs/38998619932); production BlueZ, authenticated membership, live Linux routes and daemon lifecycle integration remain open. See [evidence](P9-003-P9-004-TOPOLOGY-RECONCILIATION-2026-10-16.md).
 
 ## P9-005 — Implement hub-loss reformation

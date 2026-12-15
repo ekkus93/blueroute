@@ -34,7 +34,7 @@ pub trait RadioLinks: Send + Sync {
 /// [`RadioLinks`] over BlueZ and the kernel, for one adapter and one bridge.
 pub struct LinuxRadioLinks {
     bluez: BluezBackend,
-    bnep: KernelBnep,
+    bnep: Box<dyn BnepControl>,
     adapter: String,
     bridge: NetworkInterfaceHandle,
 }
@@ -59,10 +59,17 @@ impl LinuxRadioLinks {
         }
         Ok(Self {
             bluez,
-            bnep: KernelBnep,
+            bnep: Box::new(KernelBnep),
             adapter,
             bridge,
         })
+    }
+
+    /// Read and end BNEP sessions through `bnep` instead of the kernel. Tests use it to give
+    /// the real links a stand-in kernel (P9-004 T6d3e); production uses the kernel.
+    pub fn with_bnep_control(mut self, bnep: Box<dyn BnepControl>) -> Self {
+        self.bnep = bnep;
+        self
     }
 
     fn device(&self, peer: [u8; 6]) -> BridgedClient {
@@ -94,7 +101,7 @@ impl RadioLinks for LinuxRadioLinks {
 
     fn release_client(&self, client: [u8; 6]) -> Result<(), CoreError> {
         let target = self.device(client);
-        let bridged = crate::bridged_clients(&self.bnep, &self.bridge)?;
+        let bridged = crate::bridged_clients(self.bnep.as_ref(), &self.bridge)?;
         if !bridged.contains(&target) {
             return Err(CoreError::new(
                 ErrorKind::InvalidState,
@@ -104,7 +111,7 @@ impl RadioLinks for LinuxRadioLinks {
         // RIG-02 order: BlueZ drops the device first, then the kernel session ends.
         futures_lite::future::block_on(async {
             self.bluez.disconnect_device(&target.device()?).await?;
-            end_client_sessions(&self.bnep, &[target]).await
+            end_client_sessions(self.bnep.as_ref(), &[target]).await
         })
     }
 }
