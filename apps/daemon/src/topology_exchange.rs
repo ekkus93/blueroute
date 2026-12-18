@@ -86,7 +86,7 @@ struct State {
     node: Option<NodeId>,
     reports: ReportStore,
     vouches: VouchStore,
-    signed_reports: BTreeMap<NodeId, (SignedLinkState, u64)>,
+    signed_reports: BTreeMap<NodeId, HeldLinkState>,
     signed_vouches: BTreeMap<(NodeId, NodeId), (SignedMemberVouch, u64)>,
     /// This node's own approvals, with their pinned keys and router flags: the vouch-chain roots.
     approvals: BTreeMap<NodeId, LocalApproval>,
@@ -96,6 +96,13 @@ struct State {
     refreshed_at_ms: Option<u64>,
     /// Per sending peer: the start of its current window and the frames counted in it.
     windows: BTreeMap<NodeId, (u64, u32)>,
+}
+
+#[derive(Debug)]
+struct HeldLinkState {
+    record: SignedLinkState,
+    key: SpkiSha256,
+    expires_at_ms: u64,
 }
 
 /// What the topology actuator acts on, from the verified records (T6d3b).
@@ -249,7 +256,7 @@ impl TopologyExchange {
         let sequence = state.last_sequence.saturating_add(1).max(now_ms);
         state.last_sequence = sequence;
         let own_segment = local.hosted.map(|_| segment_id(local.network, local.node));
-        let link_segment = own_segment.or(local.uplink.map(|hub| segment_id(local.network, hub)));
+        let uplink_segment = local.uplink.map(|hub| segment_id(local.network, hub));
         let peers: Vec<NodeId> = local
             .peers
             .keys()
@@ -267,18 +274,21 @@ impl TopologyExchange {
                 blueroute_protocol::topology_record::HostedSegment { segment, prefix }
             }),
             uplink: local.uplink,
-            links: link_segment
-                .map(|segment| {
-                    peers
-                        .iter()
-                        .map(|peer| RecordLink {
-                            peer: *peer,
-                            segment,
-                            health: LinkHealth::Healthy,
-                        })
-                        .collect()
+            links: peers
+                .iter()
+                .filter_map(|peer| {
+                    let segment = if Some(*peer) == local.uplink {
+                        uplink_segment
+                    } else {
+                        own_segment
+                    }?;
+                    Some(RecordLink {
+                        peer: *peer,
+                        segment,
+                        health: LinkHealth::Healthy,
+                    })
                 })
-                .unwrap_or_default(),
+                .collect(),
             radio_address: local
                 .radio
                 .map(blueroute_protocol::topology_record::encode_radio_address),
@@ -294,11 +304,18 @@ impl TopologyExchange {
         };
         let expires_at = now_ms + u64::from(RECORD_LIFETIME_SECONDS) * 1_000;
         let record = sign_record(body, signer)?;
-        let report = verify_own(&record, signer)?.into_member_report(now_ms);
+        let verified = verify_own(&record, signer)?;
+        let key = verified.signer_key();
+        let report = verified.into_member_report(now_ms);
         if state.reports.accept(report, now_ms).is_ok() {
-            state
-                .signed_reports
-                .insert(local.node, (record, expires_at));
+            state.signed_reports.insert(
+                local.node,
+                HeldLinkState {
+                    record,
+                    key,
+                    expires_at_ms: expires_at,
+                },
+            );
         }
         if local.hosted.is_some() {
             // D6: a host vouches only for members it approved itself, with the key it pinned
@@ -350,8 +367,8 @@ impl TopologyExchange {
             .signed_reports
             .iter()
             .filter(|(origin, _)| **origin != peer)
-            .map(|(_, (record, _))| ControlMessage::LinkState {
-                record: record.clone(),
+            .map(|(_, held)| ControlMessage::LinkState {
+                record: held.record.clone(),
             });
         vouches
             .chain(reports)
@@ -364,7 +381,7 @@ impl TopologyExchange {
         state.vouches.expire(now_ms);
         state
             .signed_reports
-            .retain(|_, (_, expires_at)| *expires_at > now_ms);
+            .retain(|_, held| held.expires_at_ms > now_ms);
         state
             .signed_vouches
             .retain(|_, (_, expires_at)| *expires_at > now_ms);
@@ -417,9 +434,14 @@ impl TopologyExchange {
                     .accept(verified.into_member_report(now_ms), now_ms)
                     .ok()?;
                 if outcome == ReportOutcome::Stored {
-                    state
-                        .signed_reports
-                        .insert(origin, (record.clone(), expires_at));
+                    state.signed_reports.insert(
+                        origin,
+                        HeldLinkState {
+                            record: record.clone(),
+                            key,
+                            expires_at_ms: expires_at,
+                        },
+                    );
                 }
                 Some(outcome)
             }
@@ -449,11 +471,11 @@ impl TopologyExchange {
     pub fn radio_hint(&self, node: NodeId, now_ms: u64) -> Option<[u8; 6]> {
         let mut state = self.lock()?;
         Self::expire(&mut state, now_ms);
-        let (record, expires_at) = state.signed_reports.get(&node)?;
-        if *expires_at <= now_ms {
+        let held = state.signed_reports.get(&node)?;
+        if held.expires_at_ms <= now_ms {
             return None;
         }
-        record.body.radio_address().ok().flatten()
+        held.record.body.radio_address().ok().flatten()
     }
 
     /// Every radio address hint in the current verified records, this node's own included.
@@ -465,9 +487,9 @@ impl TopologyExchange {
         state
             .signed_reports
             .iter()
-            .filter(|(_, (_, expires_at))| *expires_at > now_ms)
-            .filter_map(|(node, (record, _))| {
-                Some((*node, record.body.radio_address().ok().flatten()?))
+            .filter(|(_, held)| held.expires_at_ms > now_ms)
+            .filter_map(|(node, held)| {
+                Some((*node, held.record.body.radio_address().ok().flatten()?))
             })
             .collect()
     }
@@ -551,6 +573,54 @@ impl TopologyExchange {
             .unwrap_or_default()
     }
 
+    /// Snapshot reports and router grants together. A still-unexpired report loses its place in
+    /// the routing graph as soon as its origin's admission or matching key is no longer current.
+    pub(crate) fn routing_inputs(
+        &self,
+        network: NetworkId,
+        now_ms: u64,
+    ) -> Option<crate::topology_routes::RoutingInputs> {
+        let mut state = self.lock()?;
+        if state.network != Some(network) {
+            return None;
+        }
+        let local = state.node?;
+        Self::expire(&mut state, now_ms);
+        let mut reports = Vec::new();
+        let mut routers = BTreeSet::new();
+        for report in state.reports.current(now_ms) {
+            let Some(held) = state.signed_reports.get(&report.origin) else {
+                continue;
+            };
+            let current_key = state
+                .vouches
+                .admission(report.origin, &state.approvals, &state.revoked, now_ms)
+                .is_some_and(|admission| &admission.key == held.key.as_bytes());
+            if report.origin != local && !current_key {
+                continue;
+            }
+            reports.push(report.clone());
+            if current_key
+                && state.vouches.router_approved(
+                    report.origin,
+                    &state.approvals,
+                    &state.revoked,
+                    now_ms,
+                )
+            {
+                routers.insert(report.origin);
+            }
+        }
+        reports
+            .iter()
+            .any(|report| report.origin == local)
+            .then_some(crate::topology_routes::RoutingInputs {
+                local,
+                reports,
+                routers,
+            })
+    }
+
     /// The plan this node computes from the verified records it holds (P9-004 T5c), for
     /// diagnostics. `None` when it holds none. Uplinks are planned only through routers: members
     /// whose admission here, by this node's own approval or a vouch chain from it, carries the
@@ -566,8 +636,8 @@ impl TopologyExchange {
         digest.update(b"blueroute/topology-inputs/v1\0");
         for report in &reports {
             // Without sequence and lifetime, so the digest is unchanged while the facts are.
-            let body = state.signed_reports.get(&report.origin).map(|(record, _)| {
-                let mut body = record.body.clone();
+            let body = state.signed_reports.get(&report.origin).map(|held| {
+                let mut body = held.record.body.clone();
                 body.sequence = 0;
                 body.expires_in_seconds = 0;
                 serde_json::to_vec(&body).unwrap_or_default()
@@ -850,6 +920,138 @@ mod tests {
                 .map(|message| to.exchange.receive(message, self.id(), self.key(), now))
                 .collect()
         }
+    }
+
+    #[test]
+    fn a_member_hub_reports_both_segments_and_loses_forwarding_when_approval_is_withdrawn() {
+        use blueroute_core::{Ipv4AddressPool, Ipv4StarAddressPlan, star_addresses};
+        use blueroute_linux::{LocalSegmentAttachment, NetworkInterfaceHandle};
+
+        let (host, router, client) = (Node::new(1), Node::new(2), Node::new(3));
+        let pool = Ipv4AddressPool {
+            network: Ipv4Addr::new(10, 44, 0, 0),
+            pool_prefix_len: 16,
+            segment_prefix_len: 24,
+        };
+        let bootstrap = Ipv4StarAddressPlan::for_network(network(), pool).unwrap();
+        let router_segment = if bootstrap.segment == prefix() {
+            IpPrefix {
+                address: IpAddr::V4(Ipv4Addr::new(10, 44, 2, 0)),
+                ..prefix()
+            }
+        } else {
+            prefix()
+        };
+        let now = 1_000;
+        let mut host_state = LocalTopology {
+            network: network(),
+            node: host.id(),
+            capabilities: caps(true),
+            hosted: Some(bootstrap.segment),
+            uplink: None,
+            peers: [(router.id(), router.key())].into(),
+            approved: [(router.id(), router.key())].into(),
+            routers: [router.id()].into(),
+            revoked: BTreeSet::new(),
+            radio: None,
+        };
+        let router_state = LocalTopology {
+            network: network(),
+            node: router.id(),
+            capabilities: NodeCapabilities {
+                routing: Some(Sourced::new(true, CapabilitySource::Configured)),
+                ..caps(true)
+            },
+            hosted: Some(router_segment),
+            uplink: Some(host.id()),
+            peers: [(host.id(), host.key()), (client.id(), client.key())].into(),
+            approved: [(host.id(), host.key()), (client.id(), client.key())].into(),
+            routers: BTreeSet::new(),
+            revoked: BTreeSet::new(),
+            radio: None,
+        };
+        let host_signer = ControlRecordSigner::new(&host.identity).unwrap();
+        let router_signer = ControlRecordSigner::new(&router.identity).unwrap();
+        host.exchange
+            .refresh(&host_state, &host_signer, now)
+            .unwrap();
+        router
+            .exchange
+            .refresh(&router_state, &router_signer, now)
+            .unwrap();
+        client.refresh(false, Some(&router), &[&router], now);
+        host.offer(&router, now + 1);
+        client.offer(&router, now + 1);
+        router.offer(&host, now + 2);
+
+        let router_view = router.exchange.routing_inputs(network(), now + 3).unwrap();
+        let graph = blueroute_core::build_reported_topology(&router_view.reports).unwrap();
+        assert_eq!(
+            blueroute_core::forwarding_segments(&graph, &router_view.routers, router.id()),
+            [
+                segment_id(network(), host.id()),
+                segment_id(network(), router.id())
+            ]
+            .into()
+        );
+        let attachments = [
+            LocalSegmentAttachment {
+                network: network(),
+                segment: segment_id(network(), host.id()),
+                interface: NetworkInterfaceHandle::new("pan-up").unwrap(),
+                address: bootstrap.client(router.id()).unwrap(),
+            },
+            LocalSegmentAttachment {
+                network: network(),
+                segment: segment_id(network(), router.id()),
+                interface: NetworkInterfaceHandle::new("pan-hub").unwrap(),
+                address: star_addresses(network(), pool, Some(router_segment), router.id())
+                    .unwrap()
+                    .hub,
+            },
+        ];
+        let (desired, forwarding) =
+            crate::topology_routes::route_plan(network(), pool, router_view, &attachments).unwrap();
+        assert!(desired.is_empty());
+        assert_eq!(forwarding.len(), attachments.len());
+        assert!(
+            attachments
+                .iter()
+                .all(|attachment| forwarding.contains(attachment))
+        );
+        let host_view = host.exchange.routing_inputs(network(), now + 3).unwrap();
+        let (routes, forwarding) = crate::topology_routes::route_plan(
+            network(),
+            pool,
+            host_view,
+            &[LocalSegmentAttachment {
+                network: network(),
+                segment: segment_id(network(), host.id()),
+                interface: NetworkInterfaceHandle::new("pan-first").unwrap(),
+                address: bootstrap.host,
+            }],
+        )
+        .unwrap();
+        assert!(forwarding.is_empty());
+        assert_eq!(routes.len(), 1);
+        assert_eq!(routes[0].destination, router_segment);
+        assert_eq!(
+            routes[0].via,
+            Some(bootstrap.client(router.id()).unwrap().address)
+        );
+
+        host_state.routers.clear();
+        host.exchange
+            .refresh(&host_state, &host_signer, now + 20_000)
+            .unwrap();
+        host.offer(&router, now + 20_001);
+        let router_view = router
+            .exchange
+            .routing_inputs(network(), now + 20_002)
+            .unwrap();
+        let (_, forwarding) =
+            crate::topology_routes::route_plan(network(), pool, router_view, &attachments).unwrap();
+        assert!(forwarding.is_empty());
     }
 
     /// P9-004 T6d3b: the actuator's view. The records show the host with both clients attached

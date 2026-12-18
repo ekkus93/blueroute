@@ -38,6 +38,8 @@ mod single_star;
 mod state_publisher;
 mod topology_actuator;
 mod topology_exchange;
+mod topology_route_worker;
+mod topology_routes;
 
 use std::fmt;
 use std::sync::atomic::AtomicU64;
@@ -151,6 +153,7 @@ pub use topology_actuator::{
     publish_member_scope, spawn_member_acting,
 };
 pub use topology_exchange::{TopologyExchange, sending_requested as topology_records_requested};
+pub use topology_route_worker::TopologyRouteWorker;
 use zbus::fdo;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;

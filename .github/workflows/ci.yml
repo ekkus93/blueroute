@@ -167,6 +167,9 @@ jobs:
       - name: PANU carrier mode against a stand-in NetworkManager in a private namespace (P9-004 T7c)
         run: dbus-run-session -- cargo test -p blueroute-linux --test networkmanager_carrier --locked -- --ignored
 
+      - name: The route owner serves control sockets and releases its attachments in a private namespace (P9-004 T7c)
+        run: cargo test -p blueroute-daemon --features experimental-join --lib --locked -- --ignored --exact topology_route_worker::tests::the_route_owner_serves_control_and_releases_attachments_on_stop
+
       - name: Validate CLI typed broker error exits
         run: dbus-run-session -- cargo test -p blueroute --test cli_exit_contract --locked cli_exit_statuses_propagate_typed_broker_failures -- --ignored --exact
 

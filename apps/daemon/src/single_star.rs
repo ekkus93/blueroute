@@ -496,8 +496,8 @@ impl HostRoutes for NetworkManagerBackend {
 }
 
 /// The routes a host wants for its network. A single star routes nothing: its clients share the
-/// bridge's subnet, which the address alone makes reachable. A routed topology (P8) adds its
-/// routes here.
+/// bridge's subnet, which the address alone makes reachable. Cross-star routes belong to the
+/// isolated routing namespace and are not part of a host NetworkManager profile.
 fn desired_host_routes(_network: NetworkId) -> Vec<LinuxRoute> {
     Vec::new()
 }

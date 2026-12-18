@@ -2578,6 +2578,18 @@ checks, preserving foreign routes across tables and exact-key replacements, with
 carrier loss, and refusal to run after leaving the private namespace. The carrier-loss test failed
 before the ownership check accounted for the kernel's transient `linkdown` flag.
 
+**T7c, routing policy and forwarding lease (software partial, 2026-12-16):** A member hub now
+signs its upstream link on the upstream star and its downstream links on its own star. Previously,
+every link in a dual-role record used the hosted segment, so the graph could not confirm the
+hub's uplink. The daemon route tick takes a single snapshot of current reports and router
+approvals. It checks the report key against current admission and uses the T7a planner to
+project routes and eligible forwarding attachments. The tick withdraws isolated state when
+acting is off, no live attachment is supplied, the local report expires, or the tick fails.
+The namespace begins with forwarding disabled even when its initial sysctl is enabled. It
+enables forwarding only after successful reconciliation and validation of all attached
+segments, and releases forwarding on failure, policy withdrawal and worker exit. An isolated
+kernel test holds the namespace open after worker exit and verifies that forwarding is off.
+
 **T7c, Linux MACVLAN attachment backend (software, 2026-12-16):** The isolated worker accepts a
 carrier observation from its parent namespace after the caller has checked BlueRoute ownership.
 It rechecks the carrier's interface index, MAC address, link state and lack of host IPv4 addresses.
@@ -2599,9 +2611,46 @@ off-segment dial and a listener request after the attachment loses its expected 
 The existing control workers still need to adopt these sockets and revalidate their ownership
 through join, restore, reconnect, and leave.
 
+**T7c, daemon route owner and control handoff (software partial, 2026-12-16):** The
+long-lived namespace worker owns the route tick, listener binding, peer dials and explicit
+detach. The TCP handshake waits outside the route owner so a slow peer cannot block route
+reconciliation. NetworkManager can configure a BlueRoute-owned PANU profile as a Layer 2 carrier
+with IPv4 and IPv6 disabled. The kernel check verifies that the resulting PANU interface has no
+IPv4 addresses in the parent namespace.
+
 A private D-Bus test exercises migration of an already active, addressed PANU profile to
 carrier mode, repeated connects and removal. It uses an unaddressed dummy link in a disposable
 namespace. Run with `cargo test -p blueroute-linux --test networkmanager_carrier --locked -- --ignored`.
+
+A disposable network namespace test checks source-bound outbound TCP, inbound listener ownership,
+an idle NAP bridge, invalidation when the carrier acquires a foreign IPv4 address, and cleanup
+while a socket still holds the namespace open. Run with
+`cargo test -p blueroute-daemon --features experimental-join --lib --locked -- --ignored --exact topology_route_worker::tests::the_route_owner_serves_control_and_releases_attachments_on_stop`.
+
+**T7c, live attachment integration remains open:** The current NetworkManager profiles own the
+test network's addresses in the host namespace. The TLS listener and reconnector bind and
+revalidate those addresses and interfaces there. Linux 6.12 restricts Bluetooth sockets to
+the initial network namespace, so moving the Bluetooth control stack into the routing
+namespace is unavailable on that baseline. [Linux Bluetooth socket implementation](https://github.com/torvalds/linux/blob/v6.12/net/bluetooth/af_bluetooth.c#L104-L109)
+
+The candidate integration keeps the BlueZ and NetworkManager links in the host namespace as
+layer-2 carriers. Give each verified carrier one MACVLAN interface in the routing namespace and
+put the existing BlueRoute IPv4 address on that interface. Create the bound inbound and outbound
+TCP sockets in the namespace and hand their descriptors to the existing TLS workers. This requires
+changes to address and control-session ownership on join, restore, reconnect and leave, plus an
+unprivileged application entry point. A synthetic TCP listener proved descriptor handoff across
+namespaces on Linux 6.12.118.
+
+In three disposable namespaces with a veth uplink and a Linux bridge modeling the two carriers,
+IPvlan L2 reached its own addresses but did not carry transit traffic. Its receive path demultiplexes
+by destination IP. MACVLAN uses the destination MAC and passed two pings in each direction across
+the two segments while the carrier interfaces had no host IPv4 addresses. Turning off forwarding
+in the routing namespace stopped transit. Linux BNEP supports full Ethernet headers for frames
+with different source or destination MACs, but this MACVLAN setup has not been exercised over
+Bluetooth. The production daemon does not yet provision the namespace or run the route tick on
+live PAN links.
+[Linux IPvlan receive path](https://github.com/torvalds/linux/blob/v6.12/drivers/net/ipvlan/ipvlan_core.c#L680)
+· [Linux BNEP frame handling](https://github.com/torvalds/linux/blob/v6.12/net/bluetooth/bnep/core.c#L389-L440)
 
 **T6e1, per-hub addressing (software, 2026-12-14, pure):** `blueroute_core::hub_addressing` (design D8).
 - `choose_hub_segment` gives a hub other than the bootstrap host the allocator's deterministic choice for its `segment_id`. It avoids the bootstrap segment, other hubs' announced segments and the host's own routes.
