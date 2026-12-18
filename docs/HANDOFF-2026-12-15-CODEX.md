@@ -89,10 +89,13 @@ transit traffic; MACVLAN did.
 
 What T7c still needs:
 
-1. **Construct and own the worker** in the running daemon, behind `experimental-join` and
-   `BLUEROUTE_TOPOLOGY_ACT=1`. It must start with a network, stop on leave and when acting is
-   switched off, and withdraw routes and forwarding on every failure. `TopologyRouteWorker::stop`
-   returns the exact teardown result; leave must wait for it.
+1. **Own the worker.** Done in part (2026-12-18): `topology_route_owner.rs` starts one worker per
+   current network and stops it when the network changes or goes, behind `experimental-join`,
+   `BLUEROUTE_TOPOLOGY_RECORDS=1`, `BLUEROUTE_TOPOLOGY_ACT=1` and a new
+   `BLUEROUTE_TOPOLOGY_ROUTES=1`. What is left: leave must wait for the worker's teardown result
+   (`TopologyRouteWorker::stop`) instead of the supervisor noticing within 5 s, and anything that
+   fails must still withdraw routes and forwarding. `RouteOwner::current` is the handle the
+   attachment code will use.
 2. **Live attachments.** Today the TLS listener and the reconnector bind addresses that
    NetworkManager puts on the host-namespace profile or bridge. For a routed network they must
    instead use `connect_owned_panu_carrier` (client) and `PanCarrier::observe_bridge` (host), give

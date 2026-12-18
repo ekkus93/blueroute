@@ -38,6 +38,7 @@ mod single_star;
 mod state_publisher;
 mod topology_actuator;
 mod topology_exchange;
+mod topology_route_owner;
 mod topology_route_worker;
 mod topology_routes;
 
@@ -153,6 +154,10 @@ pub use topology_actuator::{
     publish_member_scope, spawn_member_acting,
 };
 pub use topology_exchange::{TopologyExchange, sending_requested as topology_records_requested};
+pub use topology_route_owner::{
+    OwnerEvent, RouteOwner, RouteWorkerHandle, TOPOLOGY_ROUTES_ENV, routes_requested,
+    spawn_route_owner,
+};
 pub use topology_route_worker::TopologyRouteWorker;
 use zbus::fdo;
 use zbus::message::Header;

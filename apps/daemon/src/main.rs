@@ -214,6 +214,17 @@ async fn run() -> Result<(), Box<dyn Error>> {
             peers: control_peers.clone(),
         })
     });
+    // P9-004 T7c: one isolated routing namespace for the current network, only with records,
+    // acting and `BLUEROUTE_TOPOLOGY_ROUTES=1` all on. It attaches nothing yet.
+    let _route_owner = if topology_records && blueroute_daemon::routes_requested() {
+        Some(blueroute_daemon::spawn_route_owner(
+            control_peers.topology_shared(),
+            config.ipv4_address_pool,
+            NetworkMembershipStore::new(membership_path.clone()),
+        )?)
+    } else {
+        None
+    };
     let peer_trust_operations = Arc::new(configure_vouched_admission(
         DurablePeerTrustOperations::with_peer_pin_store(
             NetworkMembershipStore::new(membership_path.clone()),

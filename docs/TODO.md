@@ -2652,6 +2652,12 @@ live PAN links.
 [Linux IPvlan receive path](https://github.com/torvalds/linux/blob/v6.12/drivers/net/ipvlan/ipvlan_core.c#L680)
 · [Linux BNEP frame handling](https://github.com/torvalds/linux/blob/v6.12/net/bluetooth/bnep/core.c#L389-L440)
 
+**T7c, route owner lifecycle (software, 2026-12-18, switched off):** `topology_route_owner` keeps exactly one `TopologyRouteWorker` for the network this node belongs to, and none otherwise.
+- It runs only in an `experimental-join` build with `BLUEROUTE_TOPOLOGY_RECORDS=1`, `BLUEROUTE_TOPOLOGY_ACT=1` and the new `BLUEROUTE_TOPOLOGY_ROUTES=1`, so single-star networks never create a namespace.
+- A supervisor thread reads the current network from the durable membership every 5 s. A different network stops the old worker before the new one starts. A failed start waits 30 s before the next try. A worker whose teardown failed is dropped and reported, because its result cannot change.
+- Tests use a fake worker: one worker per network, stop before start, failed teardown, start backoff, and a pending retry cleared on leave. Sabotage checked: keeping the old worker, ignoring the retry pause and keeping a worker after a failed teardown each fail a test.
+- Not yet: the worker still attaches nothing. Leave does not wait for the worker's teardown (the supervisor notices within one tick), and no join, restore or reconnect path hands it a carrier. Those are the next T7c steps.
+
 **T6e1, per-hub addressing (software, 2026-12-14, pure):** `blueroute_core::hub_addressing` (design D8).
 - `choose_hub_segment` gives a hub other than the bootstrap host the allocator's deterministic choice for its `segment_id`. It avoids the bootstrap segment, other hubs' announced segments and the host's own routes.
 - `hub_must_yield` settles overlapping announcements the same way on every node:
