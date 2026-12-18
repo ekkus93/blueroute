@@ -118,8 +118,13 @@ fail its test.
 3. **Client path (3a written 2026-12-18: the transport, the lease and the proofs. 3b-1 written: the uplink logic and the reconciler hooks. 3b-2 written: the system client and join runtimes branch on routes mode, still
 not constructed by the daemon).** Carrier mode in join, restore and reconnect, the lease check, and the
    client failure tests.
-4. **Ordering.** Synchronous worker start before attach, and synchronous stop on leave, in
-   `RouteOwner`.
+4. **Ordering (4a written 2026-12-18: `RouteOwner::ensure` and `stop_network`, behind the
+   `RouteWorkers` trait; 4b, calling them from the runtimes and building the mode in `main`, is
+   not).** Synchronous worker start before attach, and synchronous stop on leave, in
+   `RouteOwner`. A create or join asks for its worker before it mutates anything; because it
+   commits membership last, the worker is pinned (ten minutes at most, or until membership
+   names the network) so the 5 s tick does not stop it. A failed teardown on leave is remembered
+   and returned on every retry, so the leave stays unresolved until the daemon restarts.
 5. **Namespace tests.** Both ends in one test over a stand-in carrier, including the crash
    case in rule 4.
 

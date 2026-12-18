@@ -107,8 +107,11 @@ What T7c still needs:
    reconciler hooks) and 3b-2 (the system client runtime and the join runtime branch on routes
    mode: a carrier connect with IP off, `IsolatedClient::attach` on the hub's segment, the
    worker's transport, and detach before the carrier goes on leave, release and cleanup) are
-   written. Still to write: 4 (the daemon constructs the mode; `with_routes` on
-   `LinuxJoinRuntime` is the entry) and 5. None of 3b-2 has run against a real NetworkManager,
+   written, and so is 4a (`RouteOwner::ensure` and `stop_network` behind the `RouteWorkers`
+   trait, `topology_route_owner.rs`). Still to write: 4b (the host and client runtimes call
+   `ensure` before they mutate and `release` after everything else is gone; `main.rs` builds the
+   mode, with `with_routes` on `LinuxJoinRuntime` and `with_addressing` on the host runtime as the
+   entries; the start-up mismatch report) and 5. None of 3b-2 has run against a real NetworkManager,
    BlueZ or kernel; only fakes.
    The design, rules, failure cases and five slices are in
    [P9-004-T7C-ATTACHMENT-DESIGN.md](P9-004-T7C-ATTACHMENT-DESIGN.md); read it first, and note that

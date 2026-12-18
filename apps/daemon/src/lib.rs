@@ -164,7 +164,7 @@ pub use topology_actuator::{
 };
 pub use topology_exchange::{TopologyExchange, sending_requested as topology_records_requested};
 pub use topology_route_owner::{
-    OwnerEvent, RouteOwner, RouteWorkerHandle, TOPOLOGY_ROUTES_ENV, routes_requested,
+    OwnerEvent, RouteOwner, RouteWorkerHandle, RouteWorkers, TOPOLOGY_ROUTES_ENV, routes_requested,
     spawn_route_owner,
 };
 pub use topology_route_worker::TopologyRouteWorker;
