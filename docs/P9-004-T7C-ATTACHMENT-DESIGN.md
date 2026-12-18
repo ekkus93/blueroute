@@ -107,7 +107,7 @@ fail its test.
 
 ## 7. Slices
 
-1. **Host seam.** SPEC change, an addressing source for the host runtime, the worker-backed
+1. **Host seam (written 2026-12-18).** SPEC change, an addressing source for the host runtime, the worker-backed
    implementation, and the host failure tests above.
 2. **Dial split.** `connect_registered_panu_control_session` takes the connect step as a
    parameter. No behaviour change in the default mode.

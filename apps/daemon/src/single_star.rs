@@ -23,6 +23,7 @@ use blueroute_linux::{
 };
 use blueroute_protocol::{ClosingNetwork, DiagnosticInterface, NetworkSummary, UnresolvedLeave};
 
+use crate::HostAddressing;
 use crate::closing::{
     CLOSING_DIRECTORY, ClosingIntent, ClosingStore, ClosureAnnouncer, PreparedLeave,
 };
@@ -538,6 +539,9 @@ pub struct LinuxStarHostRuntime {
     transition: AtomicBool,
     /// How long an operation waits for the transition guard. Zero (the default) fails at once.
     transition_wait: Duration,
+    /// Where the planned address lives: the NetworkManager bridge profile, or a MACVLAN in the
+    /// route worker's namespace (T7c). Chosen once; never mixed.
+    addressing: HostAddressing,
 }
 
 #[derive(Clone)]
@@ -553,6 +557,7 @@ struct ActiveLinuxStarHost {
     advertised: bool,
     bluez: BluezBackend,
     network_backend: NetworkManagerBackend,
+    addressing: HostAddressing,
     /// Service instances the registrations were made with (see `host_repairs_after_restart`).
     bluez_owner: Option<String>,
     network_manager_owner: Option<String>,
@@ -569,6 +574,12 @@ impl LinuxStarHostRuntime {
             transition_wait: HOST_TRANSITION_WAIT,
             ..Self::default()
         }
+    }
+
+    /// The production runtime with its address kept in the route worker's namespace.
+    pub fn with_addressing(mut self, addressing: HostAddressing) -> Self {
+        self.addressing = addressing;
+        self
     }
 
     async fn claim_transition(&self) -> Result<TransitionGuard<'_>, CoreError> {
@@ -637,7 +648,10 @@ impl LinuxStarHostRuntime {
                 "active NAP runtime does not match its planned host address",
             ));
         }
-        let addresses = active.network_backend.addresses().await?;
+        let addresses = active
+            .addressing
+            .observed(&active.network_backend, active.network)
+            .await?;
         Ok(Some(OwnedHostAddresses {
             network: active.network,
             host: active.address.prefix,
@@ -694,6 +708,10 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                 return Ok(None);
             };
             let network = owned.network;
+            // In routes mode the worker observes and binds in its namespace, in one command.
+            if let Some(isolated) = self.addressing.route_worker(network)? {
+                return isolated.bind_listener();
+            }
             let endpoint =
                 crate::owned_nap_control_address_at(network, owned.host, &owned.observed)?;
             let listener =
@@ -712,6 +730,9 @@ impl StarHostRuntime for LinuxStarHostRuntime {
             let Some(owned) = self.observed_owned_host_addresses(&config).await? else {
                 return Ok(None);
             };
+            if let Some(isolated) = self.addressing.route_worker(owned.network)? {
+                return isolated.endpoint();
+            }
             let address =
                 crate::owned_nap_control_address_at(owned.network, owned.host, &owned.observed)?;
             Ok(Some(address))
@@ -729,6 +750,14 @@ impl StarHostRuntime for LinuxStarHostRuntime {
             let Some(owned) = self.observed_owned_host_addresses(&config).await? else {
                 return Ok(None);
             };
+            // A socket made here is in the host namespace, where a routed address does not
+            // exist: refuse rather than bind somewhere else.
+            if self.addressing.is_isolated() {
+                return Err(CoreError::new(
+                    ErrorKind::InvalidState,
+                    "an isolated host's control listener comes from the route worker",
+                ));
+            }
             let listener = crate::bind_owned_nap_control_listener_at(
                 owned.network,
                 owned.host,
@@ -751,7 +780,10 @@ impl StarHostRuntime for LinuxStarHostRuntime {
             let Some(active) = active else {
                 return Ok(None);
             };
-            let addresses = active.network_backend.addresses().await?;
+            let addresses = active
+                .addressing
+                .observed(&active.network_backend, active.network)
+                .await?;
             Ok(Some(owned_interface_diagnostics(
                 active.network,
                 &addresses,
@@ -825,11 +857,16 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                 .ensure_bridge(network, bridge.clone())
                 .await?;
 
-            if let Err(error) = network_backend.ensure_address(address.clone()).await {
+            if let Err(error) = self
+                .addressing
+                .ensure(&network_backend, &bridge, &address)
+                .await
+            {
                 return Err(rollback_setup(
                     error,
                     &bluez,
                     &network_backend,
+                    &self.addressing,
                     network,
                     &adapter,
                     &bridge,
@@ -845,6 +882,7 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                     error,
                     &bluez,
                     &network_backend,
+                    &self.addressing,
                     network,
                     &adapter,
                     &bridge,
@@ -865,6 +903,7 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                         error,
                         &bluez,
                         &network_backend,
+                        &self.addressing,
                         network,
                         &adapter,
                         &bridge,
@@ -888,6 +927,7 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                 advertised: true,
                 bluez,
                 network_backend,
+                addressing: self.addressing.clone(),
                 bluez_owner,
                 network_manager_owner,
             };
@@ -953,15 +993,10 @@ impl StarHostRuntime for LinuxStarHostRuntime {
             // from the profile, or from the interface itself while the profile still lists it
             // (RIG-18: NetworkManager does not put back an address removed with `ip addr del`).
             if !repair.network
-                && (!active
-                    .network_backend
-                    .addresses()
+                && !active
+                    .addressing
+                    .is_live(&active.network_backend, &active.bridge, &active.address)
                     .await?
-                    .contains(&active.address)
-                    || !active
-                        .network_backend
-                        .address_is_live(&active.address)
-                        .await?)
             {
                 repair.network = true;
             }
@@ -973,8 +1008,8 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                     .ensure_bridge(network, active.bridge.clone())
                     .await?;
                 active
-                    .network_backend
-                    .ensure_address(active.address.clone())
+                    .addressing
+                    .ensure(&active.network_backend, &active.bridge, &active.address)
                     .await?;
                 repaired.network_manager_owner = current_network_manager;
             }
@@ -2414,6 +2449,7 @@ async fn rollback_setup(
     original: CoreError,
     bluez: &BluezBackend,
     network_backend: &NetworkManagerBackend,
+    addressing: &HostAddressing,
     network: NetworkId,
     adapter: &blueroute_linux::AdapterHandle,
     bridge: &NetworkInterfaceHandle,
@@ -2425,7 +2461,8 @@ async fn rollback_setup(
     if cleanup_nap && let Err(error) = bluez.stop_nap(adapter.clone()).await {
         failures.push(format!("stop NAP: {error}"));
     }
-    if cleanup_address && let Err(error) = network_backend.remove_address(address.clone()).await {
+    if cleanup_address && let Err(error) = addressing.remove(network_backend, bridge, address).await
+    {
         failures.push(format!("remove address: {error}"));
     }
     if let Err(error) = network_backend
@@ -2487,8 +2524,8 @@ async fn cleanup_active_host(active: &ActiveLinuxStarHost) -> Result<(), CoreErr
         ));
     }
     if let Err(error) = active
-        .network_backend
-        .remove_address(active.address.clone())
+        .addressing
+        .remove(&active.network_backend, &active.bridge, &active.address)
         .await
     {
         failures.push(format!("remove address: {error}"));

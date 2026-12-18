@@ -493,6 +493,16 @@ namespace. Applications must explicitly enter the routing namespace without netw
 administration privileges to use its paths. Runtime PAN attachment, application entry, and
 forwarding wiring are T7c work.
 
+In that routes mode (`BLUEROUTE_TOPOLOGY_ROUTES=1`, off by default and never used by a single
+star), a hosting node's bridge stays a layer 2 carrier owned in NetworkManager and its planned
+address belongs to a MACVLAN the route worker creates in the namespace, so the address is no
+longer a NetworkManager address and a program in the host namespace cannot reach it. The mode is
+chosen once per daemon start and never mixed on one network. With routes mode on and no worker
+running, hosting operations fail instead of falling back to the host namespace, and removing
+the address from a stopped worker succeeds because its namespace, and the MACVLAN in it, is
+gone. P9-004 T7c slice 1 builds the host side
+([design](P9-004-T7C-ATTACHMENT-DESIGN.md)); nothing constructs the isolated mode yet.
+
 ### 12.2 BNEP/PAN data plane
 
 The data plane is standard Bluetooth PAN using BNEP.

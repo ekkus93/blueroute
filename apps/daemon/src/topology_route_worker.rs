@@ -218,6 +218,38 @@ fn owner_unavailable() -> CoreError {
     )
 }
 
+impl crate::HostAttachments for TopologyRouteWorker {
+    fn attach_bridge(
+        &self,
+        bridge: &blueroute_linux::NetworkInterfaceHandle,
+        attachment: LocalSegmentAttachment,
+    ) -> Result<(), CoreError> {
+        // The bridge is observed here, in the daemon's own namespace, immediately before the
+        // worker uses the observation: the worker refuses a carrier that changed since.
+        let carrier = PanCarrier::observe_bridge(bridge.clone())?;
+        self.attach(carrier, attachment)
+    }
+
+    fn attachments(&self) -> Result<Vec<LocalSegmentAttachment>, CoreError> {
+        TopologyRouteWorker::attachments(self)
+    }
+
+    fn detach(&self, segment: SegmentId) -> Result<(), CoreError> {
+        TopologyRouteWorker::detach(self, segment)
+    }
+
+    fn endpoint(&self, segment: SegmentId) -> Result<Option<SocketAddrV4>, CoreError> {
+        self.observed_control_endpoint(segment)
+    }
+
+    fn bind_listener(
+        &self,
+        segment: SegmentId,
+    ) -> Result<Option<crate::ObservedControlListener>, CoreError> {
+        self.bind_guarded_control_listener(segment)
+    }
+}
+
 fn owned_endpoint(
     domain: &IsolatedIpv4Routes,
     segment: SegmentId,

@@ -22,6 +22,7 @@ mod control_tls;
 mod control_worker;
 mod device_name;
 mod enrollment_transport;
+mod host_addressing;
 mod join_authorization;
 mod join_control;
 mod join_network;
@@ -102,6 +103,9 @@ pub use control_worker::{
 };
 pub use device_name::DeviceNameStore;
 pub use enrollment_transport::enroll_confirmed_control_candidate;
+pub use host_addressing::{
+    HostAddressBackend, HostAddressing, HostAttachments, HostAttachmentsSource, IsolatedHost,
+};
 pub use join_authorization::{
     JoinCommitAuthorization, JoinCommitReceipt, PendingHostCommitAuthorization,
 };
