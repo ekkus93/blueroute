@@ -484,6 +484,15 @@ Required areas:
 - error mapping;
 - capability and failure reporting.
 
+Experimental cross-star IPv4 route writes (P9-004 T7b) belong to a new, private Linux
+network namespace per local BlueRoute network. Only its BlueRoute worker may administer
+networking there, including attachment changes. The writer uses its own live route ledger,
+checks non-owned destinations in the namespace before additions, and deletes only an exact
+observed route it installed. It never writes topology routes or policy rules to the host
+namespace. Applications must explicitly enter the routing namespace without network
+administration privileges to use its paths. Runtime PAN attachment, application entry, and
+forwarding wiring are T7c work.
+
 ### 12.2 BNEP/PAN data plane
 
 The data plane is standard Bluetooth PAN using BNEP.

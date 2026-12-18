@@ -155,6 +155,15 @@ jobs:
       - name: Early and late host-leave faults over a private bus into a real client (CCF-INTEGRATION-01)
         run: dbus-run-session -- cargo test -p blueroute-daemon --lib --locked -- --ignored --exact closure_tests::ccf_integration_early_and_late_leave_faults_over_dbus_into_a_real_client
 
+      - name: Allow disposable user namespaces for the routing tests (P9-004 T7b)
+        # Newer Ubuntu runners restrict unprivileged user namespaces through AppArmor. The tests
+        # below create a private user and network namespace; if this setting is absent, they
+        # fail loudly rather than skip.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Isolated route writer, MACVLAN attachments and forwarding in a private namespace (P9-004 T7b)
+        run: unshare --user --map-root-user --net cargo test -p blueroute-linux --test isolated_routes --locked -- --ignored
+
       - name: Validate CLI typed broker error exits
         run: dbus-run-session -- cargo test -p blueroute --test cli_exit_contract --locked cli_exit_statuses_propagate_typed_broker_failures -- --ignored --exact
 

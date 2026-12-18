@@ -3,11 +3,12 @@ use std::net::{IpAddr, Ipv4Addr};
 use blueroute_core::{CoreError, ErrorKind, IpPrefix};
 use rustix::fd::OwnedFd;
 use rustix::net::netdevice;
-use rustix::net::netlink::SocketAddrNetlink;
-use rustix::net::{
-    AddressFamily, RecvFlags, SendFlags, SocketType, bind, connect, recv, send, socket,
-};
+use rustix::net::{AddressFamily, RecvFlags, recv};
 
+use crate::route_netlink::{
+    NETLINK_HEADER_LEN, align4, netlink_message, protocol_error, read_u16, read_u32, route_socket,
+    send_exact,
+};
 use crate::{InterfaceAddress, NetworkInterfaceHandle};
 
 const NLMSG_ERROR: u16 = 2;
@@ -17,6 +18,7 @@ const RTM_DELADDR: u16 = 21;
 const RTM_GETADDR: u16 = 22;
 const NLM_F_REQUEST: u16 = 0x0001;
 const NLM_F_ACK: u16 = 0x0004;
+const NLM_F_DUMP_INTR: u16 = 0x0010;
 const NLM_F_ROOT: u16 = 0x0100;
 const NLM_F_MATCH: u16 = 0x0200;
 const NLM_F_EXCL: u16 = 0x0200;
@@ -25,7 +27,6 @@ const NLM_F_DUMP: u16 = NLM_F_ROOT | NLM_F_MATCH;
 const IFA_ADDRESS: u16 = 1;
 const IFA_LOCAL: u16 = 2;
 const NLA_TYPE_MASK: u16 = 0x3fff;
-const NETLINK_HEADER_LEN: usize = 16;
 const IFADDR_MESSAGE_LEN: usize = 8;
 const ATTRIBUTE_HEADER_LEN: usize = 4;
 const REQUEST_SEQUENCE: u32 = 1;
@@ -172,6 +173,18 @@ struct Ipv4InterfacePrefix {
     prefix_len: u8,
 }
 
+pub(crate) fn has_ipv4_address(
+    socket: &OwnedFd,
+    index: u32,
+    prefix: IpPrefix,
+) -> Result<bool, CoreError> {
+    Ok(ipv4_addresses(socket, index)?.contains(&ipv4_prefix(prefix)?))
+}
+
+pub(crate) fn has_any_ipv4_address(socket: &OwnedFd, index: u32) -> Result<bool, CoreError> {
+    Ok(!ipv4_addresses(socket, index)?.is_empty())
+}
+
 fn ipv4_prefix(prefix: IpPrefix) -> Result<Ipv4InterfacePrefix, CoreError> {
     match prefix.address {
         IpAddr::V4(address) if prefix.prefix_len <= 32 => Ok(Ipv4InterfacePrefix {
@@ -183,33 +196,6 @@ fn ipv4_prefix(prefix: IpPrefix) -> Result<Ipv4InterfacePrefix, CoreError> {
             "kernel PANU address backend currently accepts only IPv4 prefixes",
         )),
     }
-}
-
-fn route_socket() -> Result<OwnedFd, CoreError> {
-    let socket = socket(AddressFamily::NETLINK, SocketType::RAW, None).map_err(|error| {
-        CoreError::with_diagnostic(
-            ErrorKind::NetworkBackendUnavailable,
-            "failed to open a NETLINK_ROUTE socket",
-            error.to_string(),
-        )
-    })?;
-    let local = SocketAddrNetlink::new(0, 0);
-    bind(&socket, &local).map_err(|error| {
-        CoreError::with_diagnostic(
-            ErrorKind::NetworkBackendUnavailable,
-            "failed to bind a NETLINK_ROUTE socket",
-            error.to_string(),
-        )
-    })?;
-    let kernel = SocketAddrNetlink::new(0, 0);
-    connect(&socket, &kernel).map_err(|error| {
-        CoreError::with_diagnostic(
-            ErrorKind::NetworkBackendUnavailable,
-            "failed to connect a NETLINK_ROUTE socket to the kernel",
-            error.to_string(),
-        )
-    })?;
-    Ok(socket)
 }
 
 fn interface_index(socket: &OwnedFd, interface: &NetworkInterfaceHandle) -> Result<u32, CoreError> {
@@ -232,13 +218,16 @@ fn ipv4_addresses(
     let mut addresses: Vec<Ipv4InterfacePrefix> = Vec::new();
     let mut buffer = vec![0_u8; 65_536];
     loop {
-        let (_, received) = recv(socket, &mut buffer[..], RecvFlags::empty()).map_err(|error| {
+        let (_, received) = recv(socket, &mut buffer[..], RecvFlags::TRUNC).map_err(|error| {
             CoreError::with_diagnostic(
                 ErrorKind::NetworkBackendUnavailable,
                 "failed to read a NETLINK_ROUTE address response",
                 error.to_string(),
             )
         })?;
+        if received == 0 || received > buffer.len() {
+            return Err(protocol_error("empty or truncated IPv4 address dump"));
+        }
         let mut offset = 0;
         while offset < received {
             let message = netlink_message(&buffer[offset..received])?;
@@ -248,8 +237,12 @@ fn ipv4_addresses(
                     message.sequence
                 )));
             }
+            if message.flags & NLM_F_DUMP_INTR != 0 {
+                return Err(protocol_error("kernel interrupted IPv4 address dump"));
+            }
             match message.message_type {
                 NLMSG_DONE => {
+                    parse_netlink_ack(message.payload)?;
                     addresses.sort_by_key(|prefix| (prefix.address, prefix.prefix_len));
                     addresses.dedup();
                     return Ok(addresses);
@@ -300,50 +293,6 @@ fn change_address(
             offset += align4(message.length);
         }
     }
-}
-
-fn send_exact(socket: &OwnedFd, request: &[u8]) -> Result<(), CoreError> {
-    let sent = send(socket, request, SendFlags::empty()).map_err(|error| {
-        CoreError::with_diagnostic(
-            ErrorKind::NetworkBackendUnavailable,
-            "failed to send a NETLINK_ROUTE request",
-            error.to_string(),
-        )
-    })?;
-    if sent != request.len() {
-        return Err(CoreError::with_diagnostic(
-            ErrorKind::NetworkBackendUnavailable,
-            "NETLINK_ROUTE request was only partially sent",
-            format!("sent={sent} expected={}", request.len()),
-        ));
-    }
-    Ok(())
-}
-
-struct NetlinkMessage<'a> {
-    length: usize,
-    message_type: u16,
-    sequence: u32,
-    payload: &'a [u8],
-}
-
-fn netlink_message(bytes: &[u8]) -> Result<NetlinkMessage<'_>, CoreError> {
-    if bytes.len() < NETLINK_HEADER_LEN {
-        return Err(protocol_error("truncated netlink header"));
-    }
-    let length = read_u32(&bytes[0..4])? as usize;
-    if length < NETLINK_HEADER_LEN || length > bytes.len() {
-        return Err(protocol_error(format!(
-            "invalid netlink message length {length} for {} available bytes",
-            bytes.len()
-        )));
-    }
-    Ok(NetlinkMessage {
-        length,
-        message_type: read_u16(&bytes[4..6])?,
-        sequence: read_u32(&bytes[8..12])?,
-        payload: &bytes[NETLINK_HEADER_LEN..length],
-    })
 }
 
 fn parse_netlink_ack(payload: &[u8]) -> Result<(), CoreError> {
@@ -471,30 +420,6 @@ fn push_u16(buffer: &mut Vec<u8>, value: u16) {
 
 fn push_u32(buffer: &mut Vec<u8>, value: u32) {
     buffer.extend_from_slice(&value.to_ne_bytes());
-}
-
-fn read_u16(bytes: &[u8]) -> Result<u16, CoreError> {
-    Ok(u16::from_ne_bytes(bytes.try_into().map_err(|_| {
-        protocol_error("invalid two-byte netlink field")
-    })?))
-}
-
-fn read_u32(bytes: &[u8]) -> Result<u32, CoreError> {
-    Ok(u32::from_ne_bytes(bytes.try_into().map_err(|_| {
-        protocol_error("invalid four-byte netlink field")
-    })?))
-}
-
-const fn align4(length: usize) -> usize {
-    (length + 3) & !3
-}
-
-fn protocol_error(diagnostic: impl Into<String>) -> CoreError {
-    CoreError::with_diagnostic(
-        ErrorKind::ProtocolError,
-        "received malformed rtnetlink data from the kernel",
-        diagnostic,
-    )
 }
 
 fn format_prefixes(prefixes: &[Ipv4InterfacePrefix]) -> String {

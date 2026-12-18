@@ -7,6 +7,7 @@
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4, TcpStream};
+use std::os::fd::OwnedFd;
 use std::time::Instant;
 
 use rustix::event::{PollFd, PollFlags, poll};
@@ -27,7 +28,7 @@ pub fn connect_tcp_from_ipv4(
     destination: SocketAddrV4,
     deadline: Instant,
 ) -> io::Result<TcpStream> {
-    connect_tcp_impl(source, destination, None, deadline)
+    start_tcp_connect(source, destination, None, deadline)?.finish()
 }
 
 /// Bind the TCP socket to both the exact source IPv4 address and the Linux
@@ -40,22 +41,32 @@ pub fn connect_tcp_from_ipv4_on_device(
     interface: &NetworkInterfaceHandle,
     deadline: Instant,
 ) -> io::Result<TcpStream> {
-    connect_tcp_impl(source, destination, Some(interface.as_str()), deadline)
+    start_tcp_connect(source, destination, Some(interface.as_str()), deadline)?.finish()
 }
 
-fn connect_tcp_impl(
+/// A source-bound connect in progress. Its socket retains the namespace in which it was
+/// created. Wait on the caller's thread so the routing owner can continue processing changes.
+#[must_use = "dropping the pending dial closes its socket"]
+pub struct PendingIpv4Connect {
+    fd: OwnedFd,
+    source: Ipv4Addr,
+    deadline: Instant,
+    in_progress: bool,
+}
+
+fn timeout() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        "source-bound TCP dial deadline expired",
+    )
+}
+
+pub(crate) fn start_tcp_connect(
     source: Ipv4Addr,
     destination: SocketAddrV4,
     interface: Option<&str>,
     deadline: Instant,
-) -> io::Result<TcpStream> {
-    fn timeout() -> io::Error {
-        io::Error::new(
-            io::ErrorKind::TimedOut,
-            "source-bound TCP dial deadline expired",
-        )
-    }
-
+) -> io::Result<PendingIpv4Connect> {
     if Instant::now() >= deadline {
         return Err(timeout());
     }
@@ -87,42 +98,65 @@ fn connect_tcp_impl(
     if Instant::now() >= deadline {
         return Err(timeout());
     }
-    match connect(&fd, &destination) {
-        Ok(()) => {}
-        Err(Errno::INPROGRESS) => loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(timeout());
-            }
-            let wait = Timespec {
-                tv_sec: remaining.as_secs().min(i64::MAX as u64) as i64,
-                tv_nsec: i64::from(remaining.subsec_nanos()),
-            };
-            let mut ready = [PollFd::new(&fd, PollFlags::OUT)];
-            match poll(&mut ready, Some(&wait)) {
-                Ok(0) => return Err(timeout()),
-                Ok(_) => match socket_error(&fd).map_err(io::Error::from)? {
-                    Ok(()) => break,
-                    Err(error) => return Err(io::Error::from(error)),
-                },
-                Err(Errno::INTR) => continue,
-                Err(error) => return Err(io::Error::from(error)),
-            }
-        },
+    let in_progress = match connect(&fd, &destination) {
+        Ok(()) => false,
+        Err(Errno::INPROGRESS) => true,
         Err(error) => return Err(io::Error::from(error)),
+    };
+    Ok(PendingIpv4Connect {
+        fd,
+        source,
+        deadline,
+        in_progress,
+    })
+}
+
+impl PendingIpv4Connect {
+    /// Return a blocking, source-verified TCP stream once connected.
+    pub fn finish(self) -> io::Result<TcpStream> {
+        let Self {
+            fd,
+            source,
+            deadline,
+            in_progress,
+        } = self;
+        if in_progress {
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(timeout());
+                }
+                let wait = Timespec {
+                    tv_sec: remaining.as_secs().min(i64::MAX as u64) as i64,
+                    tv_nsec: i64::from(remaining.subsec_nanos()),
+                };
+                let mut ready = [PollFd::new(&fd, PollFlags::OUT)];
+                match poll(&mut ready, Some(&wait)) {
+                    Ok(0) => return Err(timeout()),
+                    Ok(_) => {
+                        socket_error(&fd)
+                            .map_err(io::Error::from)?
+                            .map_err(io::Error::from)?;
+                        break;
+                    }
+                    Err(Errno::INTR) => continue,
+                    Err(error) => return Err(io::Error::from(error)),
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(timeout());
+        }
+        let stream = TcpStream::from(fd);
+        stream.set_nonblocking(false)?;
+        if stream.local_addr()?.ip() != IpAddr::V4(source) {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrNotAvailable,
+                "TCP socket did not retain its explicitly bound source address",
+            ));
+        }
+        Ok(stream)
     }
-    if Instant::now() >= deadline {
-        return Err(timeout());
-    }
-    let stream = TcpStream::from(fd);
-    stream.set_nonblocking(false)?;
-    if stream.local_addr()?.ip() != IpAddr::V4(source) {
-        return Err(io::Error::new(
-            io::ErrorKind::AddrNotAvailable,
-            "TCP socket did not retain its explicitly bound source address",
-        ));
-    }
-    Ok(stream)
 }
 
 #[cfg(test)]

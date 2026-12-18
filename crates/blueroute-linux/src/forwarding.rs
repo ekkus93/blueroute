@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use blueroute_core::{CoreError, ErrorKind};
 
-const IPV4_FORWARD_SYSCTL: &str = "/proc/sys/net/ipv4/ip_forward";
+pub(crate) const IPV4_FORWARD_SYSCTL: &str = "/proc/sys/net/ipv4/ip_forward";
 const RUNTIME_DIR: &str = "/run/blueroute";
 const LEASE_FILE: &str = "ipv4-forwarding-v1.state";
 const LEASE_SCHEMA: &str = "1";
@@ -211,7 +211,7 @@ impl ForwardingLease {
     }
 }
 
-fn read_forwarding_value(path: &Path) -> Result<bool, CoreError> {
+pub(crate) fn read_forwarding_value(path: &Path) -> Result<bool, CoreError> {
     let value = fs::read_to_string(path)
         .map_err(|error| io_error("failed to read kernel IPv4 forwarding state", path, error))?;
     match value.trim() {
@@ -225,7 +225,7 @@ fn read_forwarding_value(path: &Path) -> Result<bool, CoreError> {
     }
 }
 
-fn write_forwarding_value(path: &Path, enabled: bool) -> Result<(), CoreError> {
+pub(crate) fn write_forwarding_value(path: &Path, enabled: bool) -> Result<(), CoreError> {
     fs::write(path, if enabled { "1\n" } else { "0\n" }).map_err(|error| {
         io_error(
             if enabled {

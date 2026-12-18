@@ -161,6 +161,13 @@ explicit, PolicyKit-gated router approval before a node is used as one. So D3 on
 through hubs that carry a router approval. How that approval reaches every node is open question
 4.
 
+The approved T7b boundary is a new Linux network namespace per local BlueRoute network. The
+route worker is the sole administrator of routes and attachments in that namespace. The
+namespace starts without host routes or policy rules. Ownership is recorded in a runtime ledger
+and confirmed against the kernel before deletion. An application must opt into the namespace
+without networking administration privileges to use its routes. T7c will connect the verified PAN
+attachments and forwarding lease to this boundary and provide explicit application access.
+
 ### D10. Loss, flapping and partial failure
 
 - Each node keeps one `TopologyRebuildGate` for its local part of the plan.

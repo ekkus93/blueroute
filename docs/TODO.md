@@ -2533,6 +2533,72 @@ reconciler rejects foreign IPv4 prefix overlaps before upserts and permits ordin
 routes to coexist. With a fake operator, tests apply a route and withdraw it on loss of router
 approval while preserving foreign routes.
 
+Privileged application and withdrawal were still open at that point. NetworkManager's route enumeration
+reads BlueRoute-owned profiles. The documented NetworkManager version checks cover settings or
+applied-connection changes and provide no atomic kernel-table ownership or collision check.
+A privileged operator still needs complete foreign-inclusive route observation and atomic
+ownership and previous-state checks at the write boundary before the daemon can use it.
+[NetworkManager profile API](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.Settings.Connection.html)
+and [device API](https://www.networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.Device.html).
+
+In a disposable `unshare --user --map-root-user --net` namespace on Linux 6.12.118 with
+iproute2 6.15.0, `ip -4 route add` on `lo` accepted both a `/15` and an overlapping `/24`
+at metric 20, and accepted the same `/24` at metric 21. Repeating the `/24` at metric 21
+returned `File exists`. Exclusive insertion alone cannot enforce the executor's
+prefix-collision rule.
+
+Two additional checks in disposable user and network namespaces on the same kernel narrowed the
+options for a live writer:
+
+- Two exclusive IPv4 route inserts sent in one `NETLINK_ROUTE` datagram returned success for the
+  first insert and `EEXIST` for the second. The first route remained installed. Batching route
+  requests does not provide a transaction. The kernel documents `NLM_F_ATOMIC` as unused and
+  defines exclusive creation per object. [Linux netlink documentation](https://kernel.org/doc/html/next/userspace-api/netlink/intro.html)
+- A dedicated routing table with a main-table lookup suppressing the default route, followed by
+  a destination-scoped lookup in the dedicated table, preserved the ordinary default path and
+  let a newly added overlapping main-table route win. A later rule for an overlapping prefix in
+  another table lost to the dedicated lookup. This setup cannot preserve arbitrary existing or
+  concurrently added policy routing. [Linux policy-routing manual](https://man7.org/linux/man-pages/man8/ip-rule.8.html)
+
+**T7b, isolated IPv4 route writer (software complete, 2026-12-16):** The maintainer chose a separate
+network namespace with explicit application access. The Linux writer creates a fresh namespace on
+a dedicated thread and checks that it is still in that namespace before reconciling. It confirms
+the live attachment address, carrier and gateway, observes foreign destinations across the
+namespace's IPv4 tables, and uses exclusive insertion, exact-key replacement and exact deletion.
+Metric changes delete the previous entry before inserting the new key. An ambiguous acknowledgement
+stops further writes in the affected namespace. The ownership ledger is scoped to the lifetime of
+the namespace and never inferred from the kernel protocol tag alone. T7c still needs to provision
+PAN attachments and application access in this domain, run the reconciler behind the acting gate,
+and manage forwarding and shutdown.
+
+On Linux 6.12.118 with iproute2 6.15.0, two kernel tests passed with
+`unshare --user --map-root-user --net cargo test -p blueroute-linux --test isolated_routes --locked -- --ignored`.
+They exercised insertion, next-hop and metric changes, idempotence, stale-address and carrier
+checks, preserving foreign routes across tables and exact-key replacements, withdrawal after
+carrier loss, and refusal to run after leaving the private namespace. The carrier-loss test failed
+before the ownership check accounted for the kernel's transient `linkdown` flag.
+
+**T7c, Linux MACVLAN attachment backend (software, 2026-12-16):** The isolated worker accepts a
+carrier observation from its parent namespace after the caller has checked BlueRoute ownership.
+It rechecks the carrier's interface index, MAC address, link state and lack of host IPv4 addresses.
+It refuses an occupied child name or a conflicting IPv4 prefix, creates a MACVLAN directly in
+the isolated namespace, and leases the planned IPv4 address there. The worker verifies the
+child's MAC, type and parent index before acting on it. An owned child can be cleaned up after a
+rename, carrier loss or worker exit. Carrier and foreign routes are preserved. The daemon's
+route tick reads the worker's live owned attachments.
+
+The real-kernel test covered stale carrier observations, foreign links and routing tables,
+address placement, traffic to a virtual peer, cleanup after a rename, and cleanup while another
+process can still hold the namespace. Run it with
+`unshare --user --map-root-user --net cargo test -p blueroute-linux --test isolated_routes --locked -- --ignored`.
+
+The same worker can bind a nonblocking control listener or dial a directly attached peer from
+the verified namespace address and interface. The kernel test transfers both sockets to a
+thread in the carrier's namespace and exercises TCP in both directions. It rejects an
+off-segment dial and a listener request after the attachment loses its expected interface name.
+The existing control workers still need to adopt these sockets and revalidate their ownership
+through join, restore, reconnect, and leave.
+
 **T6e1, per-hub addressing (software, 2026-12-14, pure):** `blueroute_core::hub_addressing` (design D8).
 - `choose_hub_segment` gives a hub other than the bootstrap host the allocator's deterministic choice for its `segment_id`. It avoids the bootstrap segment, other hubs' announced segments and the host's own routes.
 - `hub_must_yield` settles overlapping announcements the same way on every node:
