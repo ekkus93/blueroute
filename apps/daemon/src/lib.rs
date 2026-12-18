@@ -115,7 +115,8 @@ pub use join_network::{
     JoinPanLink, JoinRuntime, LinuxJoinRuntime, TransactionalJoinNetworkOperations,
 };
 pub use outbound_control::{
-    JoinerTopology, PanuControlRoute, connect_registered_panu_control_session,
+    ControlConnector, ControlDial, JoinerTopology, PanuControlRoute, connect_in_host_namespace,
+    connect_registered_panu_control_session, connect_registered_panu_control_session_with,
     planned_panu_control_endpoint, run_registered_panu_supervision_until_stopped,
     supervise_registered_panu_control_session,
 };

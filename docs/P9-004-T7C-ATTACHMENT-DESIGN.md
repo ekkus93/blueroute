@@ -109,7 +109,7 @@ fail its test.
 
 1. **Host seam (written 2026-12-18).** SPEC change, an addressing source for the host runtime, the worker-backed
    implementation, and the host failure tests above.
-2. **Dial split.** `connect_registered_panu_control_session` takes the connect step as a
+2. **Dial split (written 2026-12-18).** `connect_registered_panu_control_session` takes the connect step as a
    parameter. No behaviour change in the default mode.
 3. **Client path.** Carrier mode in join, restore and reconnect, the lease check, and the
    client failure tests.

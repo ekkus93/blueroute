@@ -6,7 +6,7 @@
 //! registry admission all succeed. This seam does not enable JoinNetwork:
 //! production PANU discovery, pre-join enrollment and reconnect are still open.
 
-use std::net::{IpAddr, Shutdown, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddrV4, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -17,8 +17,8 @@ use blueroute_core::{
 };
 use blueroute_linux::{
     ActiveIpv4Prefix, BluezBackend, BluezLinkChanges, InterfaceAddress, IpNetworkBackend,
-    IpNetworkObservationBackend, NetworkManagerBackend, NetworkManagerChanges, PeerHandle,
-    connect_tcp_from_ipv4_on_device,
+    IpNetworkObservationBackend, NetworkInterfaceHandle, NetworkManagerBackend,
+    NetworkManagerChanges, PeerHandle, connect_tcp_from_ipv4_on_device,
 };
 use blueroute_protocol::control::ControlMessage;
 use blueroute_protocol::session::ControlSessionRegistry;
@@ -189,6 +189,61 @@ pub fn connect_registered_panu_control_session<'a>(
     setup: ApprovedControlSetup,
     registry: Arc<Mutex<ControlSessionRegistry>>,
 ) -> Result<RegisteredControlSession<'a>, CoreError> {
+    connect_registered_panu_control_session_with(
+        route,
+        local,
+        expected,
+        trust,
+        setup,
+        registry,
+        &connect_in_host_namespace,
+    )
+}
+
+/// What a control dial is given: the owned source address, the planned endpoint, the PANU
+/// device it must leave from, and the handshake deadline (T7c slice 2).
+pub struct ControlDial<'a> {
+    pub source: Ipv4Addr,
+    pub endpoint: SocketAddrV4,
+    pub interface: &'a NetworkInterfaceHandle,
+    pub deadline: Instant,
+}
+
+/// The one step of the dial that differs between modes: making the source-bound TCP connection.
+/// Every guard, the post-connect source check and the TLS session stay in the caller.
+pub type ControlConnector<'a> = dyn Fn(ControlDial<'_>) -> Result<TcpStream, CoreError> + 'a;
+
+/// The default: a socket made in the daemon's own namespace, bound to the PANU device.
+pub fn connect_in_host_namespace(dial: ControlDial<'_>) -> Result<TcpStream, CoreError> {
+    connect_tcp_from_ipv4_on_device(
+        dial.source,
+        dial.endpoint,
+        dial.interface,
+        dial.deadline,
+    )
+    .map_err(|error| {
+        CoreError::with_diagnostic(
+            ErrorKind::PanFailure,
+            "unable to dial the planned NAP control endpoint from the owned PANU address and device",
+            error.to_string(),
+        )
+    })
+}
+
+/// `connect_registered_panu_control_session` with its connect step supplied. The connector is
+/// called only after the route, the pin, the deadline, the durable approval, the live lease and
+/// the BlueZ attachment have all been checked, and its socket is refused unless it left from
+/// the owned source address.
+#[allow(clippy::too_many_arguments)]
+pub fn connect_registered_panu_control_session_with<'a>(
+    route: PanuControlRoute<'_>,
+    local: &LocalControlTlsIdentity,
+    expected: PinnedControlTlsPeer,
+    trust: &'a DurablePeerTrustOperations,
+    setup: ApprovedControlSetup,
+    registry: Arc<Mutex<ControlSessionRegistry>>,
+    connector: &ControlConnector<'_>,
+) -> Result<RegisteredControlSession<'a>, CoreError> {
     if route.node != local.node() {
         return Err(CoreError::new(
             ErrorKind::InvalidState,
@@ -250,34 +305,15 @@ pub fn connect_registered_panu_control_session<'a>(
     };
     // Bind the source *before* connect. A post-connect source-address check
     // alone could already have sent an untrusted SYN over another interface.
-    let socket =
-
-        connect_tcp_from_ipv4_on_device(
-            source_ip,
+    let socket = dial_owned_source(
+        connector,
+        ControlDial {
+            source: source_ip,
             endpoint,
-            route.link.interface(),
-            setup.handshake_deadline,
-        ).map_err(|error| {
-            CoreError::with_diagnostic(
-                ErrorKind::PanFailure,
-                "unable to dial the planned NAP control endpoint from the owned PANU address and device",
-                error.to_string(),
-            )
-        })?;
-    let source = socket.local_addr().map_err(|error| {
-        CoreError::with_diagnostic(
-            ErrorKind::PanFailure,
-            "unable to inspect outbound PANU control source address",
-            error.to_string(),
-        )
-    })?;
-    if source.ip() != route.lease.address().prefix.address {
-        let _ = socket.shutdown(Shutdown::Both);
-        return Err(CoreError::new(
-            ErrorKind::InvalidState,
-            "outbound control TCP source does not match the owned PANU address",
-        ));
-    }
+            interface: route.link.interface(),
+            deadline: setup.handshake_deadline,
+        },
+    )?;
     let network = setup.network;
     let peer = expected.node();
     let fingerprint = expected.fingerprint();
@@ -314,6 +350,31 @@ pub fn connect_registered_panu_control_session<'a>(
         }
         Ok(())
     })
+}
+
+/// Dial with `connector`, then refuse a socket that did not leave from `dial.source`: the
+/// connector is trusted to bind, but a mistake must not become an authenticated session.
+fn dial_owned_source(
+    connector: &ControlConnector<'_>,
+    dial: ControlDial<'_>,
+) -> Result<TcpStream, CoreError> {
+    let source = dial.source;
+    let socket = connector(dial)?;
+    let local = socket.local_addr().map_err(|error| {
+        CoreError::with_diagnostic(
+            ErrorKind::PanFailure,
+            "unable to inspect outbound PANU control source address",
+            error.to_string(),
+        )
+    })?;
+    if local.ip() != IpAddr::V4(source) {
+        let _ = socket.shutdown(Shutdown::Both);
+        return Err(CoreError::new(
+            ErrorKind::InvalidState,
+            "outbound control TCP source does not match the owned PANU address",
+        ));
+    }
+    Ok(socket)
 }
 
 /// Keep a registered transport only after all post-handshake ownership and
@@ -1518,6 +1579,171 @@ mod tests {
         .err()
         .expect("wrong network pin must be denied before dialing");
         assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
+    }
+
+    fn loopback_pair() -> (std::net::TcpListener, SocketAddrV4) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let std::net::SocketAddr::V4(endpoint) = listener.local_addr().unwrap() else {
+            unreachable!("bound to an IPv4 address");
+        };
+        (listener, endpoint)
+    }
+
+    #[test]
+    fn the_connector_is_given_the_owned_dial_and_its_matching_socket_is_returned() {
+        let (listener, endpoint) = loopback_pair();
+        let interface = NetworkInterfaceHandle::new("bnep-slice2").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = Mutex::new(None);
+        let connector = |dial: ControlDial<'_>| {
+            *seen.lock().unwrap() = Some((
+                dial.source,
+                dial.endpoint,
+                dial.interface.clone(),
+                dial.deadline,
+            ));
+            TcpStream::connect(dial.endpoint).map_err(|error| {
+                CoreError::with_diagnostic(ErrorKind::PanFailure, "test dial", error.to_string())
+            })
+        };
+        let socket = dial_owned_source(
+            &connector,
+            ControlDial {
+                source: Ipv4Addr::LOCALHOST,
+                endpoint,
+                interface: &interface,
+                deadline,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            socket.peer_addr().unwrap(),
+            std::net::SocketAddr::V4(endpoint)
+        );
+        assert_eq!(
+            seen.lock().unwrap().clone().unwrap(),
+            (Ipv4Addr::LOCALHOST, endpoint, interface, deadline)
+        );
+        drop(listener);
+    }
+
+    #[test]
+    fn a_socket_that_left_from_another_source_is_shut_down_and_refused() {
+        let (listener, endpoint) = loopback_pair();
+        let interface = NetworkInterfaceHandle::new("bnep-slice2").unwrap();
+        // The connector hands back a loopback socket although the owned source is another address.
+        let connector = |dial: ControlDial<'_>| {
+            TcpStream::connect(dial.endpoint)
+                .map_err(|error| CoreError::new(ErrorKind::PanFailure, error.to_string()))
+        };
+        let error = dial_owned_source(
+            &connector,
+            ControlDial {
+                source: Ipv4Addr::new(10, 201, 0, 2),
+                endpoint,
+                interface: &interface,
+                deadline: Instant::now() + Duration::from_secs(5),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidState);
+        // The refused socket was closed: the listener's side reads end of stream.
+        let (mut accepted, _) = listener.accept().unwrap();
+        accepted
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut byte = [0_u8; 1];
+        assert_eq!(std::io::Read::read(&mut accepted, &mut byte).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_connector_failure_is_returned_as_it_is() {
+        let interface = NetworkInterfaceHandle::new("bnep-slice2").unwrap();
+        let connector = |_: ControlDial<'_>| -> Result<TcpStream, CoreError> {
+            Err(CoreError::new(ErrorKind::PanFailure, "no route"))
+        };
+        let error = dial_owned_source(
+            &connector,
+            ControlDial {
+                source: Ipv4Addr::LOCALHOST,
+                endpoint: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9),
+                interface: &interface,
+                deadline: Instant::now() + Duration::from_secs(1),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PanFailure);
+        assert_eq!(error.message(), "no route");
+    }
+
+    #[test]
+    fn the_host_namespace_connector_reports_a_failed_dial_as_a_pan_failure() {
+        let (listener, endpoint) = loopback_pair();
+        drop(listener);
+        let interface = NetworkInterfaceHandle::new("lo").unwrap();
+        let error = connect_in_host_namespace(ControlDial {
+            source: Ipv4Addr::LOCALHOST,
+            endpoint,
+            interface: &interface,
+            deadline: Instant::now() + Duration::from_secs(2),
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PanFailure);
+        assert!(error.diagnostic().is_some());
+    }
+
+    #[test]
+    fn a_guard_refusal_never_reaches_the_connector() {
+        let network = NetworkId::from_bytes([0x4d; 16]);
+        let other = NetworkId::from_bytes([0x4e; 16]);
+        let (link, lease, pool) = fixtures(network);
+        let local = LocalControlTlsIdentity::generate(CLIENT).unwrap();
+        let remote =
+            LocalControlTlsIdentity::generate(blueroute_core::NodeId::from_bytes([2; 16])).unwrap();
+        let expected =
+            PinnedControlTlsPeer::new(other, remote.node(), remote.fingerprint()).unwrap();
+        let trust = DurablePeerTrustOperations::new(NetworkMembershipStore::new(
+            std::env::temp_dir().join("blueroute-outbound-test-nonexistent-membership"),
+        ));
+        let mut deadline = ConnectionDeadline::new(0);
+        deadline.advance(ConnectionStage::TlsHandshake, 1).unwrap();
+        deadline.advance(ConnectionStage::Hello, 2).unwrap();
+        deadline.advance(ConnectionStage::Active, 3).unwrap();
+        let setup = ApprovedControlSetup {
+            network,
+            facts: HelloFacts {
+                software_version: "outbound-test".to_owned(),
+                capabilities: blueroute_core::NodeCapabilities::default(),
+                segment: None,
+                direct_neighbors: Vec::new(),
+            },
+            handshake_deadline: Instant::now() + Duration::from_secs(1),
+            active_deadline: deadline,
+        };
+        let called = AtomicBool::new(false);
+        let connector = |_: ControlDial<'_>| -> Result<TcpStream, CoreError> {
+            called.store(true, Ordering::SeqCst);
+            Err(CoreError::new(ErrorKind::Internal, "must not be called"))
+        };
+        let error = connect_registered_panu_control_session_with(
+            PanuControlRoute {
+                link: &link,
+                lease: &lease,
+                pool,
+                node: local.node(),
+                segment: None,
+            },
+            &local,
+            expected,
+            &trust,
+            setup,
+            Arc::new(Mutex::new(ControlSessionRegistry::new())),
+            &connector,
+        )
+        .err()
+        .expect("a wrong network pin is refused first");
+        assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
+        assert!(!called.load(Ordering::SeqCst));
     }
 
     fn envelope(message: ControlMessage) -> blueroute_protocol::control::ControlEnvelope {
