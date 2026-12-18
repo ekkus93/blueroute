@@ -1,4 +1,4 @@
-# Handoff to Codex, 2026-12-15
+# Handoff to Codex, 2026-12-15 (updated 2026-12-18)
 
 State of BlueRoute at the point work moved from Claude Code to Codex, and what remains. This is a
 snapshot. [TODO.md](TODO.md) stays the authoritative backlog and [SPEC.md](SPEC.md) the
@@ -41,52 +41,76 @@ On hardware, only the two-machine subset has run with acting on (records, propos
 restarts, leave). **No member hub and no client move between hubs has ever run on radios**: that
 needs a third Linux machine with a NAP-capable adapter.
 
-### Work in flight at handoff
+### Landed since the first version of this file (updated 2026-12-18)
 
-- `bb75002` (RIG-32/RIG-33: durable authorization waits up to 1 s for the peer approval lock, plus
-  a diagnostics heading fix) was pushed, with CI run 49671181674 in progress. Check that it passed.
-- **T7a**, the pure route planner (`crates/blueroute-core/src/segment_routes.rs`, its exports in
-  `lib.rs`, a `pub(crate)` on `hub_addressing::overlap`, and the T7 notes in TODO.md), was written
-  and unit-tested, with the full local suite running when this file was written. It is meant to
-  land in the same push as this file.
-  - If `git log` shows a T7a commit: verify CI on that head.
-  - If `git status` still shows `segment_routes.rs` untracked: the suite did not finish or did not
-    pass. Run the required checks, fix anything, then commit and push it.
+All of these are on `master` with CI green on the head, `d7c2e8e` (run 50267428110):
+
+- `bb75002`: RIG-32/RIG-33. Durable authorization waits up to 1 s for the peer approval lock.
+- `f438348`: T7a, the pure route planner.
+- `ecab54d`: planned routes bound to local attachments; the shared route executor refuses an upsert
+  that overlaps a foreign IPv4 prefix.
+- `b016a70`: the isolated IPv4 route writer and MACVLAN attachments in a private network
+  namespace, plus the `nix` crate (`sched` feature) for `unshare` and `setns`. The maintainer
+  approved this dependency on 2026-12-18. Do not add another without asking.
+- `3ea6dd9`: NetworkManager can hold an owned PANU profile as a layer 2 carrier with no IPv4 lease.
+- `d7c2e8e`: the daemon's route owner and route tick, the forwarding policy, and a fix so a member
+  hub signs its uplink on the upstream segment (before, the graph could never confirm it).
+
+CI now runs four tests inside a private user and network namespace, after a step that relaxes
+Ubuntu's restriction on unprivileged user namespaces. They passed on GitHub's runner.
+
+One untracked file, `docs/BLUEMAN-PAIRING-POPUP-2026-12-15.md`, is unrelated to T7 (a note on a
+repeating Bluetooth pairing popup). Commit it separately or leave it.
 
 ## What still needs to be done
 
 ### 1. T7, routing between hubs (the active task)
 
-The maintainer approved starting this. Routes are never sent between nodes: each node computes its
-own from the verified records (design D9).
+Routes are never sent between nodes: each node computes its own from the verified records
+(design D9). The accepted boundary is a **private network namespace per local BlueRoute network**
+(SPEC, "Experimental cross-star IPv4 route writes"; design doc, T7b boundary): one worker owns it,
+the host namespace gets no topology routes or rules, and an application must opt into the
+namespace without network-administration privileges. The TODO says the maintainer chose this; if
+in doubt, confirm it before building more on it.
+
+Why a namespace: NetworkManager offers no atomic, foreign-inclusive route ownership check, and
+Linux 6.12 keeps Bluetooth sockets in the initial namespace. So the BlueZ and NetworkManager links
+stay in the host namespace as layer 2 carriers, each carrier gets one MACVLAN in the routing
+namespace, and the planned IPv4 address lives on that MACVLAN. The worker creates bound control
+sockets there and hands the descriptors to the existing TLS workers. IPvlan L2 did not carry
+transit traffic; MACVLAN did.
 
 | Stage | Work | State |
 |---|---|---|
-| T7a | Pure planner: `plan_segment_routes`, `segment_forwarding` | Written; see "in flight". Nothing calls it yet |
-| T7b | Linux side: bind each `SegmentRoute` to a prefix, next-hop IPv4 and interface; apply and withdraw on BlueRoute-owned profiles only | Not started |
-| T7c | Daemon wiring behind the acting switch: reconcile routes and the forwarding lease each tick; remove both on leave, on loss of router approval and when acting is off | Not started |
-| T7d | Real kernel routing test (network namespaces where CI allows), then hardware | Not started; hardware needs a third machine |
+| T7a | Pure planner: `plan_segment_routes`, `segment_forwarding`, `forwarding_segments` | Done |
+| T7b | Linux side: projection onto attachments, the isolated route writer, MACVLAN attachments | Done in software; four kernel tests in CI |
+| T7c | Daemon wiring | Partly done: the worker and tick exist (`apps/daemon/src/topology_route_worker.rs`, `topology_routes.rs`) but **nothing constructs the worker**. See below |
+| T7d | Hardware | Not started; needs a third NAP-capable machine |
 
-Pointers for T7b and T7c:
+What T7c still needs:
 
-- Reuse what exists: `crates/blueroute-linux/src/route_projection.rs`, `route_reconciliation.rs`,
-  `route_executor.rs`, `forwarding.rs` (the lease) and `forwarding_reconciliation.rs`.
-- `LinuxOwnedRouteOperator` has only a fake implementation. The NetworkManager backend has
-  `routes` / `ensure_route` / `remove_route` over owned profiles. Check that the executor's
-  requirement for a complete, foreign-inclusive observation is really met before joining the two:
-  `routes()` returns owned routes only.
-- `desired_host_routes` in `apps/daemon/src/single_star.rs` returns nothing today, and the running
-  host check removes owned routes it does not want. It has to learn about T7 routes or it will
-  delete them.
-- Reports come from `TopologyExchange::current_reports`; build the graph with
-  `build_reported_topology`. Router approvals are computed by the private
-  `TopologyExchange::routers`.
-- Next-hop addresses are deterministic: `hub_address` and `client_address` in
-  `crates/blueroute-core/src/hub_addressing.rs`. The bootstrap star's host address comes from
-  `Ipv4StarAddressPlan` (see `star_addresses`).
-- The older `desired_node_routes` and `desired_ipv4_forwarding` work from node capabilities and do
-  not check router approval. T7a's functions do; do not wire the older ones in instead.
-- Not yet examined: return paths, `rp_filter`, and host firewall `FORWARD` policy on a router.
+1. **Construct and own the worker** in the running daemon, behind `experimental-join` and
+   `BLUEROUTE_TOPOLOGY_ACT=1`. It must start with a network, stop on leave and when acting is
+   switched off, and withdraw routes and forwarding on every failure. `TopologyRouteWorker::stop`
+   returns the exact teardown result; leave must wait for it.
+2. **Live attachments.** Today the TLS listener and the reconnector bind addresses that
+   NetworkManager puts on the host-namespace profile or bridge. For a routed network they must
+   instead use `connect_owned_panu_carrier` (client) and `PanCarrier::observe_bridge` (host), give
+   the planned address to the worker's MACVLAN, and take listeners and dials from
+   `bind_guarded_control_listener` and `dial_control`. This changes address and session ownership
+   on join, restore, reconnect and leave, so each needs its own failure and restart tests.
+3. **Application entry point** into the namespace, unprivileged. Not designed yet.
+4. **Not yet examined:** `rp_filter` in the namespace, return paths, and what a router does with
+   traffic for a segment that has just lost its hub.
+5. **Small cleanup:** the route worker logs with `eprintln!`; the rest of the daemon logs JSON.
+
+Do not wire in the older `desired_node_routes` or `desired_ipv4_forwarding`. They work from
+capability claims and do not check router approval; T7a's functions do. `desired_host_routes` in
+`single_star.rs` stays empty on purpose, because cross-star routes never go on host profiles.
+
+Hardware: MACVLAN over Bluetooth BNEP has never been run. Linux's BNEP code handles full Ethernet
+headers, but that is a reading of the source, not evidence. The first radio test of this design
+should be small: one carrier, one MACVLAN, ping across it, before any router.
 
 ### 2. Smaller open items
 
