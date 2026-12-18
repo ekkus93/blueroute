@@ -778,6 +778,9 @@ pub struct LinuxJoinRuntime {
     supervisors: Arc<ControlSupervisors>,
     retained: RetainedLinks,
     hardware_verified: bool,
+    /// Routes mode (P9-004 T7c): carriers without addresses, the address on a MACVLAN in the
+    /// route worker's namespace. Chosen once, when the runtime is built.
+    routes: Option<crate::IsolatedClient>,
     /// Tests that run without a control configuration name the joining node here.
     #[cfg(test)]
     test_node: Option<NodeId>,
@@ -793,6 +796,7 @@ impl Default for LinuxJoinRuntime {
             supervisors: Arc::new(ControlSupervisors::new()),
             retained: Arc::default(),
             hardware_verified: false,
+            routes: None,
             #[cfg(test)]
             test_node: None,
         }
@@ -827,6 +831,46 @@ impl LinuxJoinRuntime {
     pub fn with_control(mut self, control: JoinControlConfig) -> Self {
         self.control = Some(control);
         self
+    }
+
+    /// Run in routes mode: the client's address goes on a MACVLAN in the route worker's
+    /// namespace, and the PANU link stays a bare carrier (P9-004 T7c).
+    pub fn with_routes(mut self, routes: crate::IsolatedClient) -> Self {
+        self.routes = Some(routes);
+        self
+    }
+
+    /// The client's address in the namespace on the segment `hub` hosts (routes mode).
+    fn attach_uplink(
+        &self,
+        network: NetworkId,
+        hub: NodeId,
+        link: &JoinPanLink,
+    ) -> Result<JoinIpLease, CoreError> {
+        let routes = self
+            .routes
+            .as_ref()
+            .ok_or_else(|| CoreError::new(ErrorKind::InvalidState, "isolated routing is not on"))?;
+        let client =
+            Ipv4StarAddressPlan::for_network(network, self.pool)?.client(self.local_node()?)?;
+        routes.attach(network, hub, link.interface(), client)
+    }
+
+    /// Take the uplink away before its carrier goes (routes mode); a failure is an error, so
+    /// the leave or cleanup that depends on it is retried rather than skipping it.
+    fn detach_uplink(&self, network: NetworkId) -> Result<(), CoreError> {
+        match &self.routes {
+            Some(routes) => routes.detach(network),
+            None => Ok(()),
+        }
+    }
+
+    /// The control transport: the route worker's in routes mode, else the host namespace's.
+    fn transport_for(&self, network: NetworkId, hub: NodeId) -> Arc<dyn crate::ControlTransport> {
+        match &self.routes {
+            Some(routes) => routes.transport(network, hub),
+            None => Arc::new(crate::HostNamespaceTransport),
+        }
     }
 
     /// This node's identity, from its control configuration: what its client address comes
@@ -879,14 +923,18 @@ impl LinuxJoinRuntime {
     /// The restart-reconciliation runtime. It shares the supervisors and retained links with
     /// this runtime and inherits the same closed gate. `None` without a control configuration.
     pub fn client_runtime(&self) -> Option<SystemClientRuntime> {
-        Some(SystemClientRuntime::new(
+        let runtime = SystemClientRuntime::new(
             self.pool,
             self.locator.clone(),
             self.control.clone()?,
             self.supervisors.clone(),
             self.retained.clone(),
             self.hardware_verified,
-        ))
+        );
+        Some(match &self.routes {
+            Some(routes) => runtime.with_routes(routes.clone()),
+            None => runtime,
+        })
     }
 }
 
@@ -944,6 +992,30 @@ pub(crate) async fn connect_managed_panu(
     segment: Option<blueroute_core::IpPrefix>,
     host: PeerHandle,
 ) -> Result<JoinPanLink, CoreError> {
+    connect_managed_link(pool, network, node, segment, host, false).await
+}
+
+/// `connect_managed_panu` for routes mode (P9-004 T7c): the profile is a bare layer 2 carrier
+/// with both IP methods off, and the client's address goes on a MACVLAN in the route worker's
+/// namespace instead. Every check and every cleanup is the same.
+pub(crate) async fn connect_managed_carrier(
+    pool: Ipv4AddressPool,
+    network: NetworkId,
+    node: NodeId,
+    segment: Option<blueroute_core::IpPrefix>,
+    host: PeerHandle,
+) -> Result<JoinPanLink, CoreError> {
+    connect_managed_link(pool, network, node, segment, host, true).await
+}
+
+async fn connect_managed_link(
+    pool: Ipv4AddressPool,
+    network: NetworkId,
+    node: NodeId,
+    segment: Option<blueroute_core::IpPrefix>,
+    host: PeerHandle,
+    carrier_only: bool,
+) -> Result<JoinPanLink, CoreError> {
     let star = blueroute_core::star_addresses(network, pool, segment, node)?;
     let client = star.client;
     let network_manager = NetworkManagerBackend::connect_system().await?;
@@ -965,9 +1037,15 @@ pub(crate) async fn connect_managed_panu(
     connect_located_panu(
         host,
         |peer| async move {
-            let interface = network_manager
-                .connect_owned_panu(network, peer_bd_address(&peer)?, client)
-                .await?;
+            let interface = if carrier_only {
+                network_manager
+                    .connect_owned_panu_carrier(network, peer_bd_address(&peer)?)
+                    .await?
+            } else {
+                network_manager
+                    .connect_owned_panu(network, peer_bd_address(&peer)?, client)
+                    .await?
+            };
             let error = match bluez.observe_panu(&peer).await {
                 Ok(Some(attachment)) if attachment.interface == interface => {
                     return Ok(attachment);
@@ -1106,12 +1184,18 @@ impl JoinRuntime for LinuxJoinRuntime {
     ) -> JoinNetworkFuture<'_, JoinPanLink> {
         Box::pin(async move {
             self.require_open()?;
-            connect_managed_panu(self.pool, network, self.local_node()?, None, host).await
+            let node = self.local_node()?;
+            if self.routes.is_some() {
+                connect_managed_carrier(self.pool, network, node, None, host).await
+            } else {
+                connect_managed_panu(self.pool, network, node, None, host).await
+            }
         })
     }
 
     fn disconnect_panu(&self, network: NetworkId, link: JoinPanLink) -> JoinNetworkFuture<'_, ()> {
         Box::pin(async move {
+            self.detach_uplink(network)?;
             // Deleting the owned profile makes NetworkManager disconnect the link; the BlueZ
             // step then only acts if that exact link is somehow still up.
             let profile = NetworkManagerBackend::connect_system()
@@ -1137,6 +1221,17 @@ impl JoinRuntime for LinuxJoinRuntime {
     ) -> JoinNetworkFuture<'a, JoinIpLease> {
         // NetworkManager put the address up with the link; confirm it is there.
         Box::pin(async move {
+            if self.routes.is_some() {
+                // The address goes on the segment the confirmed host hosts.
+                let pending = self.pending.as_ref().ok_or_else(|| {
+                    CoreError::new(
+                        ErrorKind::AuthenticationFailed,
+                        "join has no operator-confirmed host store configured",
+                    )
+                })?;
+                let hub = pending.host_for(network)?.node();
+                return self.attach_uplink(network, hub, link);
+            }
             managed_panu_lease(self.pool, network, self.local_node()?, None, link).await
         })
     }
@@ -1144,6 +1239,7 @@ impl JoinRuntime for LinuxJoinRuntime {
     fn remove_ip(&self, lease: JoinIpLease) -> JoinNetworkFuture<'_, ()> {
         // The address lives on the owned PANU profile; removing it takes the link down too.
         Box::pin(async move {
+            self.detach_uplink(lease.address.owner)?;
             NetworkManagerBackend::connect_system()
                 .await?
                 .remove_owned_panu(lease.address.owner)
@@ -1189,7 +1285,7 @@ impl JoinRuntime for LinuxJoinRuntime {
                 link.clone(),
                 lease.clone(),
                 None,
-                Arc::new(crate::HostNamespaceTransport),
+                self.transport_for(network, host.node()),
             )
             .await?;
             Ok(JoinControlSession::new(network))
@@ -1242,6 +1338,9 @@ impl JoinRuntime for LinuxJoinRuntime {
         Box::pin(async move {
             // The control session first, so nothing keeps using the link while it is removed.
             self.supervisors.stop(network)?;
+            // The uplink goes before its carrier, and a failed detach fails the leave so it is
+            // retried (routes mode).
+            self.detach_uplink(network)?;
             let retained = self
                 .retained
                 .lock()
@@ -2969,6 +3068,94 @@ mod tests {
             let _busy = JoinTransitionGuard::claim(&operations.join_in_progress).unwrap();
             let error = futures_lite::future::block_on(operations.leave_joined()).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::InvalidState);
+        }
+    }
+
+    mod routes_mode {
+        use super::*;
+        use crate::client_isolated::test_support::{FakeWorker, client};
+        use crate::topology_exchange::segment_id;
+
+        fn network() -> NetworkId {
+            NetworkId::from_bytes([0x81; 16])
+        }
+
+        fn hub() -> NodeId {
+            NodeId::from_bytes([0x82; 16])
+        }
+
+        fn link() -> JoinPanLink {
+            let peer = PeerHandle::new("/org/bluez/hci0/dev_AA_00_00_00_00_01").unwrap();
+            JoinPanLink::new(
+                peer.clone(),
+                PanAttachment {
+                    role: PanRole::Panu,
+                    interface: NetworkInterfaceHandle::new("bnep0").unwrap(),
+                    peer: Some(peer),
+                },
+            )
+            .unwrap()
+        }
+
+        fn runtime(worker: &Arc<FakeWorker>) -> LinuxJoinRuntime {
+            LinuxJoinRuntime::default()
+                .local_node_for_tests(NodeId::from_bytes([0x83; 16]))
+                .with_routes(client(worker))
+        }
+
+        #[test]
+        fn the_joining_clients_address_goes_on_the_hubs_segment_with_a_carrier_lease() {
+            let worker = Arc::new(FakeWorker::default());
+            let runtime = runtime(&worker);
+            let lease = runtime.attach_uplink(network(), hub(), &link()).unwrap();
+            let planned = Ipv4StarAddressPlan::for_network(network(), runtime.pool)
+                .unwrap()
+                .client(runtime.local_node().unwrap())
+                .unwrap();
+            assert_eq!(lease.address().prefix, planned);
+            assert_eq!(lease.carrier().as_str(), "bnep0");
+            let attached = worker.attached.lock().unwrap().clone();
+            assert_eq!(attached.len(), 1);
+            assert_eq!(attached[0].segment, segment_id(network(), hub()));
+        }
+
+        #[test]
+        fn without_routes_mode_there_is_nothing_to_attach_and_detaching_is_a_no_op() {
+            let runtime =
+                LinuxJoinRuntime::default().local_node_for_tests(NodeId::from_bytes([0x83; 16]));
+            let error = runtime
+                .attach_uplink(network(), hub(), &link())
+                .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidState);
+            runtime.detach_uplink(network()).unwrap();
+        }
+
+        #[test]
+        fn a_failed_detach_is_reported_so_leave_and_cleanup_are_retried() {
+            let worker = Arc::new(FakeWorker::default());
+            let runtime = runtime(&worker);
+            runtime.attach_uplink(network(), hub(), &link()).unwrap();
+            *worker.refuse_detach.lock().unwrap() = true;
+            assert!(runtime.detach_uplink(network()).is_err());
+            assert_eq!(worker.attached.lock().unwrap().len(), 1);
+            *worker.refuse_detach.lock().unwrap() = false;
+            runtime.detach_uplink(network()).unwrap();
+            assert!(worker.attached.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn the_control_dial_goes_through_the_worker_in_routes_mode() {
+            let worker = Arc::new(FakeWorker::default());
+            let runtime = runtime(&worker);
+            let interface = NetworkInterfaceHandle::new("bnep0").unwrap();
+            let dial = crate::ControlDial {
+                source: "192.168.77.2".parse().unwrap(),
+                endpoint: "192.168.77.1:1".parse().unwrap(),
+                interface: &interface,
+                deadline: std::time::Instant::now(),
+            };
+            let _ = runtime.transport_for(network(), hub()).connect(dial);
+            assert_eq!(*worker.dials.lock().unwrap(), 1);
         }
     }
 }

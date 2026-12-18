@@ -115,7 +115,8 @@ fail its test.
    implementation, and the host failure tests above.
 2. **Dial split (written 2026-12-18).** `connect_registered_panu_control_session` takes the connect step as a
    parameter. No behaviour change in the default mode.
-3. **Client path (3a written 2026-12-18: the transport, the lease and the proofs. 3b-1 written: the uplink logic and the reconciler hooks. 3b-2, the system and join runtimes, is not).** Carrier mode in join, restore and reconnect, the lease check, and the
+3. **Client path (3a written 2026-12-18: the transport, the lease and the proofs. 3b-1 written: the uplink logic and the reconciler hooks. 3b-2 written: the system client and join runtimes branch on routes mode, still
+not constructed by the daemon).** Carrier mode in join, restore and reconnect, the lease check, and the
    client failure tests.
 4. **Ordering.** Synchronous worker start before attach, and synchronous stop on leave, in
    `RouteOwner`.

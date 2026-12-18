@@ -146,8 +146,9 @@ impl IsolatedClient {
     }
 }
 
+/// A fake route worker for the tests of this module and of the runtimes that use it.
 #[cfg(test)]
-mod tests {
+pub(crate) mod test_support {
     use std::net::{SocketAddrV4, TcpStream};
     use std::sync::Mutex;
     use std::time::Instant;
@@ -157,11 +158,12 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct FakeWorker {
-        attached: Mutex<Vec<LocalSegmentAttachment>>,
-        attaches: Mutex<usize>,
-        refuse_attach: Mutex<bool>,
-        refuse_detach: Mutex<bool>,
+    pub(crate) struct FakeWorker {
+        pub(crate) attached: Mutex<Vec<LocalSegmentAttachment>>,
+        pub(crate) attaches: Mutex<usize>,
+        pub(crate) refuse_attach: Mutex<bool>,
+        pub(crate) refuse_detach: Mutex<bool>,
+        pub(crate) dials: Mutex<usize>,
     }
 
     impl IsolatedControl for FakeWorker {
@@ -199,9 +201,23 @@ mod tests {
             _endpoint: SocketAddrV4,
             _deadline: Instant,
         ) -> Result<TcpStream, CoreError> {
+            *self.dials.lock().unwrap() += 1;
             Err(CoreError::new(ErrorKind::PanFailure, "not used here"))
         }
     }
+
+    pub(crate) fn client(worker: &Arc<FakeWorker>) -> IsolatedClient {
+        let worker = Arc::clone(worker);
+        IsolatedClient::new(Arc::new(move || {
+            Some(Arc::clone(&worker) as Arc<dyn IsolatedControl>)
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::{FakeWorker, client};
+    use super::*;
 
     fn network() -> NetworkId {
         NetworkId::from_bytes([0x71; 16])
@@ -217,13 +233,6 @@ mod tests {
 
     fn prefix(last: u8) -> IpPrefix {
         IpPrefix::new(format!("10.201.9.{last}").parse().unwrap(), 24).unwrap()
-    }
-
-    fn client(worker: &Arc<FakeWorker>) -> IsolatedClient {
-        let worker = Arc::clone(worker);
-        IsolatedClient::new(Arc::new(move || {
-            Some(Arc::clone(&worker) as Arc<dyn IsolatedControl>)
-        }))
     }
 
     fn stopped() -> IsolatedClient {

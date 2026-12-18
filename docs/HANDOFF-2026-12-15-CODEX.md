@@ -103,10 +103,13 @@ What T7c still needs:
    `bind_guarded_control_listener` and `dial_control`. This changes address and session ownership
    on join, restore, reconnect and leave, so each needs its own failure and restart tests.
    Slices 1 (the host seam, `host_addressing.rs`), 2 (the dial split) and 3a (the client
-   transport, `isolated_control.rs`) and 3b-1 (the uplink logic, `client_isolated.rs`, and the
-   reconciler hooks) are written. Still to write: 3b-2 (the system client runtime and the join
-   runtime in routes mode: a carrier connect with IP off, `IsolatedClient::attach`, the transport
-   passed to `start_supervised_control`, and leave detaching the uplink), 4 and 5.
+   transport, `isolated_control.rs`), 3b-1 (the uplink logic, `client_isolated.rs`, and the
+   reconciler hooks) and 3b-2 (the system client runtime and the join runtime branch on routes
+   mode: a carrier connect with IP off, `IsolatedClient::attach` on the hub's segment, the
+   worker's transport, and detach before the carrier goes on leave, release and cleanup) are
+   written. Still to write: 4 (the daemon constructs the mode; `with_routes` on
+   `LinuxJoinRuntime` is the entry) and 5. None of 3b-2 has run against a real NetworkManager,
+   BlueZ or kernel; only fakes.
    The design, rules, failure cases and five slices are in
    [P9-004-T7C-ATTACHMENT-DESIGN.md](P9-004-T7C-ATTACHMENT-DESIGN.md); read it first, and note that
    it asks the maintainer to accept that normal programs cannot reach a routed network.
