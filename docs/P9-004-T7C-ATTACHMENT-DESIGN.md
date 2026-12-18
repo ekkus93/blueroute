@@ -84,6 +84,10 @@ longer on the carrier. One consequence has to be accepted on purpose:
 - The dial's pre-flight keeps every guard it has and swaps their source: the BlueZ attachment
   check is unchanged, and the NetworkManager address snapshot becomes "the worker lists this
   attachment, and the carrier has no IPv4 address of its own".
+- As built in 3a, the dial's two mode-dependent parts are one `ControlTransport` on the route:
+  the connect step, and an optional own proof of the lease. The carrier check stays out for now:
+  an attachment that is live in the worker already proves the same carrier is still the one it
+  rides on, and a later address on the carrier itself does not reach the namespace.
 - The dial itself is split from the guards. Approval, pin, deadline, BlueZ and source-address
   checks stay in `connect_registered_panu_control_session`. Only the `connect` call becomes a
   parameter, which is `connect_tcp_from_ipv4_on_device` today and `dial_control` in routes mode.
@@ -111,7 +115,7 @@ fail its test.
    implementation, and the host failure tests above.
 2. **Dial split (written 2026-12-18).** `connect_registered_panu_control_session` takes the connect step as a
    parameter. No behaviour change in the default mode.
-3. **Client path.** Carrier mode in join, restore and reconnect, the lease check, and the
+3. **Client path (3a written 2026-12-18: the transport, the lease and the proofs; 3b, the runtimes, is not).** Carrier mode in join, restore and reconnect, the lease check, and the
    client failure tests.
 4. **Ordering.** Synchronous worker start before attach, and synchronous stop on leave, in
    `RouteOwner`.

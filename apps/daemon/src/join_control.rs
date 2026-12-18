@@ -83,6 +83,7 @@ pub fn run_join_control(
         pool,
         node,
         segment,
+        transport: &crate::HOST_TRANSPORT,
     };
     let mut session = match connect_registered_panu_control_session(
         route(),

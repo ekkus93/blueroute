@@ -102,8 +102,9 @@ What T7c still needs:
    the planned address to the worker's MACVLAN, and take listeners and dials from
    `bind_guarded_control_listener` and `dial_control`. This changes address and session ownership
    on join, restore, reconnect and leave, so each needs its own failure and restart tests.
-   Slices 1 (the host seam, `host_addressing.rs`) and 2 (the dial split in `outbound_control.rs`)
-   are written; slices 3 to 5 are not.
+   Slices 1 (the host seam, `host_addressing.rs`), 2 (the dial split) and 3a (the client
+   transport, `isolated_control.rs`) are written. Still to write: 3b (the join, restore, reconnect
+   and leave runtimes that attach the client address and build the transport), 4 and 5.
    The design, rules, failure cases and five slices are in
    [P9-004-T7C-ATTACHMENT-DESIGN.md](P9-004-T7C-ATTACHMENT-DESIGN.md); read it first, and note that
    it asks the maintainer to accept that normal programs cannot reach a routed network.

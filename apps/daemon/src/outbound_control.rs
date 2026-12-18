@@ -60,7 +60,7 @@ pub fn planned_panu_control_endpoint(
         ));
     }
     let star = blueroute_core::star_addresses(network, pool, segment, node)?;
-    if lease.address().owner != network || lease.interface() != link.interface() {
+    if lease.address().owner != network || lease.carrier() != link.interface() {
         return Err(CoreError::new(
             ErrorKind::InvalidState,
             "PANU control lease has foreign network or interface ownership",
@@ -156,6 +156,73 @@ fn ipv4_prefix_contains(prefix: blueroute_core::IpPrefix, address: IpAddr) -> bo
     }
 }
 
+/// What a control dial is given: the owned source address, the planned endpoint, the PANU
+/// device it must leave from, and the handshake deadline (T7c slice 2).
+pub struct ControlDial<'a> {
+    pub source: Ipv4Addr,
+    pub endpoint: SocketAddrV4,
+    pub interface: &'a NetworkInterfaceHandle,
+    pub deadline: Instant,
+}
+
+/// The two things that differ between the default mode and routes mode (T7c slice 3): how the
+/// source-bound TCP connection is made, and how the lease is proven live. Every other guard, the
+/// post-connect source check and the TLS session are the same in both.
+pub trait ControlTransport: Send + Sync {
+    /// Make the connection. The caller refuses a socket that did not leave from `dial.source`.
+    fn connect(&self, dial: ControlDial<'_>) -> Result<TcpStream, CoreError>;
+
+    /// `None`: prove the lease from NetworkManager, as always. `Some`: this transport proves it
+    /// itself, because the address is not in NetworkManager.
+    fn prove_lease(&self, _route: &PanuControlRoute<'_>) -> Option<Result<(), CoreError>> {
+        None
+    }
+}
+
+/// The default: a socket made in the daemon's own namespace, bound to the PANU device, and a
+/// lease proven by NetworkManager.
+pub struct HostNamespaceTransport;
+
+pub static HOST_TRANSPORT: HostNamespaceTransport = HostNamespaceTransport;
+
+impl ControlTransport for HostNamespaceTransport {
+    fn connect(&self, dial: ControlDial<'_>) -> Result<TcpStream, CoreError> {
+        connect_in_host_namespace(dial)
+    }
+}
+
+/// A socket made in the daemon's own namespace, bound to the PANU device.
+pub fn connect_in_host_namespace(dial: ControlDial<'_>) -> Result<TcpStream, CoreError> {
+    connect_tcp_from_ipv4_on_device(dial.source, dial.endpoint, dial.interface, dial.deadline)
+        .map_err(|error| {
+            CoreError::with_diagnostic(
+                ErrorKind::PanFailure,
+                "unable to dial the planned NAP control endpoint from the owned PANU address and device",
+                error.to_string(),
+            )
+        })
+}
+
+/// Prove the route's lease live: by the transport when it does so itself, else from the
+/// NetworkManager snapshot `snapshot` reads.
+fn prove_live_lease(
+    route: &PanuControlRoute<'_>,
+    snapshot: impl FnOnce() -> Result<(Vec<InterfaceAddress>, Vec<ActiveIpv4Prefix>), CoreError>,
+) -> Result<(), CoreError> {
+    if let Some(proof) = route.transport.prove_lease(route) {
+        return proof;
+    }
+    let (owned, active) = snapshot()?;
+    require_live_panu_lease(route.lease, &owned, &active)
+}
+
+fn network_manager_snapshot() -> Result<(Vec<InterfaceAddress>, Vec<ActiveIpv4Prefix>), CoreError> {
+    let backend = future::block_on(NetworkManagerBackend::connect_system())?;
+    let owned = future::block_on(backend.addresses())?;
+    let active = future::block_on(backend.active_ipv4_prefixes_with_interfaces())?;
+    Ok((owned, active))
+}
+
 /// PANU route provenance supplied by the join runtime, not a remote peer.
 /// This is revalidated at every outbound dial.
 pub struct PanuControlRoute<'a> {
@@ -167,6 +234,8 @@ pub struct PanuControlRoute<'a> {
     /// The hub's segment when the hub is not the network's first host (T6d3c2b); `None` for
     /// the bootstrap star.
     pub segment: Option<blueroute_core::IpPrefix>,
+    /// How the socket is made and, in routes mode, how the lease is proven (T7c slice 3).
+    pub transport: &'a dyn ControlTransport,
 }
 
 /// Dial the planned NAP endpoint and return a registered, authenticated
@@ -188,61 +257,6 @@ pub fn connect_registered_panu_control_session<'a>(
     trust: &'a DurablePeerTrustOperations,
     setup: ApprovedControlSetup,
     registry: Arc<Mutex<ControlSessionRegistry>>,
-) -> Result<RegisteredControlSession<'a>, CoreError> {
-    connect_registered_panu_control_session_with(
-        route,
-        local,
-        expected,
-        trust,
-        setup,
-        registry,
-        &connect_in_host_namespace,
-    )
-}
-
-/// What a control dial is given: the owned source address, the planned endpoint, the PANU
-/// device it must leave from, and the handshake deadline (T7c slice 2).
-pub struct ControlDial<'a> {
-    pub source: Ipv4Addr,
-    pub endpoint: SocketAddrV4,
-    pub interface: &'a NetworkInterfaceHandle,
-    pub deadline: Instant,
-}
-
-/// The one step of the dial that differs between modes: making the source-bound TCP connection.
-/// Every guard, the post-connect source check and the TLS session stay in the caller.
-pub type ControlConnector<'a> = dyn Fn(ControlDial<'_>) -> Result<TcpStream, CoreError> + 'a;
-
-/// The default: a socket made in the daemon's own namespace, bound to the PANU device.
-pub fn connect_in_host_namespace(dial: ControlDial<'_>) -> Result<TcpStream, CoreError> {
-    connect_tcp_from_ipv4_on_device(
-        dial.source,
-        dial.endpoint,
-        dial.interface,
-        dial.deadline,
-    )
-    .map_err(|error| {
-        CoreError::with_diagnostic(
-            ErrorKind::PanFailure,
-            "unable to dial the planned NAP control endpoint from the owned PANU address and device",
-            error.to_string(),
-        )
-    })
-}
-
-/// `connect_registered_panu_control_session` with its connect step supplied. The connector is
-/// called only after the route, the pin, the deadline, the durable approval, the live lease and
-/// the BlueZ attachment have all been checked, and its socket is refused unless it left from
-/// the owned source address.
-#[allow(clippy::too_many_arguments)]
-pub fn connect_registered_panu_control_session_with<'a>(
-    route: PanuControlRoute<'_>,
-    local: &LocalControlTlsIdentity,
-    expected: PinnedControlTlsPeer,
-    trust: &'a DurablePeerTrustOperations,
-    setup: ApprovedControlSetup,
-    registry: Arc<Mutex<ControlSessionRegistry>>,
-    connector: &ControlConnector<'_>,
 ) -> Result<RegisteredControlSession<'a>, CoreError> {
     if route.node != local.node() {
         return Err(CoreError::new(
@@ -278,10 +292,7 @@ pub fn connect_registered_panu_control_session_with<'a>(
     // A remembered JoinIpLease alone is not proof that the source address
     // remains applied to the PANU interface. Fail closed before any SYN if
     // NetworkManager no longer owns it or the active interface changed.
-    let backend = future::block_on(NetworkManagerBackend::connect_system())?;
-    let owned = future::block_on(backend.addresses())?;
-    let active = future::block_on(backend.active_ipv4_prefixes_with_interfaces())?;
-    require_live_panu_lease(route.lease, &owned, &active)?;
+    prove_live_lease(&route, network_manager_snapshot)?;
     // A stale NetworkManager address does not establish a live Bluetooth PANU.
     // Re-observe the exact BlueZ peer/interface before allowing any TCP SYN.
     // Do this after potentially blocking NetworkManager observations so a
@@ -306,7 +317,7 @@ pub fn connect_registered_panu_control_session_with<'a>(
     // Bind the source *before* connect. A post-connect source-address check
     // alone could already have sent an untrusted SYN over another interface.
     let socket = dial_owned_source(
-        connector,
+        route.transport,
         ControlDial {
             source: source_ip,
             endpoint,
@@ -333,10 +344,7 @@ pub fn connect_registered_panu_control_session_with<'a>(
                 "outbound PANU control deadline expired before post-authentication validation",
             ));
         }
-        let backend = future::block_on(NetworkManagerBackend::connect_system())?;
-        let owned = future::block_on(backend.addresses())?;
-        let active = future::block_on(backend.active_ipv4_prefixes_with_interfaces())?;
-        require_live_panu_lease(route.lease, &owned, &active)?;
+        prove_live_lease(&route, network_manager_snapshot)?;
         let bluez = future::block_on(BluezBackend::connect_system())?;
         future::block_on(bluez.require_matching_panu(route.link.attachment()))?;
         // The backend queries can block, and peer authorization can be
@@ -355,11 +363,11 @@ pub fn connect_registered_panu_control_session_with<'a>(
 /// Dial with `connector`, then refuse a socket that did not leave from `dial.source`: the
 /// connector is trusted to bind, but a mistake must not become an authenticated session.
 fn dial_owned_source(
-    connector: &ControlConnector<'_>,
+    transport: &dyn ControlTransport,
     dial: ControlDial<'_>,
 ) -> Result<TcpStream, CoreError> {
     let source = dial.source;
-    let socket = connector(dial)?;
+    let socket = transport.connect(dial)?;
     let local = socket.local_addr().map_err(|error| {
         CoreError::with_diagnostic(
             ErrorKind::PanFailure,
@@ -507,7 +515,11 @@ fn supervise_with_backends(
             let now = Instant::now();
             // Drain the notices before reading: a change during the read is seen next tick.
             let changed = observed.network_manager_changes.take_changed()?;
-            if observation_due(
+            if let Some(proof) = route.transport.prove_lease(&route) {
+                // The address is not in NetworkManager, so there is no change notice to wait
+                // for: the transport proves it every tick.
+                proof?;
+            } else if observation_due(
                 observed.lease_observed_at,
                 now,
                 changed,
@@ -604,6 +616,7 @@ pub fn run_registered_panu_supervision_until_stopped(
                     pool: route.pool,
                     node: route.node,
                     segment: route.segment,
+                    transport: route.transport,
                 },
                 trust,
                 expected,
@@ -1569,6 +1582,7 @@ mod tests {
                 pool,
                 node: local.node(),
                 segment: None,
+                transport: &HOST_TRANSPORT,
             },
             &local,
             expected,
@@ -1579,6 +1593,130 @@ mod tests {
         .err()
         .expect("wrong network pin must be denied before dialing");
         assert_eq!(error.kind(), ErrorKind::AuthenticationFailed);
+    }
+
+    /// A transport whose connect step is a closure, and whose lease proof is optional.
+    struct TestTransport<F> {
+        connect: F,
+        proof: Option<Result<(), CoreError>>,
+        proofs: AtomicBool,
+    }
+
+    impl<F> TestTransport<F> {
+        fn new(connect: F) -> Self {
+            Self {
+                connect,
+                proof: None,
+                proofs: AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl<F> ControlTransport for TestTransport<F>
+    where
+        F: Fn(ControlDial<'_>) -> Result<TcpStream, CoreError> + Send + Sync,
+    {
+        fn connect(&self, dial: ControlDial<'_>) -> Result<TcpStream, CoreError> {
+            (self.connect)(dial)
+        }
+
+        fn prove_lease(&self, _route: &PanuControlRoute<'_>) -> Option<Result<(), CoreError>> {
+            self.proofs.store(true, Ordering::SeqCst);
+            self.proof.clone()
+        }
+    }
+
+    fn route_with<'a>(
+        link: &'a JoinPanLink,
+        lease: &'a JoinIpLease,
+        pool: Ipv4AddressPool,
+        transport: &'a dyn ControlTransport,
+    ) -> PanuControlRoute<'a> {
+        PanuControlRoute {
+            link,
+            lease,
+            pool,
+            node: CLIENT,
+            segment: None,
+            transport,
+        }
+    }
+
+    #[test]
+    fn a_transports_own_lease_proof_replaces_the_networkmanager_snapshot() {
+        let (link, lease, pool) = fixtures(NetworkId::from_bytes([0x4d; 16]));
+        let refuses = |_: ControlDial<'_>| -> Result<TcpStream, CoreError> { unreachable!() };
+        let mut proves = TestTransport::new(refuses);
+        proves.proof = Some(Ok(()));
+        let snapshot_read = AtomicBool::new(false);
+        prove_live_lease(&route_with(&link, &lease, pool, &proves), || {
+            snapshot_read.store(true, Ordering::SeqCst);
+            Err(CoreError::new(ErrorKind::Internal, "must not be read"))
+        })
+        .unwrap();
+        assert!(!snapshot_read.load(Ordering::SeqCst));
+
+        let mut rejects = TestTransport::new(refuses);
+        rejects.proof = Some(Err(CoreError::new(ErrorKind::InvalidState, "not live")));
+        let error = prove_live_lease(&route_with(&link, &lease, pool, &rejects), || {
+            Err(CoreError::new(ErrorKind::Internal, "must not be read"))
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidState);
+    }
+
+    #[test]
+    fn without_a_transport_proof_the_networkmanager_snapshot_decides() {
+        let (link, lease, pool) = fixtures(NetworkId::from_bytes([0x4d; 16]));
+        let transport = TestTransport::new(|_: ControlDial<'_>| -> Result<TcpStream, CoreError> {
+            unreachable!()
+        });
+        // An empty snapshot cannot show the lease, so the default proof refuses.
+        let error = prove_live_lease(&route_with(&link, &lease, pool, &transport), || {
+            Ok((Vec::new(), Vec::new()))
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidState);
+        // And a snapshot read that fails is that failure.
+        let error = prove_live_lease(&route_with(&link, &lease, pool, &transport), || {
+            Err(CoreError::new(
+                ErrorKind::NetworkBackendUnavailable,
+                "no bus",
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::NetworkBackendUnavailable);
+    }
+
+    #[test]
+    fn a_namespace_lease_is_for_the_link_it_rides_on_and_no_other() {
+        let network = NetworkId::from_bytes([0x4d; 16]);
+        let (link, lease, pool) = fixtures(network);
+        let star = blueroute_core::star_addresses(network, pool, None, CLIENT).unwrap();
+        let macvlan = NetworkInterfaceHandle::new("brm-slice3").unwrap();
+        let on = |carrier: &NetworkInterfaceHandle| {
+            JoinIpLease::on_carrier(
+                InterfaceAddress {
+                    interface: macvlan.clone(),
+                    prefix: star.client,
+                    owner: network,
+                },
+                carrier.clone(),
+            )
+        };
+        let planned = |lease: &JoinIpLease| {
+            planned_panu_control_endpoint(network, CLIENT, None, &link, lease, pool)
+        };
+        // The address is on the MACVLAN, but the lease belongs to this link's interface.
+        assert!(planned(&on(link.interface())).is_ok());
+        // A lease riding on another interface is not this link's.
+        let other = NetworkInterfaceHandle::new("bnep-other").unwrap();
+        assert_eq!(
+            planned(&on(&other)).unwrap_err().kind(),
+            ErrorKind::InvalidState
+        );
+        // A lease without a carrier still has to be on the link itself.
+        assert!(planned(&lease).is_ok());
     }
 
     fn loopback_pair() -> (std::net::TcpListener, SocketAddrV4) {
@@ -1607,7 +1745,7 @@ mod tests {
             })
         };
         let socket = dial_owned_source(
-            &connector,
+            &TestTransport::new(connector),
             ControlDial {
                 source: Ipv4Addr::LOCALHOST,
                 endpoint,
@@ -1637,7 +1775,7 @@ mod tests {
                 .map_err(|error| CoreError::new(ErrorKind::PanFailure, error.to_string()))
         };
         let error = dial_owned_source(
-            &connector,
+            &TestTransport::new(connector),
             ControlDial {
                 source: Ipv4Addr::new(10, 201, 0, 2),
                 endpoint,
@@ -1663,7 +1801,7 @@ mod tests {
             Err(CoreError::new(ErrorKind::PanFailure, "no route"))
         };
         let error = dial_owned_source(
-            &connector,
+            &TestTransport::new(connector),
             ControlDial {
                 source: Ipv4Addr::LOCALHOST,
                 endpoint: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9),
@@ -1725,20 +1863,21 @@ mod tests {
             called.store(true, Ordering::SeqCst);
             Err(CoreError::new(ErrorKind::Internal, "must not be called"))
         };
-        let error = connect_registered_panu_control_session_with(
+        let transport = TestTransport::new(connector);
+        let error = connect_registered_panu_control_session(
             PanuControlRoute {
                 link: &link,
                 lease: &lease,
                 pool,
                 node: local.node(),
                 segment: None,
+                transport: &transport,
             },
             &local,
             expected,
             &trust,
             setup,
             Arc::new(Mutex::new(ControlSessionRegistry::new())),
-            &connector,
         )
         .err()
         .expect("a wrong network pin is refused first");

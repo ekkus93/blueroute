@@ -23,6 +23,7 @@ mod control_worker;
 mod device_name;
 mod enrollment_transport;
 mod host_addressing;
+mod isolated_control;
 mod join_authorization;
 mod join_control;
 mod join_network;
@@ -106,6 +107,7 @@ pub use enrollment_transport::enroll_confirmed_control_candidate;
 pub use host_addressing::{
     HostAddressBackend, HostAddressing, HostAttachments, HostAttachmentsSource, IsolatedHost,
 };
+pub use isolated_control::{IsolatedControl, IsolatedControlSource, IsolatedTransport};
 pub use join_authorization::{
     JoinCommitAuthorization, JoinCommitReceipt, PendingHostCommitAuthorization,
 };
@@ -115,8 +117,8 @@ pub use join_network::{
     JoinPanLink, JoinRuntime, LinuxJoinRuntime, TransactionalJoinNetworkOperations,
 };
 pub use outbound_control::{
-    ControlConnector, ControlDial, JoinerTopology, PanuControlRoute, connect_in_host_namespace,
-    connect_registered_panu_control_session, connect_registered_panu_control_session_with,
+    ControlDial, ControlTransport, HOST_TRANSPORT, HostNamespaceTransport, JoinerTopology,
+    PanuControlRoute, connect_in_host_namespace, connect_registered_panu_control_session,
     planned_panu_control_endpoint, run_registered_panu_supervision_until_stopped,
     supervise_registered_panu_control_session,
 };

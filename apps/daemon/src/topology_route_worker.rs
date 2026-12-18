@@ -250,6 +250,21 @@ impl crate::HostAttachments for TopologyRouteWorker {
     }
 }
 
+impl crate::IsolatedControl for TopologyRouteWorker {
+    fn attachments(&self) -> Result<Vec<LocalSegmentAttachment>, CoreError> {
+        TopologyRouteWorker::attachments(self)
+    }
+
+    fn dial(
+        &self,
+        segment: SegmentId,
+        endpoint: SocketAddrV4,
+        deadline: Instant,
+    ) -> Result<TcpStream, CoreError> {
+        self.dial_control(segment, endpoint, deadline)
+    }
+}
+
 fn owned_endpoint(
     domain: &IsolatedIpv4Routes,
     segment: SegmentId,

@@ -76,15 +76,35 @@ impl JoinPanLink {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct JoinIpLease {
     address: InterfaceAddress,
+    /// The link's interface when the address is not on it but on a MACVLAN in the route worker's
+    /// namespace (T7c); `None` when the address is on the link itself.
+    carrier: Option<NetworkInterfaceHandle>,
 }
 
 impl JoinIpLease {
     pub fn new(address: InterfaceAddress) -> Self {
-        Self { address }
+        Self {
+            address,
+            carrier: None,
+        }
+    }
+
+    /// A lease whose address is on `address.interface`, a MACVLAN that rides on `carrier`.
+    pub fn on_carrier(address: InterfaceAddress, carrier: NetworkInterfaceHandle) -> Self {
+        Self {
+            address,
+            carrier: Some(carrier),
+        }
     }
 
     pub fn interface(&self) -> &NetworkInterfaceHandle {
         &self.address.interface
+    }
+
+    /// The interface of the link this lease belongs to: the carrier of a namespace lease, else
+    /// the address's own interface. A lease is for a link when this equals the link's interface.
+    pub fn carrier(&self) -> &NetworkInterfaceHandle {
+        self.carrier.as_ref().unwrap_or(&self.address.interface)
     }
 
     pub fn address(&self) -> &InterfaceAddress {
@@ -520,7 +540,7 @@ where
             // ask the runtime to remove that potentially foreign address.
             // The unknown IP mutation requires explicit reconciliation even
             // after disconnecting the known PANU link.
-            if lease.address().owner != network || lease.interface() != link.interface() {
+            if lease.address().owner != network || lease.carrier() != link.interface() {
                 let panu = self.runtime.disconnect_panu(network, link).await;
                 return Err(combine_rollback(
                     CoreError::new(
