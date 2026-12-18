@@ -6,7 +6,7 @@
 //! destination, interface and previous state at the mutation site. An unknown
 //! or unverifiable ownership classification must fail closed.
 
-use blueroute_core::{CoreError, ErrorKind, NetworkId};
+use blueroute_core::{CoreError, ErrorKind, NetworkId, ensure_ipv4_segment_available};
 
 use crate::{LinuxRoute, plan_linux_route_reconciliation};
 
@@ -19,7 +19,8 @@ pub trait LinuxOwnedRouteOperator {
     fn observe_all_routes(&mut self) -> Result<Vec<LinuxRoute>, CoreError>;
 
     /// Replace only when the exact previous owned route still exists, or
-    /// create only when the destination is still unoccupied.
+    /// create only when the destination is still unoccupied. Refuse overlapping
+    /// non-default foreign IPv4 routes at the mutation boundary.
     fn replace_if_current(
         &mut self,
         previous: Option<&LinuxRoute>,
@@ -82,6 +83,15 @@ pub fn execute_linux_route_reconciliation(
 ) -> Result<LinuxRouteExecutionReport, CoreError> {
     let mut observed = backend.observe_all_routes()?;
     let plan = plan_linux_route_reconciliation(network, desired, &observed)?;
+    for next in &plan.upsert {
+        ensure_ipv4_segment_available(
+            next.destination,
+            observed
+                .iter()
+                .filter(|route| route.owner != network)
+                .map(|route| route.destination),
+        )?;
+    }
     snapshot_sort(&mut observed);
     let mut applied = Vec::new();
 
@@ -286,6 +296,57 @@ mod tests {
     }
 
     #[test]
+    fn projected_segment_route_is_applied_and_withdrawn_after_approval_loss() {
+        use std::collections::BTreeSet;
+
+        use blueroute_core::{Ipv4StarAddressPlan, plan_segment_routes};
+
+        use crate::reconcile_ipv4_segment_routes;
+        use crate::segment_routes::tests::{
+            BOOTSTRAP, HOST, NETWORK, POOL, ROUTER, attachment, two_stars,
+        };
+
+        let topology = two_stars();
+        let approved = BTreeSet::from([ROUTER]);
+        let wanted = plan_segment_routes(&topology, &approved, HOST);
+        let host = Ipv4StarAddressPlan::for_network(NETWORK, POOL)
+            .unwrap()
+            .host;
+        let bindings = [attachment(BOOTSTRAP, host, "br0")];
+        let foreign = route(2, 90, 91);
+        let mut backend = FakeKernel::new(vec![foreign.clone()]);
+        let added = reconcile_ipv4_segment_routes(
+            NETWORK,
+            POOL,
+            HOST,
+            &topology,
+            &wanted,
+            &bindings,
+            &mut backend,
+        )
+        .unwrap();
+        let [LinuxRouteChange::Upsert(applied)] = added.applied.as_slice() else {
+            panic!("expected one projected route to be applied");
+        };
+        assert_eq!(applied.destination, wanted[0].prefix);
+        assert_eq!(applied.interface, bindings[0].interface);
+
+        let wanted = plan_segment_routes(&topology, &BTreeSet::new(), HOST);
+        let removed = reconcile_ipv4_segment_routes(
+            NETWORK,
+            POOL,
+            HOST,
+            &topology,
+            &wanted,
+            &[],
+            &mut backend,
+        )
+        .unwrap();
+        assert_eq!(removed.applied, [LinuxRouteChange::Remove(applied.clone())]);
+        assert_eq!(removed.observed, [foreign]);
+    }
+
+    #[test]
     fn foreign_destination_collision_rejects_before_writes() {
         let mut backend = FakeKernel::new(vec![route(2, 3, 9)]);
         assert_eq!(
@@ -295,6 +356,38 @@ mod tests {
             ErrorKind::InvalidInput
         );
         assert!(backend.writes.is_empty());
+    }
+
+    #[test]
+    fn overlapping_foreign_prefix_refuses_upsert_but_default_allows_it() {
+        let next = route(1, 3, 2);
+        let mut foreign = route(2, 0, 9);
+        foreign.destination.prefix_len = 24;
+        let mut backend = FakeKernel::new(vec![foreign.clone()]);
+        assert_eq!(
+            execute_linux_route_reconciliation(
+                network(1),
+                std::slice::from_ref(&next),
+                &mut backend
+            )
+            .unwrap_err()
+            .kind(),
+            ErrorKind::AddressConflict
+        );
+        assert!(backend.writes.is_empty());
+        assert_eq!(backend.routes, vec![foreign]);
+
+        let mut default = route(2, 0, 9);
+        default.destination = IpPrefix::new(Ipv4Addr::UNSPECIFIED.into(), 0).unwrap();
+        let mut backend = FakeKernel::new(vec![default.clone()]);
+        let report = execute_linux_route_reconciliation(
+            network(1),
+            std::slice::from_ref(&next),
+            &mut backend,
+        )
+        .unwrap();
+        assert_eq!(report.applied, vec![LinuxRouteChange::Upsert(next)]);
+        assert!(report.observed.contains(&default));
     }
 
     #[test]

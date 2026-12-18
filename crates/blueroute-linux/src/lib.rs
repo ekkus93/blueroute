@@ -18,6 +18,7 @@ mod route_executor;
 mod route_projection;
 mod route_reconciliation;
 mod secret_store;
+mod segment_routes;
 mod sleep_watch;
 mod tcp_connect;
 
@@ -110,6 +111,9 @@ pub use route_projection::{
 };
 pub use route_reconciliation::{LinuxRouteReconciliationPlan, plan_linux_route_reconciliation};
 pub use secret_store::SecretFileStore;
+pub use segment_routes::{
+    LocalSegmentAttachment, project_ipv4_segment_routes, reconcile_ipv4_segment_routes,
+};
 pub use sleep_watch::SleepWatch;
 pub use tcp_connect::{connect_tcp_from_ipv4, connect_tcp_from_ipv4_on_device};
 

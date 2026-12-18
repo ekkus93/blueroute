@@ -2522,7 +2522,16 @@ Not yet: a client accepting a hub it did not pin because of a vouch (the outboun
 - A segment whose prefix overlaps another segment's is neither routed to nor through.
 - Only an approved, routing member on two or more segments forwards.
 - Tests: two stars, a three-star chain, two routers under one hub, a missing approval, a missing claim, overlapping prefixes, an unconfirmed link and a lone star. Sabotage checked: ignoring the approval, keeping overlapping segments and naming the far router as the next hop each fail the tests.
-- Nothing calls it yet.
+- The Linux route projection consumes its output. Daemon wiring remains open.
+
+**T7b, Linux route binding (software partial, 2026-12-15):** The Linux adapter projects each
+locally planned segment route using the first hop's role and address on the selected star and
+the verified local PAN attachment. It rejects missing, stale or ambiguous bindings and
+destinations outside the network's configured IPv4 pool or segment size. The destination
+regression was checked by reproducing the acceptance of an out-of-pool prefix before the fix. The
+reconciler rejects foreign IPv4 prefix overlaps before upserts and permits ordinary default
+routes to coexist. With a fake operator, tests apply a route and withdraw it on loss of router
+approval while preserving foreign routes.
 
 **T6e1, per-hub addressing (software, 2026-12-14, pure):** `blueroute_core::hub_addressing` (design D8).
 - `choose_hub_segment` gives a hub other than the bootstrap host the allocator's deterministic choice for its `segment_id`. It avoids the bootstrap segment, other hubs' announced segments and the host's own routes.

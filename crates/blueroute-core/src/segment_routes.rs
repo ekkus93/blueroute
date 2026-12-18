@@ -146,12 +146,26 @@ pub fn segment_forwarding(
     routers: &BTreeSet<NodeId>,
     local: NodeId,
 ) -> bool {
-    transit(topology, routers, local)
-        && usable_segments(topology)
-            .values()
-            .filter(|nodes| nodes.contains(&local))
-            .count()
-            >= 2
+    !forwarding_segments(topology, routers, local).is_empty()
+}
+
+/// The usable local segments that require forwarding, or none if forwarding is unauthorized.
+pub fn forwarding_segments(
+    topology: &ReportedTopology,
+    routers: &BTreeSet<NodeId>,
+    local: NodeId,
+) -> BTreeSet<SegmentId> {
+    if !transit(topology, routers, local) {
+        return BTreeSet::new();
+    }
+    let mut segments: BTreeSet<_> = usable_segments(topology)
+        .into_iter()
+        .filter_map(|(segment, nodes)| nodes.contains(&local).then_some(segment))
+        .collect();
+    if segments.len() < 2 {
+        segments.clear();
+    }
+    segments
 }
 
 #[cfg(test)]
