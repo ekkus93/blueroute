@@ -102,6 +102,9 @@ What T7c still needs:
    the planned address to the worker's MACVLAN, and take listeners and dials from
    `bind_guarded_control_listener` and `dial_control`. This changes address and session ownership
    on join, restore, reconnect and leave, so each needs its own failure and restart tests.
+   The design, rules, failure cases and five slices are in
+   [P9-004-T7C-ATTACHMENT-DESIGN.md](P9-004-T7C-ATTACHMENT-DESIGN.md); read it first, and note that
+   it asks the maintainer to accept that normal programs cannot reach a routed network.
 3. **Application entry point** into the namespace, unprivileged. Not designed yet.
 4. **Not yet examined:** `rp_filter` in the namespace, return paths, and what a router does with
    traffic for a segment that has just lost its hub.
