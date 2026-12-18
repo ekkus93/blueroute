@@ -170,12 +170,12 @@ pub(super) fn base_owned_settings(
 }
 
 /// A joined client's PANU link to `host`, made and owned by NetworkManager (RIG-05): NetworkManager
-/// only manages a Bluetooth PAN interface it connected itself, so the address lives on this
-/// profile, not on the interface.
+/// only manages a Bluetooth PAN interface it connected itself. A regular join puts its address
+/// on this profile. An isolated join keeps the profile as a Layer 2 carrier.
 pub(super) fn panu_owned_settings(
     owner: NetworkId,
     host: [u8; 6],
-    address: IpPrefix,
+    address: Option<IpPrefix>,
 ) -> Result<NmSettings, CoreError> {
     let host_text = bd_address_text(host);
     let mut settings = owned_profile_skeleton(owner, &host_text, KIND_PANU, BLUETOOTH_SETTING);
@@ -192,7 +192,9 @@ pub(super) fn panu_owned_settings(
     bluetooth.insert("bdaddr".to_owned(), bdaddr);
     bluetooth.insert("type".to_owned(), owned_string("panu"));
     settings.insert(BLUETOOTH_SETTING.to_owned(), bluetooth);
-    set_address_prefixes(&mut settings, &[address])?;
+    if let Some(address) = address {
+        set_address_prefixes(&mut settings, &[address])?;
+    }
     Ok(settings)
 }
 

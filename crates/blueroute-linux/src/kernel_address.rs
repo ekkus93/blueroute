@@ -1,8 +1,10 @@
 use std::net::{IpAddr, Ipv4Addr};
+use std::time::Duration;
 
 use blueroute_core::{CoreError, ErrorKind, IpPrefix};
 use rustix::fd::OwnedFd;
 use rustix::net::netdevice;
+use rustix::net::sockopt::{Timeout, set_socket_timeout};
 use rustix::net::{AddressFamily, RecvFlags, recv};
 
 use crate::route_netlink::{
@@ -183,6 +185,21 @@ pub(crate) fn has_ipv4_address(
 
 pub(crate) fn has_any_ipv4_address(socket: &OwnedFd, index: u32) -> Result<bool, CoreError> {
     Ok(!ipv4_addresses(socket, index)?.is_empty())
+}
+
+pub(crate) fn has_no_kernel_ipv4_address(
+    interface: &NetworkInterfaceHandle,
+) -> Result<bool, CoreError> {
+    let socket = route_socket()?;
+    set_socket_timeout(&socket, Timeout::Recv, Some(Duration::from_secs(2))).map_err(|error| {
+        CoreError::with_diagnostic(
+            ErrorKind::NetworkBackendUnavailable,
+            "could not bound the PANU address observation",
+            error.to_string(),
+        )
+    })?;
+    let index = interface_index(&socket, interface)?;
+    Ok(!has_any_ipv4_address(&socket, index)?)
 }
 
 fn ipv4_prefix(prefix: IpPrefix) -> Result<Ipv4InterfacePrefix, CoreError> {

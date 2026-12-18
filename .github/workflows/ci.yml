@@ -164,6 +164,9 @@ jobs:
       - name: Isolated route writer, MACVLAN attachments and forwarding in a private namespace (P9-004 T7b)
         run: unshare --user --map-root-user --net cargo test -p blueroute-linux --test isolated_routes --locked -- --ignored
 
+      - name: PANU carrier mode against a stand-in NetworkManager in a private namespace (P9-004 T7c)
+        run: dbus-run-session -- cargo test -p blueroute-linux --test networkmanager_carrier --locked -- --ignored
+
       - name: Validate CLI typed broker error exits
         run: dbus-run-session -- cargo test -p blueroute --test cli_exit_contract --locked cli_exit_statuses_propagate_typed_broker_failures -- --ignored --exact
 

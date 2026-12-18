@@ -2599,6 +2599,10 @@ off-segment dial and a listener request after the attachment loses its expected 
 The existing control workers still need to adopt these sockets and revalidate their ownership
 through join, restore, reconnect, and leave.
 
+A private D-Bus test exercises migration of an already active, addressed PANU profile to
+carrier mode, repeated connects and removal. It uses an unaddressed dummy link in a disposable
+namespace. Run with `cargo test -p blueroute-linux --test networkmanager_carrier --locked -- --ignored`.
+
 **T6e1, per-hub addressing (software, 2026-12-14, pure):** `blueroute_core::hub_addressing` (design D8).
 - `choose_hub_segment` gives a hub other than the bootstrap host the allocator's deterministic choice for its `segment_id`. It avoids the bootstrap segment, other hubs' announced segments and the host's own routes.
 - `hub_must_yield` settles overlapping announcements the same way on every node:

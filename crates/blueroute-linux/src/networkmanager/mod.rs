@@ -174,7 +174,17 @@ impl NetworkManagerBackend {
         host: [u8; 6],
         address: IpPrefix,
     ) -> Result<NetworkInterfaceHandle, CoreError> {
-        connect_owned_panu(&self.connection, owner, host, address).await
+        connect_owned_panu(&self.connection, owner, host, Some(address)).await
+    }
+
+    /// Activate an owned Bluetooth carrier with both IP methods disabled. The returned interface
+    /// must have no live kernel IPv4 address before a namespace attachment can be created.
+    pub async fn connect_owned_panu_carrier(
+        &self,
+        owner: NetworkId,
+        host: [u8; 6],
+    ) -> Result<NetworkInterfaceHandle, CoreError> {
+        connect_owned_panu(&self.connection, owner, host, None).await
     }
 
     /// Delete `owner`'s PANU profiles, which disconnects their links. Idempotent.

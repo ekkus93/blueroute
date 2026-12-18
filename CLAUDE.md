@@ -48,6 +48,7 @@ dbus-run-session -- cargo test -p <pkg> --test <file> --locked -- --ignored --ex
 - `-p blueroute-daemon --lib` with `-- --ignored --exact closure_tests::failed_and_committed_host_leaves_reach_front_ends_over_dbus_as_the_client_sees_them` (a stand-in PolicyKit and the real service on the private session bus, with a real client session on loopback; C-02)
 - `-p blueroute-daemon --lib` with `-- --ignored --exact closure_tests::ccf_integration_early_and_late_leave_faults_over_dbus_into_a_real_client` (a stand-in PolicyKit and the real service, transaction, file stores with injected faults and control worker on the private session bus, with a real client session; the early preparation, guard, unresolved and unconfirmed outcomes and the later teardown and final-save failures, finished by the production tick; CCF-INTEGRATION-01)
 - `unshare --user --map-root-user --net cargo test -p blueroute-linux --test isolated_routes --locked -- --ignored` (all its tests; the route writer, MACVLAN attachments and forwarding inside a private user and network namespace, P9-004 T7b)
+- `-p blueroute-linux --test networkmanager_carrier` (all its tests: `-- --ignored`; re-runs its own binary under `unshare --user --map-root-user --net` and `dbus-run-session`, migrating an owned PANU profile to a carrier without an IPv4 lease against a fake NetworkManager, P9-004 T7c)
 
 Desktop frontend checks (run in `apps/desktop`, also in CI): `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
 

@@ -76,14 +76,14 @@ pub(super) async fn owned_panu_profiles(
     Ok(profiles)
 }
 
-/// Connect this computer to `host` as a PANU client of `owner`'s network, with `address` on the
-/// link, and return the live interface name once NetworkManager reports the link activated. On
+/// Connect this computer to `host` as a PANU client of `owner`'s network. Configure `address`
+/// when supplied, and return the live interface once NetworkManager reports activation. On
 /// any failure after the profile exists, the profile is removed again so nothing is stranded.
 pub(super) async fn connect_owned_panu(
     connection: &Connection,
     owner: NetworkId,
     host: [u8; 6],
-    address: IpPrefix,
+    address: Option<IpPrefix>,
 ) -> Result<NetworkInterfaceHandle, CoreError> {
     // Fail before creating anything when the host device already runs someone else's profile.
     if let Some(device) = find_bluetooth_device(connection, host).await? {
@@ -91,16 +91,16 @@ pub(super) async fn connect_owned_panu(
     }
     let wanted = panu_owned_settings(owner, host, address)?;
     let mut profiles = owned_panu_profiles(connection, owner).await?;
-    let path = match profiles.len() {
-        0 => add_profile(connection, &wanted).await?,
+    let (path, changed) = match profiles.len() {
+        0 => (add_profile(connection, &wanted).await?, false),
         1 => {
             let profile = profiles.remove(0);
-            if panu_profile_target(&profile.settings) != Some(host)
-                || !same_ipv4(&profile.settings, &wanted)
-            {
+            let changed = panu_profile_target(&profile.settings) != Some(host)
+                || !same_ipv4(&profile.settings, &wanted);
+            if changed {
                 update_profile(connection, &profile.path, &wanted).await?;
             }
-            profile.path
+            (profile.path, changed)
         }
         count => {
             return Err(CoreError::with_diagnostic(
@@ -114,7 +114,7 @@ pub(super) async fn connect_owned_panu(
         // The owned profile now names the host, so NetworkManager (re)creates its device for it.
         let device = wait_for_bluetooth_device(connection, host).await?;
         reject_foreign_active_connection(connection, &device, owner).await?;
-        activate_and_wait(connection, &path, host, owner, address).await
+        activate_and_wait(connection, &path, host, owner, address, changed).await
     };
     match connected.await {
         Ok(interface) => Ok(interface),
@@ -188,11 +188,21 @@ async fn activate_and_wait(
     path: &str,
     host: [u8; 6],
     owner: NetworkId,
-    address: IpPrefix,
+    address: Option<IpPrefix>,
+    changed: bool,
 ) -> Result<NetworkInterfaceHandle, CoreError> {
     let mut attempt = 1;
     loop {
-        match activate_once(connection, path, host, owner, address).await {
+        match activate_once(
+            connection,
+            path,
+            host,
+            owner,
+            address,
+            changed && attempt == 1,
+        )
+        .await
+        {
             Ok(interface) => return Ok(interface),
             Err(Activation::Failed(_)) if attempt < PANU_ACTIVATION_ATTEMPTS => attempt += 1,
             Err(Activation::Failed(error) | Activation::Error(error)) => return Err(error),
@@ -217,10 +227,13 @@ async fn carries_address(
     connection: &Connection,
     device: &NetworkDevice,
     owner: NetworkId,
-    address: IpPrefix,
+    address: Option<IpPrefix>,
 ) -> Result<bool, CoreError> {
     let Some(interface) = ip_interface(connection, device).await? else {
         return Ok(false);
+    };
+    let Some(address) = address else {
+        return crate::kernel_address::has_no_kernel_ipv4_address(&interface);
     };
     address_is_live(
         connection,
@@ -238,12 +251,16 @@ async fn activate_once(
     path: &str,
     host: [u8; 6],
     owner: NetworkId,
-    address: IpPrefix,
+    address: Option<IpPrefix>,
+    changed: bool,
 ) -> Result<NetworkInterfaceHandle, Activation> {
     let device = bluetooth_device(connection, host).await?;
     // Already running our profile counts only with its address on the link: NetworkManager does
     // not put back an address removed by hand, but activating the profile again does (RIG-24).
-    if !device_runs(&device, path) || !carries_address(connection, &device, owner, address).await? {
+    if changed
+        || !device_runs(&device, path)
+        || !carries_address(connection, &device, owner, address).await?
+    {
         let connection_path = object_path(path)?;
         let device_path = object_path(device.handle.as_str())?;
         let root = object_path("/")?;
@@ -378,12 +395,14 @@ pub(super) async fn ip_interface(
 }
 
 fn same_ipv4(current: &NmSettings, wanted: &NmSettings) -> bool {
-    let key = |settings: &NmSettings| {
-        settings
+    ["method", "address-data"].into_iter().all(|key| {
+        current
             .get(super::IPV4_SETTING)
-            .and_then(|group| group.get("address-data").cloned())
-    };
-    key(current) == key(wanted)
+            .and_then(|group| group.get(key))
+            == wanted
+                .get(super::IPV4_SETTING)
+                .and_then(|group| group.get(key))
+    })
 }
 
 async fn wait_for_profile_absent(connection: &Connection, path: &str) -> Result<(), CoreError> {
@@ -423,7 +442,7 @@ mod tests {
 
     #[test]
     fn a_panu_profile_names_its_host_and_carries_the_owned_address() {
-        let settings = panu_owned_settings(network(7), HOST, prefix()).unwrap();
+        let settings = panu_owned_settings(network(7), HOST, Some(prefix())).unwrap();
         assert_eq!(profile_owner(&settings).unwrap(), Some(network(7)));
         assert!(is_panu_profile(&settings));
         assert_eq!(panu_profile_target(&settings), Some(HOST));
@@ -448,11 +467,32 @@ mod tests {
     #[test]
     fn the_profile_identity_is_stable_per_network_and_host() {
         let uuid = |settings: &NmSettings| settings[CONNECTION_SETTING]["uuid"].clone();
-        let first = panu_owned_settings(network(7), HOST, prefix()).unwrap();
-        let again = panu_owned_settings(network(7), HOST, prefix()).unwrap();
-        let other_network = panu_owned_settings(network(8), HOST, prefix()).unwrap();
+        let first = panu_owned_settings(network(7), HOST, Some(prefix())).unwrap();
+        let again = panu_owned_settings(network(7), HOST, Some(prefix())).unwrap();
+        let other_network = panu_owned_settings(network(8), HOST, Some(prefix())).unwrap();
         assert_eq!(uuid(&first), uuid(&again));
         assert_ne!(uuid(&first), uuid(&other_network));
+    }
+
+    #[test]
+    fn switching_panu_to_a_carrier_disables_ipv4_without_changing_profile_ownership() {
+        let owner = network(7);
+        let with_ip = panu_owned_settings(owner, HOST, Some(prefix())).unwrap();
+        let carrier = panu_owned_settings(owner, HOST, None).unwrap();
+        assert_eq!(profile_owner(&carrier).unwrap(), Some(owner));
+        assert_eq!(panu_profile_target(&carrier), Some(HOST));
+        assert_eq!(
+            &with_ip[CONNECTION_SETTING]["uuid"],
+            &carrier[CONNECTION_SETTING]["uuid"]
+        );
+        let ipv4 = &carrier[IPV4_SETTING];
+        assert_eq!(
+            super::super::dbus::setting_string(ipv4, "method").unwrap(),
+            "disabled"
+        );
+        assert!(!ipv4.contains_key("address-data"));
+        assert!(!same_ipv4(&with_ip, &carrier));
+        assert!(same_ipv4(&carrier, &carrier));
     }
 
     #[test]
