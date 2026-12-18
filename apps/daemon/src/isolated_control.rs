@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use blueroute_core::{CoreError, ErrorKind, SegmentId};
-use blueroute_linux::LocalSegmentAttachment;
+use blueroute_linux::{LocalSegmentAttachment, NetworkInterfaceHandle};
 
 use crate::{ControlDial, ControlTransport, PanuControlRoute};
 
@@ -19,6 +19,14 @@ use crate::{ControlDial, ControlTransport, PanuControlRoute};
 pub trait IsolatedControl: Send + Sync {
     /// The attachments that exist in the namespace and are still live.
     fn attachments(&self) -> Result<Vec<LocalSegmentAttachment>, CoreError>;
+    /// Observe `carrier` (a PANU link in the daemon's namespace) now and give it
+    /// `attachment`'s address in the namespace.
+    fn attach_carrier(
+        &self,
+        carrier: &NetworkInterfaceHandle,
+        attachment: LocalSegmentAttachment,
+    ) -> Result<(), CoreError>;
+    fn detach(&self, segment: SegmentId) -> Result<(), CoreError>;
     /// Dial `endpoint` from the segment's attachment, inside the namespace.
     fn dial(
         &self,
@@ -104,6 +112,23 @@ mod tests {
     impl IsolatedControl for FakeWorker {
         fn attachments(&self) -> Result<Vec<LocalSegmentAttachment>, CoreError> {
             Ok(self.attached.lock().unwrap().clone())
+        }
+
+        fn attach_carrier(
+            &self,
+            _carrier: &NetworkInterfaceHandle,
+            attachment: LocalSegmentAttachment,
+        ) -> Result<(), CoreError> {
+            self.attached.lock().unwrap().push(attachment);
+            Ok(())
+        }
+
+        fn detach(&self, segment: SegmentId) -> Result<(), CoreError> {
+            self.attached
+                .lock()
+                .unwrap()
+                .retain(|attachment| attachment.segment != segment);
+            Ok(())
         }
 
         fn dial(

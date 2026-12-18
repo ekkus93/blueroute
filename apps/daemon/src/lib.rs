@@ -6,6 +6,7 @@ mod approved_transport;
 #[allow(dead_code)]
 mod attempt_socket;
 mod authorization;
+mod client_isolated;
 mod client_leave;
 mod client_link;
 mod client_reconcile;
@@ -70,6 +71,7 @@ use blueroute_protocol::{
     PEER_AUTHENTICATION_ERROR, ProtocolCodecError, Response, SystemDiagnosticMetadata,
     decode_command, encode_event, encode_response,
 };
+pub use client_isolated::IsolatedClient;
 pub use client_leave::{
     ClientLeaveBackend, SystemClientLeave, disconnect_host_clients, leave_client_observed,
     leave_observed, remove_owned_network_state,

@@ -73,6 +73,7 @@ pub fn run_join_control(
     lease: &JoinIpLease,
     pool: Ipv4AddressPool,
     segment: Option<blueroute_core::IpPrefix>,
+    transport: &dyn crate::ControlTransport,
     stop: &AtomicBool,
     established: &Established,
 ) -> Result<(), CoreError> {
@@ -83,7 +84,7 @@ pub fn run_join_control(
         pool,
         node,
         segment,
-        transport: &crate::HOST_TRANSPORT,
+        transport,
     };
     let mut session = match connect_registered_panu_control_session(
         route(),

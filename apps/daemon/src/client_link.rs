@@ -1096,6 +1096,28 @@ impl ClientRuntime for CancellableRuntime {
         self.inner.apply_lease(network, link, segment)
     }
 
+    fn apply_lease_for(
+        &self,
+        network: NetworkId,
+        host: ClientHost,
+        link: &JoinPanLink,
+        segment: Option<blueroute_core::IpPrefix>,
+    ) -> BackendFuture<'_, JoinIpLease> {
+        if self.stop.load(Ordering::SeqCst) {
+            return Box::pin(async { Err(reconnect_cancelled()) });
+        }
+        self.inner.apply_lease_for(network, host, link, segment)
+    }
+
+    fn adopt_lease(
+        &self,
+        network: NetworkId,
+        link: &JoinPanLink,
+        address: blueroute_linux::InterfaceAddress,
+    ) -> JoinIpLease {
+        self.inner.adopt_lease(network, link, address)
+    }
+
     fn start_supervisor(
         &self,
         network: NetworkId,

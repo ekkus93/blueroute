@@ -904,6 +904,7 @@ pub(crate) fn require_hardware_verified(verified: bool) -> Result<(), CoreError>
 
 /// Start the supervised control session on its own worker, shared by join and restart
 /// reconciliation so both dial the same pinned way.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn start_supervised_control(
     supervisors: &ControlSupervisors,
     control: JoinControlConfig,
@@ -912,6 +913,7 @@ pub(crate) async fn start_supervised_control(
     link: JoinPanLink,
     lease: JoinIpLease,
     segment: Option<blueroute_core::IpPrefix>,
+    transport: Arc<dyn crate::ControlTransport>,
 ) -> Result<(), CoreError> {
     supervisors
         .start(expected.network(), move |stop, established| {
@@ -922,6 +924,7 @@ pub(crate) async fn start_supervised_control(
                 &lease,
                 pool,
                 segment,
+                transport.as_ref(),
                 stop,
                 established,
             )
@@ -1186,6 +1189,7 @@ impl JoinRuntime for LinuxJoinRuntime {
                 link.clone(),
                 lease.clone(),
                 None,
+                Arc::new(crate::HostNamespaceTransport),
             )
             .await?;
             Ok(JoinControlSession::new(network))

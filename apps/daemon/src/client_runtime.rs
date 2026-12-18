@@ -216,6 +216,7 @@ impl ClientRuntime for SystemClientRuntime {
                 link,
                 lease,
                 segment,
+                Arc::new(crate::HostNamespaceTransport),
             )
             .await?;
             if let Ok(mut retained) = self.retained.lock() {

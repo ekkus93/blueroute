@@ -255,6 +255,20 @@ impl crate::IsolatedControl for TopologyRouteWorker {
         TopologyRouteWorker::attachments(self)
     }
 
+    fn attach_carrier(
+        &self,
+        carrier: &blueroute_linux::NetworkInterfaceHandle,
+        attachment: LocalSegmentAttachment,
+    ) -> Result<(), CoreError> {
+        // Observed here, in the daemon's own namespace, immediately before the worker uses it.
+        let carrier = PanCarrier::observe(carrier.clone())?;
+        self.attach(carrier, attachment)
+    }
+
+    fn detach(&self, segment: SegmentId) -> Result<(), CoreError> {
+        TopologyRouteWorker::detach(self, segment)
+    }
+
     fn dial(
         &self,
         segment: SegmentId,

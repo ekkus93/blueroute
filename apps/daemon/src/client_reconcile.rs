@@ -91,6 +91,31 @@ pub trait ClientRuntime: Send + Sync {
         segment: Option<blueroute_core::IpPrefix>,
     ) -> BackendFuture<'_, ()>;
 
+    /// `apply_lease` for a runtime that needs the hub it is attaching to: a routes-mode client
+    /// names its namespace segment from the hub's node (T7c slice 3). The default ignores the
+    /// host, so a runtime that does not care is unchanged.
+    fn apply_lease_for(
+        &self,
+        network: NetworkId,
+        _host: ClientHost,
+        link: &JoinPanLink,
+        segment: Option<blueroute_core::IpPrefix>,
+    ) -> BackendFuture<'_, JoinIpLease> {
+        self.apply_lease(network, link, segment)
+    }
+
+    /// The lease for an owned address `observe` reported on this link. In routes mode the
+    /// address is on a MACVLAN that rides on the link, which the lease records; by default the
+    /// address is on the link itself.
+    fn adopt_lease(
+        &self,
+        _network: NetworkId,
+        _link: &JoinPanLink,
+        address: InterfaceAddress,
+    ) -> JoinIpLease {
+        JoinIpLease::new(address)
+    }
+
     /// The BlueZ device for a member hub's radio address on this node's adapter (T6d3c3).
     /// `None` when there is no such device to dial.
     fn radio_peer(&self, _radio: [u8; 6]) -> BackendFuture<'_, Option<PeerHandle>> {
@@ -232,12 +257,14 @@ pub async fn reconcile_client_once(
                 }
                 Err(error) => return classify(error),
             }
-            match runtime.apply_lease(network, &link, segment).await {
+            match runtime.apply_lease_for(network, host, &link, segment).await {
                 Ok(lease) => lease,
                 Err(error) => return classify(error),
             }
         }
-        [address] if address.prefix == expected_lease => JoinIpLease::new((*address).clone()),
+        [address] if address.prefix == expected_lease => {
+            runtime.adopt_lease(network, &link, (*address).clone())
+        }
         _ => {
             return ClientReconcileOutcome::Degraded(CoreError::new(
                 ErrorKind::InvalidState,
@@ -714,5 +741,167 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidState);
+    }
+
+    /// A runtime in routes mode: the lease is for an address on a MACVLAN that rides on the link,
+    /// and attaching one needs to know the hub.
+    struct Routes<'a> {
+        inner: &'a Fake,
+        seen: Mutex<Vec<String>>,
+        leases: Mutex<Vec<JoinIpLease>>,
+    }
+
+    impl ClientRuntime for Routes<'_> {
+        fn local_node(&self) -> NodeId {
+            self.inner.local_node()
+        }
+
+        fn observe(
+            &self,
+            network: NetworkId,
+            hint: Option<PeerHandle>,
+        ) -> BackendFuture<'_, ObservedClient> {
+            self.inner.observe(network, hint)
+        }
+
+        fn lease_segment_free(
+            &self,
+            network: NetworkId,
+            segment: Option<blueroute_core::IpPrefix>,
+        ) -> BackendFuture<'_, bool> {
+            self.inner.lease_segment_free(network, segment)
+        }
+
+        fn reestablish_panu(
+            &self,
+            network: NetworkId,
+            hint: Option<PeerHandle>,
+            segment: Option<blueroute_core::IpPrefix>,
+        ) -> BackendFuture<'_, JoinPanLink> {
+            self.inner.reestablish_panu(network, hint, segment)
+        }
+
+        fn apply_lease(
+            &self,
+            _network: NetworkId,
+            _link: &JoinPanLink,
+            _segment: Option<blueroute_core::IpPrefix>,
+        ) -> BackendFuture<'_, JoinIpLease> {
+            Box::pin(async { panic!("routes mode attaches through apply_lease_for") })
+        }
+
+        fn apply_lease_for(
+            &self,
+            network: NetworkId,
+            host: ClientHost,
+            link: &JoinPanLink,
+            _segment: Option<blueroute_core::IpPrefix>,
+        ) -> BackendFuture<'_, JoinIpLease> {
+            self.seen
+                .lock()
+                .unwrap()
+                .push(format!("apply_for:{:?}", host.node));
+            let lease = JoinIpLease::on_carrier(
+                address(network, "brc-test", "192.168.77.2"),
+                link.interface().clone(),
+            );
+            Box::pin(async move { Ok(lease) })
+        }
+
+        fn adopt_lease(
+            &self,
+            _network: NetworkId,
+            link: &JoinPanLink,
+            address: InterfaceAddress,
+        ) -> JoinIpLease {
+            self.seen.lock().unwrap().push("adopt".to_owned());
+            JoinIpLease::on_carrier(
+                InterfaceAddress {
+                    interface: iface("brc-test"),
+                    ..address
+                },
+                link.interface().clone(),
+            )
+        }
+
+        fn start_supervisor(
+            &self,
+            network: NetworkId,
+            host: ClientHost,
+            link: JoinPanLink,
+            lease: JoinIpLease,
+            segment: Option<blueroute_core::IpPrefix>,
+        ) -> BackendFuture<'_, ()> {
+            self.leases.lock().unwrap().push(lease.clone());
+            self.inner
+                .start_supervisor(network, host, link, lease, segment)
+        }
+    }
+
+    fn routes(fake: &Fake) -> Routes<'_> {
+        Routes {
+            inner: fake,
+            seen: Mutex::new(Vec::new()),
+            leases: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn run_with(runtime: &dyn ClientRuntime) -> ClientReconcileOutcome {
+        futures_lite::future::block_on(reconcile_client_once(
+            runtime,
+            net(),
+            host(),
+            Some(peer()),
+            lease_prefix(),
+            None,
+        ))
+    }
+
+    #[test]
+    fn a_live_uplink_reported_on_the_link_is_adopted_as_a_carrier_lease() {
+        let fake = Fake::new(|s| {
+            s.observed.panu = Some(attachment("bnep0"));
+            // The runtime reports the namespace address as an address on the link it rides on.
+            s.observed.owned_addresses = vec![address(net(), "bnep0", "192.168.77.2")];
+        });
+        let runtime = routes(&fake);
+        assert_eq!(run_with(&runtime), ClientReconcileOutcome::Started);
+        assert_eq!(*runtime.seen.lock().unwrap(), ["adopt"]);
+        let leases = runtime.leases.lock().unwrap();
+        assert_eq!(leases[0].carrier(), &iface("bnep0"));
+        assert_eq!(leases[0].interface(), &iface("brc-test"));
+        assert_eq!(fake.calls(), ["observe", "supervisor"]);
+    }
+
+    #[test]
+    fn a_missing_uplink_is_attached_for_the_approved_host() {
+        let fake = Fake::new(|s| {
+            s.observed.panu = Some(attachment("bnep0"));
+        });
+        let runtime = routes(&fake);
+        assert_eq!(run_with(&runtime), ClientReconcileOutcome::Started);
+        assert_eq!(
+            *runtime.seen.lock().unwrap(),
+            [format!("apply_for:{:?}", node())]
+        );
+        assert_eq!(fake.calls(), ["observe", "segment", "supervisor"]);
+        assert_eq!(runtime.leases.lock().unwrap()[0].carrier(), &iface("bnep0"));
+    }
+
+    #[test]
+    fn the_default_runtime_adopts_the_address_as_it_is_and_applies_without_a_host() {
+        let fake = Fake::new(|s| {
+            s.observed.panu = Some(attachment("bnep0"));
+            s.observed.owned_addresses = vec![address(net(), "bnep0", "192.168.77.2")];
+        });
+        assert_eq!(run(&fake), ClientReconcileOutcome::Started);
+        let link = JoinPanLink::new(peer(), attachment("bnep0")).unwrap();
+        let adopted = fake.adopt_lease(net(), &link, address(net(), "bnep0", "192.168.77.2"));
+        assert_eq!(adopted.carrier(), adopted.interface());
+        let fake = Fake::new(|s| {
+            s.observed.panu = Some(attachment("bnep0"));
+        });
+        assert_eq!(run(&fake), ClientReconcileOutcome::Started);
+        assert_eq!(fake.calls(), ["observe", "segment", "apply", "supervisor"]);
     }
 }
