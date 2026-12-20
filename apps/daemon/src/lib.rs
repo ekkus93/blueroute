@@ -36,6 +36,7 @@ mod pending_join;
 mod pinned_ingress;
 mod registered_transport;
 mod removal;
+mod routes_mode;
 mod runtime_health;
 mod single_star;
 mod state_publisher;
@@ -142,6 +143,7 @@ pub use removal::{
     cleanup_failure_text, cleanup_outcome, removal_pending, removal_scope, remove_known_networks,
     run_removal_cleanup,
 };
+pub use routes_mode::RoutesMode;
 pub use runtime_health::{
     DaemonHealthWorker, HOST_CHANGE_SETTLE, HostChangeSource,
     spawn_daemon_capability_health_worker, spawn_daemon_runtime_worker,

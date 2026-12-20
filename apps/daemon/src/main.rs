@@ -7,9 +7,10 @@ use blueroute_core::{DaemonConfig, HealthLevel, MembershipRole};
 use blueroute_daemon::{
     AuthenticatedControlPeers, CLEANUP_BOUND, ClientReconnector, ClientRecordStore,
     ControlTlsIdentityStore, DaemonService, DeviceNameStore, DurablePeerTrustOperations,
-    EXPERIMENTAL_JOIN, HOST_CHANGE_SETTLE, HostChangeSource, JoinControlConfig, NetworkOperations,
-    PeerPinStore, PendingHostCommitAuthorization, PendingJoinOperations, PendingJoinStore,
-    ReconnectPolicy, RemovalPaths, SingleStarNetworkOperations, SystemClientLeave,
+    EXPERIMENTAL_JOIN, HOST_CHANGE_SETTLE, HostChangeSource, JoinControlConfig,
+    LinuxStarHostRuntime, NetworkOperations, PeerPinStore, PendingHostCommitAuthorization,
+    PendingJoinOperations, PendingJoinStore, ReconnectPolicy, RemovalPaths,
+    SingleStarNetworkOperations, SystemClientLeave, SystemNetworkIdGenerator,
     TransactionalJoinNetworkOperations, acquire_instance_lock, cleanup_failure_text,
     cleanup_outcome, current_network, reconcile_startup, removal_pending, run_removal_cleanup,
     spawn_daemon_control_worker_with_peers, spawn_daemon_runtime_worker, spawn_state_publisher,
@@ -216,7 +217,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     });
     // P9-004 T7c: one isolated routing namespace for the current network, only with records,
     // acting and `BLUEROUTE_TOPOLOGY_ROUTES=1` all on. It attaches nothing yet.
-    let _route_owner = if topology_records && blueroute_daemon::routes_requested() {
+    let route_owner = if topology_records && blueroute_daemon::routes_requested() {
         Some(blueroute_daemon::spawn_route_owner(
             control_peers.topology_shared(),
             config.ipv4_address_pool,
@@ -225,6 +226,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
+    // Both ends of this node (the hosting runtime and the join and client runtimes) share the
+    // one owner: it starts the worker before they mutate and stops it after they have left.
+    let routes_mode = route_owner.map(|owner| blueroute_daemon::RoutesMode::new(owner, local_node));
     let peer_trust_operations = Arc::new(configure_vouched_admission(
         DurablePeerTrustOperations::with_peer_pin_store(
             NetworkMembershipStore::new(membership_path.clone()),
@@ -237,29 +241,32 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let client_records = Arc::new(ClientRecordStore::new(client_record_directory(
         &state_directory,
     )));
-    let join_network_operations = Arc::new(configure_join_gate(
-        TransactionalJoinNetworkOperations::with_ipv4_pool(
-            NetworkMembershipStore::new(membership_path.clone()),
-            config.ipv4_address_pool,
-            pending_join_operations.clone(),
-            JoinControlConfig {
-                // The identity file is deterministic, so loading it again yields the same key.
-                local: Arc::new(
-                    ControlTlsIdentityStore::new(control_tls_identity_path(&state_directory))
-                        .load_or_create(local_node)?,
-                ),
-                trust: peer_trust_operations.clone(),
-                registry: Arc::new(Mutex::new(ControlSessionRegistry::new())),
-                capabilities: capabilities.clone(),
-                peers: control_peers.clone(),
-            },
-        )?
-        .with_client_records(client_records.clone())
-        .with_authorization(Arc::new(PendingHostCommitAuthorization::new(
-            pending_join_operations.clone(),
-            PeerPinStore::new(peer_pin_directory(&state_directory)),
-        ))),
-    )?);
+    let join_operations = TransactionalJoinNetworkOperations::with_ipv4_pool(
+        NetworkMembershipStore::new(membership_path.clone()),
+        config.ipv4_address_pool,
+        pending_join_operations.clone(),
+        JoinControlConfig {
+            // The identity file is deterministic, so loading it again yields the same key.
+            local: Arc::new(
+                ControlTlsIdentityStore::new(control_tls_identity_path(&state_directory))
+                    .load_or_create(local_node)?,
+            ),
+            trust: peer_trust_operations.clone(),
+            registry: Arc::new(Mutex::new(ControlSessionRegistry::new())),
+            capabilities: capabilities.clone(),
+            peers: control_peers.clone(),
+        },
+    )?
+    .with_client_records(client_records.clone())
+    .with_authorization(Arc::new(PendingHostCommitAuthorization::new(
+        pending_join_operations.clone(),
+        PeerPinStore::new(peer_pin_directory(&state_directory)),
+    )));
+    let join_operations = match &routes_mode {
+        Some(mode) => join_operations.with_routes(mode.client.clone()),
+        None => join_operations,
+    };
+    let join_network_operations = Arc::new(configure_join_gate(join_operations)?);
     // A persisted joined client is reconnected in the background (P6-009); the runtime shares
     // the join path's closed gate, so nothing here can touch Bluetooth while join is closed.
     let client_reconnector = join_network_operations.client_runtime().map(|runtime| {
@@ -278,10 +285,16 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let joined_client = current_network
         .and_then(|network| membership_registry.network(&network))
         .is_some_and(|membership| membership.role == Some(MembershipRole::Client));
-    let network_operations = Arc::new(SingleStarNetworkOperations::new(
+    let host_runtime = match &routes_mode {
+        Some(mode) => LinuxStarHostRuntime::new().with_addressing(mode.host.clone()),
+        None => LinuxStarHostRuntime::new(),
+    };
+    let network_operations = Arc::new(SingleStarNetworkOperations::with_runtime_and_generator(
         NetworkMembershipStore::new(membership_path.clone()),
         config.clone(),
         capabilities.clone(),
+        host_runtime,
+        SystemNetworkIdGenerator,
     ));
     // A host leave tells its connected clients through the control worker (P7-006, C-02).
     network_operations.announce_through(control_peers.clone());

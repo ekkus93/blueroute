@@ -16,17 +16,39 @@ use blueroute_linux::{InterfaceAddress, LocalSegmentAttachment, NetworkInterface
 use crate::topology_exchange::segment_id;
 use crate::{
     ControlTransport, IsolatedControl, IsolatedControlSource, IsolatedTransport, JoinIpLease,
+    RouteWorkers,
 };
 
 /// A client's uplink handling for one daemon in routes mode.
 #[derive(Clone)]
 pub struct IsolatedClient {
     source: IsolatedControlSource,
+    /// Starts the worker before anything mutates and stops it when the network is left.
+    workers: Arc<dyn RouteWorkers>,
 }
 
 impl IsolatedClient {
-    pub fn new(source: IsolatedControlSource) -> Self {
-        Self { source }
+    pub fn new(source: IsolatedControlSource, workers: Arc<dyn RouteWorkers>) -> Self {
+        Self { source, workers }
+    }
+
+    /// The route worker for `network`, started now if need be, before the client mutates
+    /// anything (design rule 5).
+    pub fn ensure_worker(&self, network: NetworkId) -> Result<(), CoreError> {
+        self.workers.ensure(network)
+    }
+
+    /// Stop `network`'s worker and wait for its teardown, but only once `cleanup` (the uplink,
+    /// the carrier profile and the sessions going) has succeeded: a failed cleanup keeps the
+    /// worker for the retry and is the error returned (design rule 6). A failed teardown is
+    /// returned too, so the leave stays retryable.
+    pub fn release_worker_after(
+        &self,
+        network: NetworkId,
+        cleanup: Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        cleanup?;
+        self.workers.release(network)
     }
 
     fn worker(&self) -> Result<Arc<dyn IsolatedControl>, CoreError> {
@@ -156,6 +178,7 @@ pub(crate) mod test_support {
     use blueroute_core::SegmentId;
 
     use super::*;
+    pub(crate) use crate::topology_route_owner::test_support::FakeWorkers;
 
     #[derive(Default)]
     pub(crate) struct FakeWorker {
@@ -207,16 +230,25 @@ pub(crate) mod test_support {
     }
 
     pub(crate) fn client(worker: &Arc<FakeWorker>) -> IsolatedClient {
+        client_with(worker, &Arc::new(FakeWorkers::default()))
+    }
+
+    /// A client whose worker lifecycle calls land in `workers`.
+    pub(crate) fn client_with(
+        worker: &Arc<FakeWorker>,
+        workers: &Arc<FakeWorkers>,
+    ) -> IsolatedClient {
         let worker = Arc::clone(worker);
-        IsolatedClient::new(Arc::new(move || {
-            Some(Arc::clone(&worker) as Arc<dyn IsolatedControl>)
-        }))
+        IsolatedClient::new(
+            Arc::new(move || Some(Arc::clone(&worker) as Arc<dyn IsolatedControl>)),
+            Arc::clone(workers) as Arc<dyn RouteWorkers>,
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{FakeWorker, client};
+    use super::test_support::{FakeWorker, FakeWorkers, client};
     use super::*;
 
     fn network() -> NetworkId {
@@ -236,7 +268,33 @@ mod tests {
     }
 
     fn stopped() -> IsolatedClient {
-        IsolatedClient::new(Arc::new(|| None))
+        IsolatedClient::new(Arc::new(|| None), Arc::new(FakeWorkers::default()))
+    }
+
+    #[test]
+    fn the_worker_is_asked_for_first_and_stopped_only_after_a_clean_leave() {
+        let worker = Arc::new(FakeWorker::default());
+        let workers = Arc::new(FakeWorkers::default());
+        let client = test_support::client_with(&worker, &workers);
+        client.ensure_worker(network()).unwrap();
+        let error = CoreError::new(ErrorKind::Internal, "cleanup failed");
+        assert_eq!(
+            client
+                .release_worker_after(network(), Err(error.clone()))
+                .unwrap_err(),
+            error
+        );
+        assert_eq!(
+            workers.calls().len(),
+            1,
+            "a failed cleanup must keep the worker"
+        );
+        client.release_worker_after(network(), Ok(())).unwrap();
+        *workers.fail_release.lock().unwrap() = true;
+        assert!(client.release_worker_after(network(), Ok(())).is_err());
+        assert_eq!(workers.calls().len(), 3);
+        *workers.fail_ensure.lock().unwrap() = true;
+        assert!(client.ensure_worker(network()).is_err());
     }
 
     #[test]

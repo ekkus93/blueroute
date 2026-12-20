@@ -108,11 +108,10 @@ What T7c still needs:
    mode: a carrier connect with IP off, `IsolatedClient::attach` on the hub's segment, the
    worker's transport, and detach before the carrier goes on leave, release and cleanup) are
    written, and so is 4a (`RouteOwner::ensure` and `stop_network` behind the `RouteWorkers`
-   trait, `topology_route_owner.rs`). Still to write: 4b (the host and client runtimes call
-   `ensure` before they mutate and `release` after everything else is gone; `main.rs` builds the
-   mode, with `with_routes` on `LinuxJoinRuntime` and `with_addressing` on the host runtime as the
-   entries; the start-up mismatch report) and 5. None of 3b-2 has run against a real NetworkManager,
-   BlueZ or kernel; only fakes.
+   trait, `topology_route_owner.rs`) and 4b (the host and client runtimes call `ensure` before they
+   mutate and `release` after everything else is gone, and `main.rs` builds the mode through
+   `RoutesMode`, `routes_mode.rs`). Still to write: 4c (the start-up mode-mismatch report) and 5.
+   None of 3b-2 or 4b has run against a real NetworkManager, BlueZ or kernel; only fakes.
    The design, rules, failure cases and five slices are in
    [P9-004-T7C-ATTACHMENT-DESIGN.md](P9-004-T7C-ATTACHMENT-DESIGN.md); read it first, and note that
    it asks the maintainer to accept that normal programs cannot reach a routed network.

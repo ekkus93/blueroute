@@ -837,6 +837,9 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                 }
             }
 
+            // Routes mode: the worker exists before anything mutates, so a worker that cannot
+            // start fails the create here with nothing to undo (design rule 5).
+            self.addressing.require_worker(network)?;
             let bluez = BluezBackend::connect_system().await?;
             let network_backend = NetworkManagerBackend::connect_system().await?;
             let active_prefixes = network_backend
@@ -1084,10 +1087,12 @@ impl StarHostRuntime for LinuxStarHostRuntime {
             let active = self.retained_for_stop(network, &bridge, &address)?;
             let Some(active) = active else {
                 let backend = crate::SystemClientLeave::connect_network_manager().await?;
-                return crate::remove_owned_network_state(&backend, network).await;
+                let removed = crate::remove_owned_network_state(&backend, network).await;
+                // Last: the worker goes once everything it served is gone (design rule 6).
+                return self.addressing.release_worker_after(network, removed);
             };
 
-            self.finish_stop(network, &active).await
+            self.finish_stop(network, &active, true).await
         })
     }
 
@@ -1099,8 +1104,9 @@ impl StarHostRuntime for LinuxStarHostRuntime {
     ) -> NetworkOperationFuture<'_, ()> {
         Box::pin(async move {
             let _transition = self.claim_transition().await?;
+            // A member hub keeps its worker: its client side still uses the same network's.
             match self.retained_for_stop(network, &bridge, &address)? {
-                Some(active) => self.finish_stop(network, &active).await,
+                Some(active) => self.finish_stop(network, &active, false).await,
                 None => Ok(()),
             }
         })
@@ -1137,8 +1143,16 @@ impl LinuxStarHostRuntime {
         &self,
         network: NetworkId,
         active: &ActiveLinuxStarHost,
+        release_worker: bool,
     ) -> Result<(), CoreError> {
-        cleanup_active_host(active).await?;
+        let cleaned = cleanup_active_host(active).await;
+        // The address, bridge and sessions are gone; only now does the worker go. A failure
+        // returns before the host is forgotten, so the retried leave runs this again.
+        if release_worker {
+            self.addressing.release_worker_after(network, cleaned)?;
+        } else {
+            cleaned?;
+        }
         let mut slot = self.active.lock().map_err(lock_error)?;
         if slot
             .as_ref()
@@ -3019,6 +3033,29 @@ mod tests {
             active_prefix_conflicts_after_restart(network, &bridge, &address, &owned, &active);
         assert!(ensure_ipv4_segment_available(address.prefix, conflicts[2..].to_vec()).is_err());
         assert!(ensure_ipv4_segment_available(address.prefix, conflicts[..1].to_vec()).is_ok());
+    }
+
+    #[test]
+    fn a_routes_mode_host_whose_worker_cannot_start_fails_before_it_touches_anything() {
+        let workers = Arc::new(crate::topology_route_owner::test_support::FakeWorkers::default());
+        *workers.fail_ensure.lock().unwrap() = true;
+        let runtime = LinuxStarHostRuntime::default().with_addressing(HostAddressing::isolated(
+            blueroute_core::NodeId::from_bytes([0x61; 16]),
+            Arc::new(|| None),
+            workers.clone(),
+        ));
+        let network = NetworkId::from_bytes([0x62; 16]);
+        let bridge = bridge_name(network).unwrap();
+        let address = InterfaceAddress {
+            owner: network,
+            interface: bridge.clone(),
+            prefix: blueroute_core::IpPrefix::new("10.201.9.1".parse().unwrap(), 24).unwrap(),
+        };
+        let error = futures_lite::future::block_on(runtime.start_host(network, bridge, address))
+            .unwrap_err();
+        // The worker's own refusal, not a BlueZ or NetworkManager error: nothing was reached.
+        assert_eq!(error.message(), "no worker");
+        assert_eq!(workers.calls().len(), 1);
     }
 
     #[test]

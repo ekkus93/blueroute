@@ -263,6 +263,51 @@ pub fn spawn_route_owner(
     Ok(owner)
 }
 
+/// A recording stand-in for the owner, for the tests of the runtimes that call it.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    #[derive(Default)]
+    pub(crate) struct FakeWorkers {
+        pub(crate) calls: Mutex<Vec<String>>,
+        pub(crate) fail_ensure: Mutex<bool>,
+        pub(crate) fail_release: Mutex<bool>,
+    }
+
+    impl FakeWorkers {
+        pub(crate) fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl RouteWorkers for FakeWorkers {
+        fn ensure(&self, network: NetworkId) -> Result<(), CoreError> {
+            self.calls.lock().unwrap().push(format!("ensure {network}"));
+            if *self.fail_ensure.lock().unwrap() {
+                return Err(CoreError::new(
+                    ErrorKind::NetworkBackendUnavailable,
+                    "no worker",
+                ));
+            }
+            Ok(())
+        }
+
+        fn release(&self, network: NetworkId) -> Result<(), CoreError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("release {network}"));
+            if *self.fail_release.lock().unwrap() {
+                return Err(CoreError::new(ErrorKind::RouteFailure, "teardown failed"));
+            }
+            Ok(())
+        }
+    }
+}
+
 fn owner_poisoned() -> CoreError {
     CoreError::new(ErrorKind::Internal, "the route owner is unavailable")
 }

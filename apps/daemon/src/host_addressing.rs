@@ -15,8 +15,8 @@ use blueroute_linux::{
     NetworkInterfaceHandle, NetworkManagerBackend,
 };
 
-use crate::ObservedControlListener;
 use crate::topology_exchange::segment_id;
+use crate::{ObservedControlListener, RouteWorkers};
 
 /// The NetworkManager operations the default mode needs, so tests can prove the isolated mode
 /// never calls them.
@@ -94,12 +94,47 @@ pub enum HostAddressing {
     Isolated {
         node: NodeId,
         source: HostAttachmentsSource,
+        /// Starts the worker before anything mutates and stops it when the network is left.
+        workers: Arc<dyn RouteWorkers>,
     },
 }
 
 impl HostAddressing {
-    pub fn isolated(node: NodeId, source: HostAttachmentsSource) -> Self {
-        Self::Isolated { node, source }
+    pub fn isolated(
+        node: NodeId,
+        source: HostAttachmentsSource,
+        workers: Arc<dyn RouteWorkers>,
+    ) -> Self {
+        Self::Isolated {
+            node,
+            source,
+            workers,
+        }
+    }
+
+    /// The route worker for `network`, started now if need be, before the host mutates anything
+    /// (design rule 5). The default mode has none to wait for.
+    pub fn require_worker(&self, network: NetworkId) -> Result<(), CoreError> {
+        match self {
+            Self::NetworkManager => Ok(()),
+            Self::Isolated { workers, .. } => workers.ensure(network),
+        }
+    }
+
+    /// Stop `network`'s worker and wait for its teardown, but only once `cleanup` (the host's
+    /// address, bridge and sessions going) has succeeded: a failed cleanup keeps the worker for
+    /// the retry and is the error returned (design rule 6). A failed teardown is returned too,
+    /// so the leave stays unresolved and retryable.
+    pub fn release_worker_after(
+        &self,
+        network: NetworkId,
+        cleanup: Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        cleanup?;
+        match self {
+            Self::NetworkManager => Ok(()),
+            Self::Isolated { workers, .. } => workers.release(network),
+        }
     }
 
     pub const fn is_isolated(&self) -> bool {
@@ -146,7 +181,7 @@ impl HostAddressing {
     ) -> Result<(), CoreError> {
         match self {
             Self::NetworkManager => network_manager.ensure_address(address.clone()).await,
-            Self::Isolated { node, source } => {
+            Self::Isolated { node, source, .. } => {
                 let worker = Self::worker(source)?;
                 let wanted = Self::attachment(*node, bridge, address)?;
                 if let Some(existing) = Self::find(&*worker, &wanted)? {
@@ -174,7 +209,7 @@ impl HostAddressing {
         match self {
             Self::NetworkManager => Ok(network_manager.addresses().await?.contains(address)
                 && network_manager.address_is_live(address).await?),
-            Self::Isolated { node, source } => {
+            Self::Isolated { node, source, .. } => {
                 let worker = Self::worker(source)?;
                 let wanted = Self::attachment(*node, bridge, address)?;
                 Ok(Self::find(&*worker, &wanted)?
@@ -214,7 +249,7 @@ impl HostAddressing {
     ) -> Result<(), CoreError> {
         match self {
             Self::NetworkManager => network_manager.remove_address(address.clone()).await,
-            Self::Isolated { node, source } => {
+            Self::Isolated { node, source, .. } => {
                 let Some(worker) = source() else {
                     // No worker means no namespace, so nothing of ours is left to take away.
                     return Ok(());
@@ -234,7 +269,7 @@ impl HostAddressing {
     pub fn route_worker(&self, network: NetworkId) -> Result<Option<IsolatedHost>, CoreError> {
         match self {
             Self::NetworkManager => Ok(None),
-            Self::Isolated { node, source } => Ok(Some(IsolatedHost {
+            Self::Isolated { node, source, .. } => Ok(Some(IsolatedHost {
                 worker: Self::worker(source)?,
                 segment: segment_id(network, *node),
             })),
@@ -337,16 +372,23 @@ mod tests {
         }
     }
 
+    use crate::topology_route_owner::test_support::FakeWorkers;
+
     fn running(worker: &Arc<FakeWorker>) -> HostAddressing {
+        running_with(worker, &Arc::new(FakeWorkers::default()))
+    }
+
+    fn running_with(worker: &Arc<FakeWorker>, workers: &Arc<FakeWorkers>) -> HostAddressing {
         let worker = Arc::clone(worker);
         HostAddressing::isolated(
             node(),
             Arc::new(move || Some(Arc::clone(&worker) as Arc<dyn HostAttachments>)),
+            Arc::clone(workers) as Arc<dyn RouteWorkers>,
         )
     }
 
     fn stopped() -> HostAddressing {
-        HostAddressing::isolated(node(), Arc::new(|| None))
+        HostAddressing::isolated(node(), Arc::new(|| None), Arc::new(FakeWorkers::default()))
     }
 
     /// Fails the test if the isolated mode ever asks NetworkManager for anything.
@@ -411,6 +453,51 @@ mod tests {
         );
         assert!(!addressing.is_isolated());
         assert!(addressing.route_worker(network()).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_default_mode_has_no_worker_to_wait_for_and_passes_the_cleanup_result_through() {
+        let addressing = HostAddressing::NetworkManager;
+        addressing.require_worker(network()).unwrap();
+        addressing.release_worker_after(network(), Ok(())).unwrap();
+        let error = CoreError::new(ErrorKind::Internal, "cleanup failed");
+        assert_eq!(
+            addressing
+                .release_worker_after(network(), Err(error.clone()))
+                .unwrap_err(),
+            error
+        );
+    }
+
+    #[test]
+    fn the_isolated_mode_asks_for_its_worker_first_and_stops_it_only_after_a_clean_leave() {
+        let worker = Arc::new(FakeWorker::default());
+        let workers = Arc::new(FakeWorkers::default());
+        let addressing = running_with(&worker, &workers);
+        addressing.require_worker(network()).unwrap();
+        // A failed cleanup keeps the worker for the retry and is the error reported.
+        let error = CoreError::new(ErrorKind::Internal, "cleanup failed");
+        assert_eq!(
+            addressing
+                .release_worker_after(network(), Err(error.clone()))
+                .unwrap_err(),
+            error
+        );
+        assert_eq!(workers.calls().len(), 1);
+        // A clean leave stops it, and a failed teardown is reported so the leave is retried.
+        addressing.release_worker_after(network(), Ok(())).unwrap();
+        *workers.fail_release.lock().unwrap() = true;
+        let failed = addressing
+            .release_worker_after(network(), Ok(()))
+            .unwrap_err();
+        assert_eq!(failed.kind(), ErrorKind::RouteFailure);
+        let calls = workers.calls();
+        assert!(calls[0].starts_with("ensure "));
+        assert!(calls[1..].iter().all(|call| call.starts_with("release ")));
+        assert_eq!(calls.len(), 3);
+        // A worker that cannot start is refused before anything else.
+        *workers.fail_ensure.lock().unwrap() = true;
+        assert!(addressing.require_worker(network()).is_err());
     }
 
     #[test]

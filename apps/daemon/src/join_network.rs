@@ -296,6 +296,14 @@ impl TransactionalJoinNetworkOperations<LinuxJoinRuntime> {
         Ok(Self::with_runtime_and_pool(store, runtime, pool))
     }
 
+    /// Run in routes mode: the client's address goes on a MACVLAN in the route worker's
+    /// namespace, and the worker is started before and stopped after this node's networks
+    /// (P9-004 T7c). Chosen once, when the daemon starts.
+    pub fn with_routes(mut self, routes: crate::IsolatedClient) -> Self {
+        self.runtime = self.runtime.with_routes(routes);
+        self
+    }
+
     /// The restart-reconnection runtime sharing this coordinator's supervisors and gate.
     pub fn client_runtime(&self) -> Option<SystemClientRuntime> {
         self.runtime.client_runtime()
@@ -1185,7 +1193,10 @@ impl JoinRuntime for LinuxJoinRuntime {
         Box::pin(async move {
             self.require_open()?;
             let node = self.local_node()?;
-            if self.routes.is_some() {
+            if let Some(routes) = &self.routes {
+                // The worker exists before the carrier comes up, so a worker that cannot start
+                // fails the join with nothing to undo (design rule 5).
+                routes.ensure_worker(network)?;
                 connect_managed_carrier(self.pool, network, node, None, host).await
             } else {
                 connect_managed_panu(self.pool, network, node, None, host).await
@@ -1347,7 +1358,14 @@ impl JoinRuntime for LinuxJoinRuntime {
                 .ok()
                 .and_then(|retained| retained.get(&network).cloned());
             let backend = SystemClientLeave::connect().await?;
-            leave_client_observed(&backend, network, retained.as_ref(), hint.as_ref()).await
+            let left =
+                leave_client_observed(&backend, network, retained.as_ref(), hint.as_ref()).await;
+            // The sessions, the uplink and the carrier profile are gone; the worker goes last
+            // and a failed teardown leaves the leave retryable (design rule 6).
+            match &self.routes {
+                Some(routes) => routes.release_worker_after(network, left),
+                None => left,
+            }
         })
     }
 
@@ -3140,6 +3158,28 @@ mod tests {
             assert_eq!(worker.attached.lock().unwrap().len(), 1);
             *worker.refuse_detach.lock().unwrap() = false;
             runtime.detach_uplink(network()).unwrap();
+            assert!(worker.attached.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn a_worker_that_cannot_start_fails_the_join_before_anything_is_touched() {
+            let worker = Arc::new(FakeWorker::default());
+            let workers =
+                Arc::new(crate::topology_route_owner::test_support::FakeWorkers::default());
+            *workers.fail_ensure.lock().unwrap() = true;
+            let mut runtime = LinuxJoinRuntime::default()
+                .local_node_for_tests(NodeId::from_bytes([0x83; 16]))
+                .with_routes(crate::client_isolated::test_support::client_with(
+                    &worker, &workers,
+                ));
+            runtime.hardware_verified = true;
+            let host = PeerHandle::new("/org/bluez/hci0/dev_AA_00_00_00_00_01").unwrap();
+            let error = futures_lite::future::block_on(runtime.establish_panu(network(), host))
+                .map(|_| ())
+                .unwrap_err();
+            // The worker's own refusal, not a Bluetooth or NetworkManager error.
+            assert_eq!(error.message(), "no worker");
+            assert_eq!(workers.calls().len(), 1);
             assert!(worker.attached.lock().unwrap().is_empty());
         }
 

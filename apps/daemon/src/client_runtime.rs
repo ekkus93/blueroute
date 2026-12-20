@@ -116,7 +116,9 @@ impl SystemClientRuntime {
         segment: Option<blueroute_core::IpPrefix>,
         host: PeerHandle,
     ) -> Result<JoinPanLink, CoreError> {
-        if self.routes.is_some() {
+        if let Some(routes) = &self.routes {
+            // The worker exists before the carrier comes up (design rule 5).
+            routes.ensure_worker(network)?;
             connect_managed_carrier(self.pool, network, node, segment, host).await
         } else {
             connect_managed_panu(self.pool, network, node, segment, host).await
@@ -524,7 +526,10 @@ mod tests {
         // With no worker running, observing fails closed rather than reporting nothing.
         let stopped = LinuxJoinRuntime::default()
             .with_control(control("stopped").1)
-            .with_routes(IsolatedClient::new(Arc::new(|| None)))
+            .with_routes(IsolatedClient::new(
+                Arc::new(|| None),
+                Arc::new(crate::topology_route_owner::test_support::FakeWorkers::default()),
+            ))
             .client_runtime()
             .unwrap();
         assert!(
@@ -570,6 +575,34 @@ mod tests {
         let error = futures_lite::future::block_on(runtime.release_link(network)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::CapabilityUnavailable);
         assert_eq!(worker.attached.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_worker_that_cannot_start_fails_a_reconnect_before_the_carrier_is_touched() {
+        let worker = Arc::new(FakeWorker::default());
+        let workers = Arc::new(crate::topology_route_owner::test_support::FakeWorkers::default());
+        *workers.fail_ensure.lock().unwrap() = true;
+        let (_temp, control) = control("ensure-fails");
+        let mut runtime = LinuxJoinRuntime::default()
+            .with_control(control)
+            .with_routes(crate::client_isolated::test_support::client_with(
+                &worker, &workers,
+            ))
+            .client_runtime()
+            .expect("control configured");
+        runtime.hardware_verified = true;
+        let network = NetworkId::from_bytes([0x72; 16]);
+        let segment = blueroute_core::IpPrefix::new("10.201.9.0".parse().unwrap(), 24).unwrap();
+        let hint = PeerHandle::new("/org/bluez/hci0/dev_AA_00_00_00_00_01").unwrap();
+        let error = futures_lite::future::block_on(runtime.reestablish_panu(
+            network,
+            Some(hint),
+            Some(segment),
+        ))
+        .map(|_| ())
+        .unwrap_err();
+        assert_eq!(error.message(), "no worker");
+        assert_eq!(workers.calls().len(), 1);
     }
 
     #[test]
