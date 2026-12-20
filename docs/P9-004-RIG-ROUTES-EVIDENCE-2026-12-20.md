@@ -4,9 +4,9 @@
 as the [2026-12-15 re-test](P9-004-RIG-RETEST-EVIDENCE-2026-12-15.md). The first run **failed**:
 the client's join stopped at the control dial with "connection refused". The cause was a defect
 in the host, **RIG-34** below, fixed in `c5af882`. With the fix the same pair joined, passed
-traffic, survived a daemon restart, a `SIGKILL` and a replaced carrier, and left cleanly. One
-question is **open**: throughput inside the routing namespace was lower than in default mode,
-while the radio was also slower, so the cause is not known.
+traffic, survived a daemon restart, a `SIGKILL` and a replaced carrier, and left cleanly.
+Throughput differs between the modes in a steady way and its cause is **open** (see
+[Throughput](#throughput-routes-mode-against-default-mode)).
 
 This is evidence for **this pair of adapters only** (CLAUDE.md: never generalize one adapter's
 result). It covers one host and one client. A second hub, routing between two segments and an
@@ -109,14 +109,47 @@ Seen during the run:
 - The routing namespace's loopback is down. Nothing in routes mode used it.
 - A leftover NetworkManager profile on H that is not BlueRoute's was left alone throughout.
 
+## Throughput, routes mode against default mode
+
+The radio was slower in the afternoon than in the morning: default mode, which measured 1.4 to
+1.5 Mbit/s in the morning, measured 0.4 to 0.5 Mbit/s with 50 to 58 ms pings. So the first
+routes-mode numbers (0.3 to 0.6 Mbit/s) were compared with a stale baseline. Back to back, in the
+order default, routes, default, routes (receiver rates, 15 s each way, on the same pair):
+
+| Run | C→H | H→C | Ping before | Ping after the load |
+| --- | --- | --- | --- | --- |
+| default | 0.47 Mbit/s | 0.49 | 58 ms avg | 57 ms avg |
+| routes | 0.23 | 0.63 | 51 ms | 773 ms avg, 4.5 s worst, 14 pings lost |
+| default | 0.37 | 0.49 | 50 ms | 50 ms avg |
+| routes | 0.20 | 0.63 | 47 ms | 1079 ms avg, 4.1 s worst, 13 pings lost |
+
+Then four more routes-mode runs, alternating plain and with GSO limited to one frame on both
+ends' MACVLANs (`gso_max_size 1514`, `gso_max_segs 1`, applied and read back):
+
+| Run | C→H | H→C | Ping after the load |
+| --- | --- | --- | --- |
+| plain | 0.25 Mbit/s | 0.63 | 52 ms avg, 99 ms worst |
+| limited | 0.24 | 0.63 | 52 ms avg, 79 ms worst |
+| plain | 0.33 | 0.70 | 100 ms avg, 878 ms worst, 3 lost |
+| limited | 0.29 | 0.70 | 2079 ms avg, 5630 ms worst, 18 lost |
+
+What the runs show, and what they do not:
+
+- Limiting GSO changed nothing in throughput or latency, so a 64 KB-packet burst from the MACVLAN
+  is **not** the cause (a hypothesis that was tested and rejected).
+- Across all six routes-mode runs C→H was 0.20 to 0.33 Mbit/s against 0.37 to 0.47 in default
+  mode, and H→C was 0.63 to 0.70 against 0.49. The sum is about the same in both modes: routes
+  mode moved share between the directions and did not lower the total.
+- Pings before the load were the same in both modes (47 to 58 ms).
+- After the load, 4 of the 6 routes-mode runs showed a backlog or lost pings, not tied to the GSO
+  setting. The two default runs did not, but two runs cannot show that default mode is free of it.
+- The queue settings of the MACVLAN and the Bluetooth link were **not read**; they are the next
+  candidate.
+
 ## Open
 
-- **Throughput in the namespace (open):** iperf3 inside the namespace measured 0.33 Mbit/s C→H
-  and 0.58 Mbit/s H→C (receivers), and 0.37 Mbit/s C→H on a repeat, against 1.4 to 1.7 in default
-  mode. No retransmits were counted. The pings in the same minutes averaged 50 ms against 32 ms
-  earlier, so the radio was in a slower state, and the runs were not back to back with default
-  mode. It is not known whether routes mode costs anything. It needs a comparison of both modes
-  within minutes of each other.
+- **Throughput and latency under load in routes mode (open):** the cause of the differences
+  below is not known.
 - Whether H's 15-second repair events stop after the fix on the running rig (the diagnostic
   window after the fixed build started was five seconds).
 
