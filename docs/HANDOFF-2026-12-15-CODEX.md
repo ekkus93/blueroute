@@ -110,7 +110,8 @@ What T7c still needs:
    written, and so is 4a (`RouteOwner::ensure` and `stop_network` behind the `RouteWorkers`
    trait, `topology_route_owner.rs`) and 4b (the host and client runtimes call `ensure` before they
    mutate and `release` after everything else is gone, and `main.rs` builds the mode through
-   `RoutesMode`, `routes_mode.rs`). Still to write: 4c (the start-up mode-mismatch report) and 5.
+   `RoutesMode`, `routes_mode.rs`), and 4c (a start-up report and refusal for a host address left on
+   its bridge from the default mode). Still to write: slice 5.
    None of 3b-2 or 4b has run against a real NetworkManager, BlueZ or kernel; only fakes.
    The design, rules, failure cases and five slices are in
    [P9-004-T7C-ATTACHMENT-DESIGN.md](P9-004-T7C-ATTACHMENT-DESIGN.md); read it first, and note that

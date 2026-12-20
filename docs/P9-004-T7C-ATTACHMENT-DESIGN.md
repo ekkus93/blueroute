@@ -120,7 +120,8 @@ not constructed by the daemon).** Carrier mode in join, restore and reconnect, t
    client failure tests.
 4. **Ordering (4a written 2026-12-18: `RouteOwner::ensure` and `stop_network`, behind the
    `RouteWorkers` trait. 4b written 2026-12-20: the runtimes call them and `main` builds the mode
-   through `RoutesMode`. The start-up mode-mismatch report, rule 2, is 4c and is not written).** Synchronous worker start before attach, and synchronous stop on leave, in
+   through `RoutesMode`. 4c written 2026-12-20: the start-up mode-mismatch report and refusal, rule 2, for a host address
+   left on its bridge).** Synchronous worker start before attach, and synchronous stop on leave, in
    `RouteOwner`. A create or join asks for its worker before it mutates anything; because it
    commits membership last, the worker is pinned (ten minutes at most, or until membership
    names the network) so the 5 s tick does not stop it. A failed teardown on leave is remembered

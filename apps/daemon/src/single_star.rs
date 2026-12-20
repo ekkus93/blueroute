@@ -2420,7 +2420,7 @@ fn unique_network_id(
     ))
 }
 
-fn bridge_name(network: NetworkId) -> Result<NetworkInterfaceHandle, CoreError> {
+pub(crate) fn bridge_name(network: NetworkId) -> Result<NetworkInterfaceHandle, CoreError> {
     let id = network.to_string();
     NetworkInterfaceHandle::new(format!("brb-{}", &id[..8]))
 }

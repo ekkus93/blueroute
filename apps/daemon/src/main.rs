@@ -229,6 +229,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
     // Both ends of this node (the hosting runtime and the join and client runtimes) share the
     // one owner: it starts the worker before they mutate and stops it after they have left.
     let routes_mode = route_owner.map(|owner| blueroute_daemon::RoutesMode::new(owner, local_node));
+    // A network whose host address is still on its bridge from the default mode is reported
+    // here and refused by routes mode; nothing is changed (design rule 2).
+    if let Some(mode) = &routes_mode {
+        mode.check_at_startup().await;
+    }
     let peer_trust_operations = Arc::new(configure_vouched_admission(
         DurablePeerTrustOperations::with_peer_pin_store(
             NetworkMembershipStore::new(membership_path.clone()),
