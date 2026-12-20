@@ -136,6 +136,11 @@ A host with no client is idle, not lost: its bridge has no carrier once a port h
 left, so a host bridge attachment is live without carrier (found on the first radio run,
 2026-12-20; a PAN carrier still needs its carrier).
 
+A control listener is bound to the MACVLAN device it was created on. The worker records that
+device's kernel index at bind time and reports the endpoint as not current once the child has
+another index, so the owner's existing retire-and-rebind loop replaces a listener that a rebuilt
+child left deaf.
+
 ## 8. Not covered, still open
 
 - **Hardware.** MACVLAN over BNEP has never run on a radio. The first test should be one

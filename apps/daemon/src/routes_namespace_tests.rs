@@ -319,6 +319,87 @@ fn an_idle_host_stays_live_and_keeps_its_listener_until_a_client_arrives() {
     host.host.release_worker_after(network, Ok(())).unwrap();
 }
 
+#[test]
+#[ignore = "requires permission to create and administer a user and network namespace"]
+fn a_host_whose_bridge_was_replaced_still_hears_its_client() {
+    if in_disposable_namespace(
+        "routes_namespace_tests::a_host_whose_bridge_was_replaced_still_hears_its_client",
+    ) {
+        return;
+    }
+    let network = network();
+    let (host_node, client_node) = (node(0x66), node(0x67));
+    let bridge = crate::single_star::bridge_name(network).unwrap();
+    let make_bridge = || {
+        ip(&["link", "add", bridge.as_str(), "type", "bridge"]);
+        ip(&["link", "set", bridge.as_str(), "up"]);
+    };
+    make_bridge();
+    let (_host_owner, host) = routes_mode(host_node);
+    let (_client_owner, client) = routes_mode(client_node);
+    let host_address = InterfaceAddress {
+        owner: network,
+        interface: bridge.clone(),
+        prefix: prefix("192.168.64.1"),
+    };
+    host.host.require_worker(network).unwrap();
+    block(host.host.ensure(&NoNetworkManager, &bridge, &host_address)).unwrap();
+    let hosted = host.host.route_worker(network).unwrap().unwrap();
+    let mut listener = hosted.bind_listener().unwrap().unwrap();
+    let endpoint = listener.endpoint();
+
+    // NetworkManager recreates the host's bridge (for example after it restarts). The running
+    // host's repair finds its attachment gone and attaches again on the new bridge.
+    ip(&["link", "delete", bridge.as_str()]);
+    make_bridge();
+    if !block(host.host.is_live(&NoNetworkManager, &bridge, &host_address)).unwrap() {
+        block(host.host.ensure(&NoNetworkManager, &bridge, &host_address)).unwrap();
+    }
+
+    // The control worker keeps its listener while the observed endpoint is unchanged, and a
+    // client that arrives afterwards must reach it. A listener bound to the old MACVLAN would
+    // refuse every connection while everything above still looks healthy.
+    veth("rm-port", "rm-cli");
+    ip(&["link", "set", "rm-port", "master", bridge.as_str()]);
+    ip(&["link", "set", "rm-port", "up"]);
+    ip(&["link", "set", "rm-cli", "up"]);
+    let carrier = handle("rm-cli");
+    client.client.ensure_worker(network).unwrap();
+    client
+        .client
+        .attach(network, host_node, &carrier, prefix("192.168.64.2"))
+        .unwrap();
+    let transport = client.client.transport(network, host_node);
+    let mut reached = false;
+    let deadline = Instant::now() + TIMEOUT;
+    while !reached && Instant::now() < deadline {
+        // The control worker's pass, on its own timer: keep the listener while the observed
+        // endpoint is the one it was bound to, retire it when it is not and bind a new one.
+        match listener.accept_if_current(Some(network), hosted.endpoint().unwrap()) {
+            Ok(Some(_)) => reached = true,
+            Ok(None) => {}
+            Err(_) => listener = hosted.bind_listener().unwrap().unwrap(),
+        }
+        if !reached {
+            let _ = transport.connect(ControlDial {
+                source: Ipv4Addr::new(192, 168, 64, 2),
+                endpoint,
+                interface: &carrier,
+                deadline: Instant::now() + Duration::from_millis(500),
+            });
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    assert!(
+        reached,
+        "the host's listener never heard the client after the bridge was replaced"
+    );
+    client.client.detach(network).unwrap();
+    client.client.release_worker_after(network, Ok(())).unwrap();
+    block(host.host.remove(&NoNetworkManager, &bridge, &host_address)).unwrap();
+    host.host.release_worker_after(network, Ok(())).unwrap();
+}
+
 /// The part of the crash test that runs as the daemon: it attaches the client's uplink and
 /// then waits to be killed, so nothing is stopped or detached.
 fn daemon_that_will_be_killed() -> ! {

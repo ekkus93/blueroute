@@ -58,6 +58,11 @@ pub struct IsolatedIpv4Routes {
     namespace: File,
     parent_namespace: Metadata,
     attachments: BTreeMap<SegmentId, MacvlanAttachment>,
+    /// The kernel index of the child a control listener was bound to, per segment. The listener
+    /// is bound to that device, so once the child is rebuilt it is deaf (see `pan_control_address`).
+    /// An entry is kept after its child goes: a new child has a new index, which is what shows
+    /// the old listener is stale, and the next bind replaces the entry.
+    listener_devices: BTreeMap<SegmentId, u32>,
     owned: BTreeMap<IpPrefix, OwnedRoute>,
     write_outcome_unknown: bool,
     // Netlink sockets opened for observations must belong to the namespace of this thread.
@@ -110,6 +115,7 @@ pub fn with_isolated_ipv4_routes<T: Send>(
                     })?,
                     parent_namespace,
                     attachments: BTreeMap::new(),
+                    listener_devices: BTreeMap::new(),
                     owned: BTreeMap::new(),
                     write_outcome_unknown: false,
                     thread_bound: PhantomData,
@@ -260,12 +266,19 @@ impl IsolatedIpv4Routes {
     /// Create a nonblocking control listener bound to the exact live PAN attachment. A TLS
     /// worker outside this namespace can own and accept on the resulting socket.
     pub fn bind_pan_control(
-        &self,
+        &mut self,
         segment: SegmentId,
         port: u16,
     ) -> Result<TcpListener, CoreError> {
         let (attachment, source) = self
             .pan_control_source(segment)?
+            .ok_or_else(missing_control_attachment)?;
+        let device = self
+            .attachments
+            .get(&segment)
+            .map(MacvlanAttachment::current_index)
+            .transpose()?
+            .flatten()
             .ok_or_else(missing_control_attachment)?;
         let operation = || {
             let socket = socket_with(
@@ -280,13 +293,15 @@ impl IsolatedIpv4Routes {
             listen(&socket, 128)?;
             Ok::<_, std::io::Error>(TcpListener::from(socket))
         };
-        operation().map_err(|error| {
+        let listener = operation().map_err(|error| {
             CoreError::with_diagnostic(
                 ErrorKind::PanFailure,
                 "could not bind isolated PAN control listener",
                 error.to_string(),
             )
-        })
+        })?;
+        self.listener_devices.insert(segment, device);
+        Ok(listener)
     }
 
     /// Dial a directly attached peer from the exact PAN address and interface. The returned
@@ -331,6 +346,32 @@ impl IsolatedIpv4Routes {
 
     /// The address of an owned listener attachment, including an idle NAP bridge.
     pub fn pan_control_address(&self, segment: SegmentId) -> Result<Option<Ipv4Addr>, CoreError> {
+        let Some(address) = self.pan_control_binding_address(segment)? else {
+            return Ok(None);
+        };
+        // A listener is bound to the child device it was created on. If the child was rebuilt
+        // since, the address is the same but nothing reaches that listener any more: report the
+        // address as not current, so the owner retires the listener and binds a new one.
+        if let Some(bound) = self.listener_devices.get(&segment)
+            && self
+                .attachments
+                .get(&segment)
+                .map(MacvlanAttachment::current_index)
+                .transpose()?
+                .flatten()
+                != Some(*bound)
+        {
+            return Ok(None);
+        }
+        Ok(Some(address))
+    }
+
+    /// The address a new control listener would bind to now, whatever an earlier listener was
+    /// bound to.
+    pub fn pan_control_binding_address(
+        &self,
+        segment: SegmentId,
+    ) -> Result<Option<Ipv4Addr>, CoreError> {
         Ok(self
             .pan_control_source(segment)?
             .map(|(_, address)| address))

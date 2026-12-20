@@ -265,6 +265,12 @@ impl MacvlanAttachment {
         self.is_ready(!self.carrier.is_host_bridge())
     }
 
+    /// The child's kernel index now, if it exists. A rebuilt child has a new one, and a socket
+    /// bound to the old child's device never hears the new one.
+    pub(super) fn current_index(&self) -> Result<Option<u32>, CoreError> {
+        self.present_index(&link_socket()?)
+    }
+
     fn is_ready(&self, require_carrier: bool) -> Result<bool, CoreError> {
         let socket = link_socket()?;
         let Some(index) = self.present_index(&socket)? else {

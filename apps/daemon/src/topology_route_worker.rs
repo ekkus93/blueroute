@@ -109,9 +109,10 @@ impl TopologyRouteWorker {
         segment: SegmentId,
     ) -> Result<Option<ObservedControlListener>, CoreError> {
         self.call(move |domain| {
-            let Some(endpoint) = owned_endpoint(domain, segment)? else {
+            let Some(address) = domain.pan_control_binding_address(segment)? else {
                 return Ok(None);
             };
+            let endpoint = SocketAddrV4::new(address, CONTROL_TCP_PORT);
             let listener = domain.bind_pan_control(segment, CONTROL_TCP_PORT)?;
             ObservedControlListener::new(domain.network(), endpoint, listener).map(Some)
         })
