@@ -265,7 +265,7 @@ impl IsolatedIpv4Routes {
         port: u16,
     ) -> Result<TcpListener, CoreError> {
         let (attachment, source) = self
-            .pan_control_source(segment, false)?
+            .pan_control_source(segment)?
             .ok_or_else(missing_control_attachment)?;
         let operation = || {
             let socket = socket_with(
@@ -310,7 +310,7 @@ impl IsolatedIpv4Routes {
         deadline: Instant,
     ) -> Result<PendingIpv4Connect, CoreError> {
         let (attachment, source) = self
-            .pan_control_source(segment, true)?
+            .pan_control_source(segment)?
             .ok_or_else(missing_control_attachment)?;
         let peer = IpPrefix::new((*destination.ip()).into(), attachment.address.prefix_len)?;
         let subnet = normalized_ipv4_prefix(attachment.address)?;
@@ -332,25 +332,21 @@ impl IsolatedIpv4Routes {
     /// The address of an owned listener attachment, including an idle NAP bridge.
     pub fn pan_control_address(&self, segment: SegmentId) -> Result<Option<Ipv4Addr>, CoreError> {
         Ok(self
-            .pan_control_source(segment, false)?
+            .pan_control_source(segment)?
             .map(|(_, address)| address))
     }
 
     fn pan_control_source(
         &self,
         segment: SegmentId,
-        require_carrier: bool,
     ) -> Result<Option<(&LocalSegmentAttachment, Ipv4Addr)>, CoreError> {
         self.ensure_namespace()?;
         let Some(owned) = self.attachments.get(&segment) else {
             return Ok(None);
         };
-        let ready = if require_carrier {
-            owned.is_live()?
-        } else {
-            owned.can_listen()?
-        };
-        if ready && let IpAddr::V4(source) = owned.attachment.address.address {
+        if owned.is_live()?
+            && let IpAddr::V4(source) = owned.attachment.address.address
+        {
             return Ok(Some((&owned.attachment, source)));
         }
         Ok(None)

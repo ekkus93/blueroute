@@ -256,11 +256,12 @@ impl MacvlanAttachment {
         }
     }
 
+    /// Present, addressed and up. A PAN carrier also needs its carrier: no carrier means the
+    /// link is down. A host bridge does not: with no client port, or after the last one left,
+    /// the bridge and the MACVLAN on it report no carrier, which is the idle state of a hub and
+    /// not a lost attachment. Treating it as lost made the running host's repair rebuild the
+    /// MACVLAN every few seconds and orphan the control listener bound to the old one.
     pub(super) fn is_live(&self) -> Result<bool, CoreError> {
-        self.is_ready(true)
-    }
-
-    pub(super) fn can_listen(&self) -> Result<bool, CoreError> {
         self.is_ready(!self.carrier.is_host_bridge())
     }
 

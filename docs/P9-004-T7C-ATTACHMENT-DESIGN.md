@@ -132,6 +132,10 @@ not constructed by the daemon).** Carrier mode in join, restore and reconnect, t
    live but still held its segment, so attaching again was refused until the worker restarted.
    `attach_pan` now removes a conflicting attachment that is no longer live and rebuilds it.
 
+A host with no client is idle, not lost: its bridge has no carrier once a port has joined and
+left, so a host bridge attachment is live without carrier (found on the first radio run,
+2026-12-20; a PAN carrier still needs its carrier).
+
 ## 8. Not covered, still open
 
 - **Hardware.** MACVLAN over BNEP has never run on a radio. The first test should be one

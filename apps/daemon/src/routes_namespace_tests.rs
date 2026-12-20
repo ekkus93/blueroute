@@ -225,6 +225,100 @@ fn both_ends_attach_dial_and_leave_through_their_owners_in_real_namespaces() {
     assert!(ip(&["link", "show", "rm-cli"]).contains("rm-cli"));
 }
 
+#[test]
+#[ignore = "requires permission to create and administer a user and network namespace"]
+fn an_idle_host_stays_live_and_keeps_its_listener_until_a_client_arrives() {
+    if in_disposable_namespace(
+        "routes_namespace_tests::an_idle_host_stays_live_and_keeps_its_listener_until_a_client_arrives",
+    ) {
+        return;
+    }
+    let network = network();
+    let (host_node, client_node) = (node(0x64), node(0x65));
+    // A host with no client has a bridge with no port, so the bridge and the host's MACVLAN on
+    // it have no carrier. That is the normal idle state of a hub, not a lost attachment.
+    let bridge = crate::single_star::bridge_name(network).unwrap();
+    ip(&["link", "add", bridge.as_str(), "type", "bridge"]);
+    ip(&["link", "set", bridge.as_str(), "up"]);
+    // A bridge that has had a port and lost it, or that NetworkManager has set up, reports no
+    // carrier until a port is up again; a bridge never touched keeps its carrier. Put this one
+    // in the state the real host is in.
+    veth("rm-spare", "rm-spare-peer");
+    ip(&["link", "set", "rm-spare", "master", bridge.as_str()]);
+    ip(&["link", "set", "rm-spare", "nomaster"]);
+    ip(&["link", "delete", "rm-spare"]);
+    assert!(ip(&["-br", "link", "show", bridge.as_str()]).contains("NO-CARRIER"));
+    let (_host_owner, host) = routes_mode(host_node);
+    let (_client_owner, client) = routes_mode(client_node);
+    let host_address = InterfaceAddress {
+        owner: network,
+        interface: bridge.clone(),
+        prefix: prefix("192.168.62.1"),
+    };
+    host.host.require_worker(network).unwrap();
+    block(host.host.ensure(&NoNetworkManager, &bridge, &host_address)).unwrap();
+    let hosted = host.host.route_worker(network).unwrap().unwrap();
+    let mut listener = hosted.bind_listener().unwrap().unwrap();
+    let endpoint = listener.endpoint();
+
+    // The running host's repair rebuilds an attachment it finds not live (single_star's
+    // `reassert_host`). An idle host must not look lost, or every check rebuilds its MACVLAN and
+    // the listener bound to the old one never hears a client.
+    for _ in 0..3 {
+        if !block(host.host.is_live(&NoNetworkManager, &bridge, &host_address)).unwrap() {
+            block(host.host.ensure(&NoNetworkManager, &bridge, &host_address)).unwrap();
+            panic!("an idle host with a bridge but no client was not live");
+        }
+    }
+
+    // A client arrives on a port of the bridge and reaches the host's original listener.
+    veth("rm-port", "rm-cli");
+    ip(&["link", "set", "rm-port", "master", bridge.as_str()]);
+    ip(&["link", "set", "rm-port", "up"]);
+    ip(&["link", "set", "rm-cli", "up"]);
+    let carrier = handle("rm-cli");
+    client.client.ensure_worker(network).unwrap();
+    client
+        .client
+        .attach(network, host_node, &carrier, prefix("192.168.62.2"))
+        .unwrap();
+    let transport = client.client.transport(network, host_node);
+    let mut dialled = None;
+    let deadline = Instant::now() + TIMEOUT;
+    while dialled.is_none() {
+        dialled = transport
+            .connect(ControlDial {
+                source: Ipv4Addr::new(192, 168, 62, 2),
+                endpoint,
+                interface: &carrier,
+                deadline: Instant::now() + Duration::from_secs(2),
+            })
+            .ok();
+        assert!(
+            Instant::now() < deadline,
+            "the client could not reach the idle host"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let current = hosted.endpoint().unwrap();
+        if listener
+            .accept_if_current(Some(network), current)
+            .unwrap()
+            .is_some()
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the host did not accept");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    client.client.detach(network).unwrap();
+    client.client.release_worker_after(network, Ok(())).unwrap();
+    block(host.host.remove(&NoNetworkManager, &bridge, &host_address)).unwrap();
+    host.host.release_worker_after(network, Ok(())).unwrap();
+}
+
 /// The part of the crash test that runs as the daemon: it attaches the client's uplink and
 /// then waits to be killed, so nothing is stopped or detached.
 fn daemon_that_will_be_killed() -> ! {

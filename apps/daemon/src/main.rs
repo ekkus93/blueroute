@@ -216,7 +216,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         })
     });
     // P9-004 T7c: one isolated routing namespace for the current network, only with records,
-    // acting and `BLUEROUTE_TOPOLOGY_ROUTES=1` all on. It attaches nothing yet.
+    // acting and `BLUEROUTE_TOPOLOGY_ROUTES=1` all on. The runtimes below start it before they
+    // change anything and stop it when the network is left.
     let route_owner = if topology_records && blueroute_daemon::routes_requested() {
         Some(blueroute_daemon::spawn_route_owner(
             control_peers.topology_shared(),

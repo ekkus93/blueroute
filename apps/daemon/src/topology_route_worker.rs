@@ -432,7 +432,9 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(worker.attachments().unwrap().len(), 1);
+        // The host's bridge has no port up yet, so no carrier. A host with no client is idle,
+        // not lost, so its attachment is live and listed beside the PAN one.
+        assert_eq!(worker.attachments().unwrap().len(), 2);
         let host_listener = worker
             .bind_guarded_control_listener(host_segment)
             .unwrap()

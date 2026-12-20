@@ -179,6 +179,9 @@ jobs:
       - name: Routes mode, a replaced carrier is rebuilt, not refused (P9-004 T7c)
         run: cargo test -p blueroute-daemon --features experimental-join --lib --locked -- --ignored --exact routes_namespace_tests::a_replaced_carrier_is_not_a_live_attachment_and_is_rebuilt_not_refused
 
+      - name: Routes mode, an idle host stays live and keeps its listener until a client arrives (P9-004 T7d)
+        run: cargo test -p blueroute-daemon --features experimental-join --lib --locked -- --ignored --exact routes_namespace_tests::an_idle_host_stays_live_and_keeps_its_listener_until_a_client_arrives
+
       - name: Validate CLI typed broker error exits
         run: dbus-run-session -- cargo test -p blueroute --test cli_exit_contract --locked cli_exit_statuses_propagate_typed_broker_failures -- --ignored --exact
 
