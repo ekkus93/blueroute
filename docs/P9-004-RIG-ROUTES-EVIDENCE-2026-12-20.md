@@ -1,0 +1,128 @@
+# P9-004 T7d rig evidence, routes mode — 2026-12-20 (two-machine rig)
+
+**Result:** routes mode ([T7c](P9-004-T7C-ATTACHMENT-DESIGN.md)) ran on the same two-machine rig
+as the [2026-12-15 re-test](P9-004-RIG-RETEST-EVIDENCE-2026-12-15.md). The first run **failed**:
+the client's join stopped at the control dial with "connection refused". The cause was a defect
+in the host, **RIG-34** below, fixed in `c5af882`. With the fix the same pair joined, passed
+traffic, survived a daemon restart, a `SIGKILL` and a replaced carrier, and left cleanly. One
+question is **open**: throughput inside the routing namespace was lower than in default mode,
+while the radio was also slower, so the cause is not known.
+
+This is evidence for **this pair of adapters only** (CLAUDE.md: never generalize one adapter's
+result). It covers one host and one client. A second hub, routing between two segments and an
+application reaching a routed network are **not covered**. Production join stays closed, and
+routes mode stays off unless the daemon is built with `experimental-join` and records, acting and
+`BLUEROUTE_TOPOLOGY_ROUTES=1` are all on.
+
+## Environment
+
+The machines, adapters and software versions are those of the
+[2026-12-11 environment table](P6-JOIN-HARDWARE-EVIDENCE-2026-12-11.md#environment): the
+workstation hosts (H), the spare machine joins (C). Roles replace host names and Bluetooth
+addresses below. The wired link carried only SSH control; all checked traffic used the Bluetooth
+PAN. Wi-Fi and wired links stayed up on both machines. Both machines moved from `6290d0c` to a
+hardware-test build of `3edaedd` (`experimental-join`), then to the same build with the fix.
+
+The wired link between the machines flapped for a while during preparation (it
+reported over 13,000 carrier changes since boot and dropped 40% of pings) and was stable again
+after the cable was reseated. Nothing of BlueRoute's was involved; no step was run over it
+while it was unstable.
+
+Addresses below are written by their last octet. In routes mode the pool address lives on a
+MACVLAN in the daemon's private namespace, so it never appears in the main namespace. The checks
+inside the namespace were run with `nsenter` as root.
+
+## Default mode on the new build (stage 0)
+
+| Case | Result | 2026-12-15 |
+| --- | --- | --- |
+| Ping C→H, 50 packets | 50/50, avg 34 ms | 50/50, avg 32 ms |
+| iperf3, 20 s, each way | 1.43 and 1.47 Mbit/s | 1.64 and 1.68 Mbit/s |
+| C daemon restart | `established` in 1.1 s, same address | 1.1 s |
+| Leave | `Network: None`, no BlueRoute profile left | same |
+| Rejoin | 3 s, same `.121` address; ping 20/20, avg 32 ms | 6 s |
+
+Throughput was about 12% below the earlier run, which is within what one run of a radio link
+varies by; it is noted, not explained.
+
+## Routes mode over a default-mode network (stage 1)
+
+With routes mode switched on while H still hosted a network made in default mode (its host
+address on the NetworkManager bridge):
+
+- H logged one start-up line, `startup_mode_mismatch`, `outcome: refused`, `networks: 1`, with no
+  identifiers, and started no worker. H's health was Degraded.
+- H's NetworkManager bridge profile, its address, its Bluetooth profile and the bridge and
+  `bnep` interfaces were identical before and after.
+- C showed Reconnecting (nothing served its control session) while pings over the still-addressed
+  bridge kept working, 5/5.
+
+## Leave and recreate (stage 2)
+
+H's leave of the refused network was not refused and the worker was already stopped. A new
+network created in routes mode had its host address `.1` on a MACVLAN in the namespace and no
+BlueRoute address in the main namespace. With no client the bridge and the MACVLAN had no
+carrier.
+
+## The first join failed (stage 3) — RIG-34
+
+C's join took 3.7 s, brought up the Bluetooth link and C's MACVLAN, and then failed at the
+control dial: "could not connect isolated PAN control socket (connection refused)". C cleaned up
+(no profile, no interface). H was Healthy and listening in the namespace, but its journal showed
+`host_runtime_repaired` every 15 s with no action running; the earlier default-mode
+journals of this rig show no such event.
+
+- **RIG-34 (fixed):** with no client, an H bridge has no carrier once a port has joined and left
+  (a bridge that was never touched keeps its carrier, which is why the namespace tests did not
+  see it). The attachment's liveness required carrier, so H's periodic repair found it not live
+  and rebuilt the MACVLAN every tick, and the control listener bound to the first MACVLAN heard
+  nobody. A host bridge attachment is now live without carrier; a PAN carrier still needs it.
+  A new namespace test reproduces the case, fails without the change, and is in CI. The test of
+  the route owner had encoded the old rule and was corrected.
+- **RIG-35 (fixed in software, not seen on hardware):** reading the host's code after RIG-34
+  showed the same symptom could return by another route. The control listener is bound to the
+  MACVLAN device. A child rebuilt for any other reason, for example NetworkManager recreating H's
+  bridge, has a new kernel index, so the old listener hears nothing, while the observed endpoint
+  (address and port) is unchanged and supervision keeps it. The worker now records the child's
+  index at bind time and reports the endpoint as not current once it changes, so the existing
+  retire-and-rebind loop binds a new listener (`a02ad19`). A namespace test that replaces the
+  bridge under a bound listener fails without the change. A real NetworkManager recreating the
+  bridge was **not run** on the rig.
+
+## Routes mode, after the fix (stages 3 to 9)
+
+| Case | Result |
+| --- | --- |
+| Join | 2 s; C's `.121` on a MACVLAN in its namespace; the carrier profile's IPv4 method `disabled`; no pool address in the main namespace; H's MACVLAN answers ARP |
+| Ping inside the namespace, 50 | 50/50, min 18.5, avg 32.4, max 55.6 ms |
+| C daemon restart | `established` in 1.1 s; H answered 0.05 s later |
+| C daemon `SIGKILL` | no pool address left; the carrier profile kept; `established` in 3.2 s with a new MACVLAN; H answered 0.07 s later |
+| H blocked in BlueZ on C for 20 s, then unblocked | the carrier was replaced; the MACVLAN was rebuilt, not refused; `established` 3.2 s after unblocking; ping 20/20 |
+| C leave, then H leave | each worker stopped last; no MACVLAN, `bnep` interface or BlueRoute profile left on either machine |
+| Return path inside C's namespace | `rp_filter` 2 (loose) on the MACVLAN, `all` 0; `arp_ignore`, `arp_filter`, `arp_announce`, `accept_local` all 0; forwarding off; one connected route and the default rules |
+
+Seen during the run:
+
+- After a restart C's new MACVLAN has a new hardware address. C reached H at once, because C's
+  own ARP request refreshes H's entry. The case where H dials C first, with an old entry for
+  C's address, was **not run**; it remains a question for a second hub.
+- The routing namespace's loopback is down. Nothing in routes mode used it.
+- A leftover NetworkManager profile on H that is not BlueRoute's was left alone throughout.
+
+## Open
+
+- **Throughput in the namespace (open):** iperf3 inside the namespace measured 0.33 Mbit/s C→H
+  and 0.58 Mbit/s H→C (receivers), and 0.37 Mbit/s C→H on a repeat, against 1.4 to 1.7 in default
+  mode. No retransmits were counted. The pings in the same minutes averaged 50 ms against 32 ms
+  earlier, so the radio was in a slower state, and the runs were not back to back with default
+  mode. It is not known whether routes mode costs anything. It needs a comparison of both modes
+  within minutes of each other.
+- Whether H's 15-second repair events stop after the fix on the running rig (the diagnostic
+  window after the fixed build started was five seconds).
+
+## Not run
+
+- A second hub, routing between segments, and any application reaching a routed network (there
+  is no entry point into the namespace yet; see the design note).
+- Client reboot, NetworkManager restart (they would drop the wired and Wi-Fi links).
+- Other adapters.
