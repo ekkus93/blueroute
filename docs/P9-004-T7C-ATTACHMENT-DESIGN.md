@@ -126,8 +126,11 @@ not constructed by the daemon).** Carrier mode in join, restore and reconnect, t
    commits membership last, the worker is pinned (ten minutes at most, or until membership
    names the network) so the 5 s tick does not stop it. A failed teardown on leave is remembered
    and returned on every retry, so the leave stays unresolved until the daemon restarts.
-5. **Namespace tests.** Both ends in one test over a stand-in carrier, including the crash
-   case in rule 4.
+5. **Namespace tests (written 2026-12-20, `routes_namespace_tests.rs`).** Both ends over stand-in
+   carriers, including the crash case in rule 4 and the stale-carrier case. They found one
+   defect, fixed in the same slice: an attachment whose carrier had been replaced was no longer
+   live but still held its segment, so attaching again was refused until the worker restarted.
+   `attach_pan` now removes a conflicting attachment that is no longer live and rebuilds it.
 
 ## 8. Not covered, still open
 

@@ -178,6 +178,10 @@ impl IsolatedIpv4Routes {
                 "isolated PAN attachment requires a usable IPv4 host address",
             ));
         }
+        // An attachment that is no longer live (its carrier was replaced, its child is gone or
+        // lost its address) is rebuilt from this fresh observation: it must not keep the
+        // segment, the carrier or the name occupied, and it is never reused.
+        self.evict_stale(segment, carrier.index(), &attachment.interface)?;
         if self.attachments.contains_key(&segment)
             || self.attachments.values().any(|owned| {
                 owned.carrier.index() == carrier.index()
@@ -210,6 +214,33 @@ impl IsolatedIpv4Routes {
             return Err(error);
         }
         self.attachments.insert(segment, owned);
+        Ok(())
+    }
+
+    /// Remove the attachments that conflict with a new one by segment, carrier or name and are
+    /// no longer live. A live conflict stays, and the caller refuses it. A stale child that
+    /// cannot be removed is an error: the new attachment must not be built over it.
+    fn evict_stale(
+        &mut self,
+        segment: SegmentId,
+        carrier_index: u32,
+        interface: &NetworkInterfaceHandle,
+    ) -> Result<(), CoreError> {
+        let mut stale = Vec::new();
+        for (existing, owned) in &self.attachments {
+            let conflicts = *existing == segment
+                || owned.carrier.index() == carrier_index
+                || owned.attachment.interface == *interface;
+            if conflicts && !owned.is_live()? {
+                stale.push(*existing);
+            }
+        }
+        for existing in stale {
+            if let Some(owned) = self.attachments.get(&existing) {
+                owned.remove()?;
+            }
+            self.attachments.remove(&existing);
+        }
         Ok(())
     }
 

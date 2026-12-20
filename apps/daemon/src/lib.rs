@@ -37,6 +37,8 @@ mod pinned_ingress;
 mod registered_transport;
 mod removal;
 mod routes_mode;
+#[cfg(test)]
+mod routes_namespace_tests;
 mod runtime_health;
 mod single_star;
 mod state_publisher;

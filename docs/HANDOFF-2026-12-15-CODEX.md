@@ -111,7 +111,9 @@ What T7c still needs:
    trait, `topology_route_owner.rs`) and 4b (the host and client runtimes call `ensure` before they
    mutate and `release` after everything else is gone, and `main.rs` builds the mode through
    `RoutesMode`, `routes_mode.rs`), and 4c (a start-up report and refusal for a host address left on
-   its bridge from the default mode). Still to write: slice 5.
+   its bridge from the default mode), and slice 5 (`routes_namespace_tests.rs`: both ends, a killed
+   daemon and a replaced carrier against the real kernel in a private namespace). T7c is
+   software complete; T7d, the hardware test, is next.
    None of 3b-2 or 4b has run against a real NetworkManager, BlueZ or kernel; only fakes.
    The design, rules, failure cases and five slices are in
    [P9-004-T7C-ATTACHMENT-DESIGN.md](P9-004-T7C-ATTACHMENT-DESIGN.md); read it first, and note that

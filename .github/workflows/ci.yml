@@ -170,6 +170,15 @@ jobs:
       - name: The route owner serves control sockets and releases its attachments in a private namespace (P9-004 T7c)
         run: cargo test -p blueroute-daemon --features experimental-join --lib --locked -- --ignored --exact topology_route_worker::tests::the_route_owner_serves_control_and_releases_attachments_on_stop
 
+      - name: Routes mode: both ends attach, dial and leave through their owners in real namespaces (P9-004 T7c)
+        run: cargo test -p blueroute-daemon --features experimental-join --lib --locked -- --ignored --exact routes_namespace_tests::both_ends_attach_dial_and_leave_through_their_owners_in_real_namespaces
+
+      - name: Routes mode: a killed daemon leaves no address behind and a restart attaches again (P9-004 T7c)
+        run: cargo test -p blueroute-daemon --features experimental-join --lib --locked -- --ignored --exact routes_namespace_tests::a_killed_daemon_leaves_no_address_behind_and_a_restart_attaches_again
+
+      - name: Routes mode: a replaced carrier is rebuilt, not refused (P9-004 T7c)
+        run: cargo test -p blueroute-daemon --features experimental-join --lib --locked -- --ignored --exact routes_namespace_tests::a_replaced_carrier_is_not_a_live_attachment_and_is_rebuilt_not_refused
+
       - name: Validate CLI typed broker error exits
         run: dbus-run-session -- cargo test -p blueroute --test cli_exit_contract --locked cli_exit_statuses_propagate_typed_broker_failures -- --ignored --exact
 
