@@ -1,6 +1,7 @@
 # P9-004 RIG-36: a client's BNEP session orphaned by a removed bridge
 
-Status: design, 2026-12-20. Nothing here is implemented. The evidence is in
+Status: parts 1 and 2 implemented 2026-12-21 (the `blueroute-linux` functions and the daemon's
+host runtime); parts 3 and 4 not done. The evidence is in
 [the rig evidence](P9-004-RIG-ROUTES-EVIDENCE-2026-12-20.md#a-bridge-removed-under-a-live-client--rig-36).
 
 ## The defect
@@ -53,9 +54,12 @@ removed that proof is gone, so it has to come from an earlier observation:
 1. **`blueroute-linux`:** a way to read an interface's master (`BnepControl`), and
    `orphaned_clients(control, bridge, recorded)` returning the clients above. Unit tests against a
    fake control, including every case that must not be ended.
-2. **The daemon's host runtime:** record the bridged clients each pass (in the active host
-   record, kept when a pass repairs nothing), and after a repair that recreated the bridge, end
-   the orphaned ones in the RIG-02 order. The BlueZ and BNEP calls go behind the existing
+2. **The daemon's host runtime (`host_orphans.rs`, done):** each running-check pass records the
+   bridged clients while the bridge was not rebuilt, and after a pass that rebuilt it, ends the
+   orphaned ones in the RIG-02 order (`release_clients`, shared with client leave). A release
+   that fails, or a check that cannot read, keeps its clients pending and the next pass retries
+   them without waiting for another rebuilt bridge; a pending client that has gone by then is
+   not released. The record is kept across a rebuilt pass and reset when a host starts or stops. The BlueZ and BNEP calls go behind the existing
    host-bluetooth seam so the sequencing is tested without a radio. Tests: the order, a failed
    disconnect that is retried on the next pass, and that nothing is ended when the bridge was
    not recreated.

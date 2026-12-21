@@ -24,6 +24,7 @@ mod control_worker;
 mod device_name;
 mod enrollment_transport;
 mod host_addressing;
+mod host_orphans;
 mod isolated_control;
 mod join_authorization;
 mod join_control;

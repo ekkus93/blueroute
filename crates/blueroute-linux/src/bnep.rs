@@ -330,7 +330,7 @@ pub fn recorded_clients(
 pub fn orphaned_clients(
     control: &dyn BnepControl,
     recorded: &[RecordedClient],
-) -> Result<Vec<BridgedClient>, CoreError> {
+) -> Result<Vec<RecordedClient>, CoreError> {
     if recorded.is_empty() {
         return Ok(Vec::new());
     }
@@ -346,7 +346,7 @@ pub fn orphaned_clients(
             continue;
         }
         match control.port_master(&entry.interface) {
-            Ok(None) => orphans.push(entry.client.clone()),
+            Ok(None) => orphans.push(entry.clone()),
             Ok(Some(_)) => {}
             // Its interface went away with its session: the client left by itself.
             Err(_) if !nap_session_listed(control, entry.client.peer)? => {}
@@ -749,7 +749,7 @@ mod tests {
         }
     }
 
-    fn orphans(fake: &Fake, recorded: &[RecordedClient]) -> Vec<BridgedClient> {
+    fn orphans(fake: &Fake, recorded: &[RecordedClient]) -> Vec<RecordedClient> {
         orphaned_clients(fake, recorded).unwrap()
     }
 
@@ -779,8 +779,7 @@ mod tests {
             ..Fake::default()
         };
         let found = orphans(&fake, &[recorded("bnep0", CLIENT)]);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].peer, CLIENT);
+        assert_eq!(found, vec![recorded("bnep0", CLIENT)]);
         assert!(
             fake.disconnected.lock().unwrap().is_empty(),
             "finding ends nothing"
@@ -838,8 +837,7 @@ mod tests {
             ..Fake::default()
         };
         let found = orphans(&fake, &[recorded("bnep0", CLIENT)]);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].peer, CLIENT);
+        assert_eq!(found, vec![recorded("bnep0", CLIENT)]);
     }
 
     #[test]

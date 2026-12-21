@@ -257,7 +257,7 @@ async fn bridge_is_owned(
 }
 
 /// Disconnecting a whole client device: BlueZ, or a fake in tests.
-trait DeviceDisconnect: Sync {
+pub(crate) trait DeviceDisconnect: Sync {
     fn disconnect_device<'a>(&'a self, device: &'a PeerHandle) -> BackendFuture<'a, ()>;
 }
 
@@ -285,12 +285,24 @@ async fn disconnect_clients(
              BlueRoute network",
         ));
     }
+    release_clients(control, &clients, bluez).await
+}
+
+/// End the sessions of `clients` in the RIG-02 order: BlueZ drops each device first (every client
+/// is tried), then the kernel sessions of the clients BlueZ dropped end. A client BlueZ failed to
+/// drop keeps its session, so a retry still finds it. With no BlueZ (not running) the kernel
+/// sessions end directly. Returns how many clients were released.
+pub(crate) async fn release_clients(
+    control: &dyn BnepControl,
+    clients: &[BridgedClient],
+    bluez: Option<&dyn DeviceDisconnect>,
+) -> Result<usize, CoreError> {
     let mut failures = Vec::new();
     let dropped: Vec<BridgedClient> = match bluez {
-        None => clients.clone(),
+        None => clients.to_vec(),
         Some(bluez) => {
             let mut dropped = Vec::with_capacity(clients.len());
-            for client in &clients {
+            for client in clients {
                 let result = match client.device() {
                     Ok(device) => bluez.disconnect_device(&device).await,
                     Err(error) => Err(error),

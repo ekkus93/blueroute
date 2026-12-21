@@ -15,6 +15,7 @@ use blueroute_core::{
     MembershipRole, MembershipState, NetworkId, NetworkMembership, NodeCapabilities,
     ensure_ipv4_segment_available,
 };
+use blueroute_linux::KernelBnep;
 use blueroute_linux::{
     ActiveIpv4Prefix, AdapterHandle, BluetoothBackend, BluezBackend, InterfaceAddress,
     IpNetworkBackend, IpNetworkObservationBackend, LinuxRoute, NetworkAdvertisement,
@@ -27,6 +28,7 @@ use crate::HostAddressing;
 use crate::closing::{
     CLOSING_DIRECTORY, ClosingIntent, ClosingStore, ClosureAnnouncer, PreparedLeave,
 };
+use crate::host_orphans::OrphanWatch;
 
 pub type NetworkOperationFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, CoreError>> + Send + 'a>>;
@@ -542,6 +544,9 @@ pub struct LinuxStarHostRuntime {
     /// Where the planned address lives: the NetworkManager bridge profile, or a MACVLAN in the
     /// route worker's namespace (T7c). Chosen once; never mixed.
     addressing: HostAddressing,
+    /// The clients bridged into the host's bridge, remembered between passes of the running
+    /// check so a client orphaned by a removed bridge can be found and released (RIG-36).
+    orphans: Mutex<OrphanWatch>,
 }
 
 #[derive(Clone)]
@@ -580,6 +585,22 @@ impl LinuxStarHostRuntime {
     pub fn with_addressing(mut self, addressing: HostAddressing) -> Self {
         self.addressing = addressing;
         self
+    }
+
+    /// RIG-36: one pass of the orphan watch for the running host. `rebuilt` is true when this
+    /// check recreated the bridge. The watch is taken out of its lock for the pass, so no lock is
+    /// held across an await; the host's transition guard keeps passes from overlapping.
+    async fn heal_orphaned_clients(
+        &self,
+        active: &ActiveLinuxStarHost,
+        rebuilt: bool,
+    ) -> Result<usize, CoreError> {
+        let mut watch = std::mem::take(&mut *self.orphans.lock().map_err(lock_error)?);
+        let result = watch
+            .pass(&KernelBnep, Some(&active.bluez), &active.bridge, rebuilt)
+            .await;
+        *self.orphans.lock().map_err(lock_error)? = watch;
+        result
     }
 
     async fn claim_transition(&self) -> Result<TransitionGuard<'_>, CoreError> {
@@ -938,6 +959,10 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                 match self.active.lock() {
                     Ok(mut active) if active.is_none() => {
                         *active = Some(active_host.clone());
+                        // A new host has recorded no clients yet.
+                        if let Ok(mut orphans) = self.orphans.lock() {
+                            *orphans = OrphanWatch::default();
+                        }
                         None
                     }
                     Ok(_) => Some(CoreError::new(
@@ -1016,6 +1041,9 @@ impl StarHostRuntime for LinuxStarHostRuntime {
                     .await?;
                 repaired.network_manager_owner = current_network_manager;
             }
+            // A bridge rebuilt under a connected client leaves that client's kernel session
+            // attached to nothing (RIG-36); look for it on every pass and release it.
+            let orphans = self.heal_orphaned_clients(&active, repair.network).await;
             let hosting = BluetoothHosting {
                 adapter: active.adapter.clone(),
                 advertisement: active.advertisement.clone(),
@@ -1055,7 +1083,8 @@ impl StarHostRuntime for LinuxStarHostRuntime {
             }
             bluetooth?;
             let repaired_routes = routes?;
-            Ok(repaired_anything || repaired_routes)
+            let released_clients = orphans?;
+            Ok(repaired_anything || repaired_routes || released_clients > 0)
         })
     }
 
@@ -1159,6 +1188,9 @@ impl LinuxStarHostRuntime {
             .is_some_and(|current| current.network == network)
         {
             *slot = None;
+            if let Ok(mut orphans) = self.orphans.lock() {
+                *orphans = OrphanWatch::default();
+            }
             Ok(())
         } else {
             Err(CoreError::new(
