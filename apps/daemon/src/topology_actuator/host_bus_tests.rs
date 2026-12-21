@@ -122,6 +122,10 @@ impl BnepControl for StandInKernel {
     fn port_adapter(&self, _port: &str) -> Result<String, blueroute_core::CoreError> {
         Ok("hci0".to_owned())
     }
+    fn port_master(&self, _port: &str) -> Result<Option<String>, blueroute_core::CoreError> {
+        // Every session here is bridged into this network's bridge.
+        Ok(Some("brb-stand-in".to_owned()))
+    }
     fn sessions(&self) -> Result<Vec<BnepSession>, blueroute_core::CoreError> {
         Ok(self.sessions.lock().unwrap().clone())
     }

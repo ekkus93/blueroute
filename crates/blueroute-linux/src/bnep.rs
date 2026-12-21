@@ -18,6 +18,12 @@
 //! is still a port of the bridge and a retry finds it again. When `bluetoothd` is not running its
 //! handle is gone with it, and ending the kernel session closes the channel.
 //!
+//! A removed bridge orphans the same sessions (RIG-36): the kernel session outlives the bridge,
+//! its interface keeps no master, and the client's link looks up although it leads nowhere. The
+//! bridge's ports can no longer prove whose session it is, so a host records its bridged clients
+//! while the bridge is healthy ([`recorded_clients`]) and, after it rebuilds the bridge, finds
+//! the recorded ones whose session survived with no master ([`orphaned_clients`]).
+//!
 //! This module holds the workspace's only `unsafe` code: the two `ioctl` calls, whose
 //! argument layouts are the kernel's fixed `struct bnep_connlist_req`, `struct bnep_conninfo`
 //! and `struct bnep_conndel_req`.
@@ -106,6 +112,9 @@ pub trait BnepControl: Send + Sync {
     fn bridge_ports(&self, bridge: &NetworkInterfaceHandle) -> Result<Vec<String>, CoreError>;
     /// The Bluetooth adapter a BNEP interface runs on, such as `hci0`.
     fn port_adapter(&self, port: &str) -> Result<String, CoreError>;
+    /// The bridge (or other master) `port` is enslaved to; `None` when it has none. An error
+    /// when the interface does not exist, as when its session ended.
+    fn port_master(&self, port: &str) -> Result<Option<String>, CoreError>;
     /// Every BNEP session the kernel holds.
     fn sessions(&self) -> Result<Vec<BnepSession>, CoreError>;
     /// End the session with `peer`.
@@ -181,6 +190,30 @@ impl BnepControl for KernelBnep {
                 Ok(adapter.to_owned())
             }
             _ => Err(unavailable(format!("unexpected link {name}"))),
+        }
+    }
+
+    fn port_master(&self, port: &str) -> Result<Option<String>, CoreError> {
+        let unavailable = |diagnostic: String| {
+            CoreError::with_diagnostic(
+                ErrorKind::PanFailure,
+                "the bridge of a BlueRoute client link could not be read",
+                diagnostic,
+            )
+        };
+        if !valid_interface_name(port) {
+            return Err(unavailable("invalid interface name".to_owned()));
+        }
+        // No such interface: its session ended. That is not the same as having no master.
+        std::fs::metadata(format!("/sys/class/net/{port}"))
+            .map_err(|error| unavailable(error.to_string()))?;
+        match std::fs::read_link(format!("/sys/class/net/{port}/master")) {
+            Ok(link) => Ok(link
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_owned)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(unavailable(error.to_string())),
         }
     }
 
@@ -261,6 +294,73 @@ pub fn bridged_clients(
     control: &dyn BnepControl,
     bridge: &NetworkInterfaceHandle,
 ) -> Result<Vec<BridgedClient>, CoreError> {
+    Ok(bridged_sessions(control, bridge)?
+        .into_iter()
+        .map(|(client, _interface)| client)
+        .collect())
+}
+
+/// A client seen bridged into a network's own bridge, with the interface its session had then.
+/// Kept while the bridge is healthy, it is the proof of whose session survives the bridge's
+/// removal (RIG-36).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecordedClient {
+    pub client: BridgedClient,
+    pub interface: String,
+}
+
+/// The clients bridged into `bridge` right now, for [`orphaned_clients`] to use later. The same
+/// reads and the same rule as [`bridged_clients`]: only NAP sessions that are ports of the bridge.
+pub fn recorded_clients(
+    control: &dyn BnepControl,
+    bridge: &NetworkInterfaceHandle,
+) -> Result<Vec<RecordedClient>, CoreError> {
+    Ok(bridged_sessions(control, bridge)?
+        .into_iter()
+        .map(|(client, interface)| RecordedClient { client, interface })
+        .collect())
+}
+
+/// The recorded clients whose kernel session survived with no bridge (RIG-36): still listed as a
+/// NAP session of the same peer on the same interface, and the interface has no master. A session
+/// that is a port of any bridge (the rebuilt one, or another), one with another role, one on
+/// another interface and any peer that was not recorded are never returned, so nothing BlueRoute
+/// did not accept for this network is ended. A session that ends while it is being read is left
+/// out; any other failure to read one is an error, so no client is silently skipped.
+pub fn orphaned_clients(
+    control: &dyn BnepControl,
+    recorded: &[RecordedClient],
+) -> Result<Vec<BridgedClient>, CoreError> {
+    if recorded.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sessions = control.sessions()?;
+    let mut orphans = Vec::new();
+    for entry in recorded {
+        let listed = sessions.iter().any(|session| {
+            session.role == BNEP_ROLE_NAP
+                && session.peer == entry.client.peer
+                && session.interface == entry.interface
+        });
+        if !listed {
+            continue;
+        }
+        match control.port_master(&entry.interface) {
+            Ok(None) => orphans.push(entry.client.clone()),
+            Ok(Some(_)) => {}
+            // Its interface went away with its session: the client left by itself.
+            Err(_) if !nap_session_listed(control, entry.client.peer)? => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(orphans)
+}
+
+/// Each NAP session that is a port of `bridge`, as its client and interface.
+fn bridged_sessions(
+    control: &dyn BnepControl,
+    bridge: &NetworkInterfaceHandle,
+) -> Result<Vec<(BridgedClient, String)>, CoreError> {
     let ports = control.bridge_ports(bridge)?;
     if ports.is_empty() {
         return Ok(Vec::new());
@@ -271,10 +371,13 @@ pub fn bridged_clients(
     let mut clients = Vec::with_capacity(targets.len());
     for session in &targets {
         match control.port_adapter(&session.interface) {
-            Ok(adapter) => clients.push(BridgedClient {
-                adapter,
-                peer: session.peer,
-            }),
+            Ok(adapter) => clients.push((
+                BridgedClient {
+                    adapter,
+                    peer: session.peer,
+                },
+                session.interface.clone(),
+            )),
             // Its interface went away with its session: the client left by itself.
             Err(_) if !nap_session_listed(control, session.peer)? => {}
             Err(error) => return Err(error),
@@ -410,6 +513,10 @@ mod tests {
         stuck: bool,
         leaves_while_read: Vec<String>,
         refused: Vec<[u8; 6]>,
+        /// Interfaces enslaved to a bridge that is not this network's.
+        foreign_master: Vec<String>,
+        /// Interfaces whose master cannot be read, though they exist.
+        unreadable_master: Vec<String>,
     }
 
     impl BnepControl for Fake {
@@ -426,6 +533,26 @@ mod tests {
                 return Err(CoreError::new(ErrorKind::PanFailure, "no such device"));
             }
             Ok("hci0".to_owned())
+        }
+
+        fn port_master(&self, port: &str) -> Result<Option<String>, CoreError> {
+            if self.leaves_while_read.iter().any(|leaving| leaving == port) {
+                self.sessions
+                    .lock()
+                    .unwrap()
+                    .retain(|session| session.interface != port);
+                return Err(CoreError::new(ErrorKind::PanFailure, "no such device"));
+            }
+            if self.unreadable_master.iter().any(|name| name == port) {
+                return Err(CoreError::new(ErrorKind::PanFailure, "unreadable"));
+            }
+            if self.ports.iter().any(|name| name == port) {
+                return Ok(Some("brb-94bd7e05".to_owned()));
+            }
+            if self.foreign_master.iter().any(|name| name == port) {
+                return Ok(Some("virbr0".to_owned()));
+            }
+            Ok(None)
         }
 
         fn sessions(&self) -> Result<Vec<BnepSession>, CoreError> {
@@ -608,5 +735,143 @@ mod tests {
         raw[..5].copy_from_slice(b"bnep0");
         assert_eq!(c_name(&raw), "bnep0");
         assert_eq!(c_name(b"enx020000000001\0"), "enx020000000001");
+    }
+
+    // RIG-36: a removed bridge leaves the client's session orphaned.
+
+    fn recorded(interface: &str, peer: [u8; 6]) -> RecordedClient {
+        RecordedClient {
+            client: BridgedClient {
+                adapter: "hci0".to_owned(),
+                peer,
+            },
+            interface: interface.to_owned(),
+        }
+    }
+
+    fn orphans(fake: &Fake, recorded: &[RecordedClient]) -> Vec<BridgedClient> {
+        orphaned_clients(fake, recorded).unwrap()
+    }
+
+    #[test]
+    fn recording_keeps_the_peer_adapter_and_interface_of_bridged_nap_sessions_only() {
+        let fake = Fake {
+            ports: vec!["bnep0".to_owned()],
+            sessions: Mutex::new(vec![
+                session("bnep0", CLIENT, BNEP_ROLE_NAP),
+                // Not a port of the bridge, and a role BlueRoute did not accept for it.
+                session("bnep1", OTHER, BNEP_ROLE_NAP),
+                session("bnep2", OTHER, 0x1115),
+            ]),
+            ..Fake::default()
+        };
+        assert_eq!(
+            recorded_clients(&fake, &bridge()).unwrap(),
+            vec![recorded("bnep0", CLIENT)]
+        );
+    }
+
+    #[test]
+    fn a_recorded_session_that_survived_with_no_master_is_orphaned() {
+        // The bridge was removed and rebuilt: no ports, the session still listed.
+        let fake = Fake {
+            sessions: Mutex::new(vec![session("bnep0", CLIENT, BNEP_ROLE_NAP)]),
+            ..Fake::default()
+        };
+        let found = orphans(&fake, &[recorded("bnep0", CLIENT)]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].peer, CLIENT);
+        assert!(
+            fake.disconnected.lock().unwrap().is_empty(),
+            "finding ends nothing"
+        );
+    }
+
+    #[test]
+    fn a_session_bridged_into_the_rebuilt_bridge_is_not_orphaned() {
+        let fake = Fake {
+            ports: vec!["bnep0".to_owned()],
+            sessions: Mutex::new(vec![session("bnep0", CLIENT, BNEP_ROLE_NAP)]),
+            ..Fake::default()
+        };
+        assert!(orphans(&fake, &[recorded("bnep0", CLIENT)]).is_empty());
+    }
+
+    #[test]
+    fn a_session_bridged_into_any_other_bridge_is_not_orphaned() {
+        let fake = Fake {
+            foreign_master: vec!["bnep0".to_owned()],
+            sessions: Mutex::new(vec![session("bnep0", CLIENT, BNEP_ROLE_NAP)]),
+            ..Fake::default()
+        };
+        assert!(orphans(&fake, &[recorded("bnep0", CLIENT)]).is_empty());
+    }
+
+    #[test]
+    fn only_a_nap_session_of_the_recorded_peer_on_the_recorded_interface_counts() {
+        let fake = Fake {
+            sessions: Mutex::new(vec![
+                // The recorded peer and interface, but another role: not a NAP session.
+                session("bnep0", CLIENT, 0x1115),
+                // The recorded peer on a different interface: not the session that was recorded.
+                session("bnep7", OTHER, BNEP_ROLE_NAP),
+            ]),
+            ..Fake::default()
+        };
+        assert!(
+            orphans(
+                &fake,
+                &[recorded("bnep0", CLIENT), recorded("bnep1", OTHER)]
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_peer_that_was_never_recorded_is_never_orphaned() {
+        // A session with no master that BlueRoute did not record: not this network's to end.
+        let fake = Fake {
+            sessions: Mutex::new(vec![
+                session("bnep0", CLIENT, BNEP_ROLE_NAP),
+                session("bnep1", OTHER, BNEP_ROLE_NAP),
+            ]),
+            ..Fake::default()
+        };
+        let found = orphans(&fake, &[recorded("bnep0", CLIENT)]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].peer, CLIENT);
+    }
+
+    #[test]
+    fn a_session_that_already_ended_is_not_orphaned_and_nothing_is_read_for_no_records() {
+        let fake = Fake::default();
+        assert!(orphans(&fake, &[recorded("bnep0", CLIENT)]).is_empty());
+        assert!(orphans(&fake, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_session_that_ends_while_it_is_read_is_left_out_and_other_failures_are_errors() {
+        let fake = Fake {
+            leaves_while_read: vec!["bnep0".to_owned()],
+            sessions: Mutex::new(vec![session("bnep0", CLIENT, BNEP_ROLE_NAP)]),
+            ..Fake::default()
+        };
+        assert!(orphans(&fake, &[recorded("bnep0", CLIENT)]).is_empty());
+
+        let fake = Fake {
+            unreadable_master: vec!["bnep0".to_owned()],
+            sessions: Mutex::new(vec![session("bnep0", CLIENT, BNEP_ROLE_NAP)]),
+            ..Fake::default()
+        };
+        assert!(orphaned_clients(&fake, &[recorded("bnep0", CLIENT)]).is_err());
+    }
+
+    #[test]
+    fn the_kernel_reports_no_master_for_an_interface_with_none_and_an_error_for_a_missing_one() {
+        // Loopback exists everywhere and is never a bridge port; a BNEP interface that does not
+        // exist is how an ended session looks, which must not read as "no master".
+        assert_eq!(KernelBnep.port_master("lo").unwrap(), None);
+        assert!(KernelBnep.port_master("bnep99").is_err());
+        assert!(KernelBnep.port_master("../lo").is_err());
     }
 }
