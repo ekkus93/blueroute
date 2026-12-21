@@ -1,7 +1,9 @@
 # P9-004 RIG-36: a client's BNEP session orphaned by a removed bridge
 
-Status: parts 1 and 2 implemented 2026-12-21 (the `blueroute-linux` functions and the daemon's
-host runtime); parts 3 and 4 not done. The evidence is in
+Status: parts 1, 2 and 5 implemented (the `blueroute-linux` functions, the daemon's host runtime,
+and detecting a replaced bridge by its kernel index); part 3 not done; part 4, the rig run, passed
+in routes mode and failed in default mode for parts 1 and 2 and has not been run for part 5. The
+evidence is in
 [the rig evidence](P9-004-RIG-ROUTES-EVIDENCE-2026-12-20.md#a-bridge-removed-under-a-live-client--rig-36).
 
 ## The defect
@@ -59,7 +61,8 @@ removed that proof is gone, so it has to come from an earlier observation:
    orphaned ones in the RIG-02 order (`release_clients`, shared with client leave). A release
    that fails, or a check that cannot read, keeps its clients pending and the next pass retries
    them without waiting for another rebuilt bridge; a pending client that has gone by then is
-   not released. The record is kept across a rebuilt pass and reset when a host starts or stops. The BlueZ and BNEP calls go behind the existing
+   not released. The record is kept across a rebuilt pass and reset when a host starts or stops.
+   The BlueZ and BNEP calls go behind the existing
    host-bluetooth seam so the sequencing is tested without a radio. Tests: the order, a failed
    disconnect that is retried on the next pass, and that nothing is ended when the bridge was
    not recreated.
@@ -67,7 +70,17 @@ removed that proof is gone, so it has to come from an earlier observation:
    change as the code. An integration test with a stand-in kernel BNEP table (like the host
    actuator's) if the existing fakes can model a removed bridge.
 4. **The rig:** the bridge-removal test again, in routes mode and in default mode, expecting the
-   client to reconnect and a new BNEP interface bridged into the new bridge.
+   client to reconnect and a new BNEP interface bridged into the new bridge. First run of the
+   part 1 and 2 build: routes mode recovered, default mode did not (see the evidence document):
+   the part-2 trigger was "this pass rebuilt the bridge", and in default mode the bridge was back
+   before the host check ran.
+5. **Detect the replacement, not the repair (done in software):** `interface_index` in
+   `blueroute-linux` reads the bridge's kernel index; the watch notes it each pass and counts the
+   bridge as replaced when this pass rebuilt it, when its index differs from the last seen, or
+   when it was missing at an earlier pass. A pass with the bridge missing keeps the record (an
+   empty list would erase who was there). Each release is logged as `host_orphans_released` with
+   a count only, so the rig run can tell the repair from the client reconnecting on its own.
+   Needs its own rig run, in both modes.
 
 ## Known limits
 

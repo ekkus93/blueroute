@@ -121,6 +121,21 @@ pub trait BnepControl: Send + Sync {
     fn disconnect(&self, peer: [u8; 6]) -> Result<(), CoreError>;
 }
 
+/// The kernel's index of the interface called `name`, or `None` when there is no such interface
+/// or it cannot be read. A removed and recreated interface gets a new index, which is how the
+/// host tells a replaced bridge from the one it recorded its clients on (RIG-36).
+#[must_use]
+pub fn interface_index(name: &str) -> Option<u32> {
+    if !valid_interface_name(name) {
+        return None;
+    }
+    std::fs::read_to_string(format!("/sys/class/net/{name}/ifindex"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// The kernel: sysfs for bridge ports, the BNEP control socket for sessions.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct KernelBnep;
@@ -871,5 +886,15 @@ mod tests {
         assert_eq!(KernelBnep.port_master("lo").unwrap(), None);
         assert!(KernelBnep.port_master("bnep99").is_err());
         assert!(KernelBnep.port_master("../lo").is_err());
+    }
+
+    #[test]
+    fn an_interface_has_an_index_and_a_missing_or_invalid_name_has_none() {
+        // Loopback is always interface 1. A name that is not there, or not a valid interface
+        // name (a path), reads as no interface rather than as an error.
+        assert_eq!(interface_index("lo"), Some(1));
+        assert_eq!(interface_index("brb-nonexistent"), None);
+        assert_eq!(interface_index("../lo"), None);
+        assert_eq!(interface_index(""), None);
     }
 }

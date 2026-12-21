@@ -295,6 +295,27 @@ pub trait StarHostRuntime: Send + Sync {
     }
 }
 
+/// Say in the journal when the host ended sessions a replaced bridge orphaned, or could not: the
+/// repair is otherwise silent, and the hardware evidence needs to tell it from the client
+/// reconnecting by itself (RIG-36). Only a count is logged.
+fn log_orphan_release(result: &Result<usize, CoreError>) {
+    let (outcome, clients, failure) = match result {
+        Ok(0) => return,
+        Ok(released) => ("succeeded", *released, None),
+        Err(error) => ("failed", 0, Some(format!("{:?}", error.kind()))),
+    };
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "component": "daemon_runtime",
+            "event": "host_orphans_released",
+            "outcome": outcome,
+            "clients": clients,
+            "failure_class": failure,
+        })
+    );
+}
+
 /// What a service restart has taken away from a running host (P13-002/003).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct HostRepair {
@@ -596,10 +617,18 @@ impl LinuxStarHostRuntime {
         rebuilt: bool,
     ) -> Result<usize, CoreError> {
         let mut watch = std::mem::take(&mut *self.orphans.lock().map_err(lock_error)?);
+        let index = blueroute_linux::interface_index(active.bridge.as_str());
         let result = watch
-            .pass(&KernelBnep, Some(&active.bluez), &active.bridge, rebuilt)
+            .pass(
+                &KernelBnep,
+                Some(&active.bluez),
+                &active.bridge,
+                rebuilt,
+                index,
+            )
             .await;
         *self.orphans.lock().map_err(lock_error)? = watch;
+        log_orphan_release(&result);
         result
     }
 

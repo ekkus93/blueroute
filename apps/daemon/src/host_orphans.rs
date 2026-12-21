@@ -1,12 +1,18 @@
 //! Healing the clients a removed bridge orphaned (P9-004 RIG-36).
 //!
-//! When a host's own bridge is removed under a connected client, the running host check rebuilds
-//! the bridge and its address, but the client's kernel BNEP session survives with no master: its
-//! link looks up to the client and leads nowhere, so the client never reconnects. The rebuilt
-//! bridge's ports cannot prove whose session that is, so the host records the clients bridged
-//! into its bridge on every healthy pass, and after a pass that rebuilt the bridge it ends the
-//! recorded clients' sessions that survived with no master. The client's link then drops and its
-//! own reconnect logic connects again, into the new bridge.
+//! When a host's own bridge is removed under a connected client, the bridge comes back (the
+//! running host check rebuilds it, or NetworkManager restores its profile first), but the
+//! client's kernel BNEP session survives with no master: its link looks up to the client and
+//! leads nowhere, so the client never reconnects. The new bridge's ports cannot prove whose
+//! session that is, so the host records the clients bridged into its bridge on every healthy
+//! pass, and once the bridge has been replaced it ends the recorded clients' sessions that
+//! survived with no master. The client's link then drops and its own reconnect logic connects
+//! again, into the new bridge.
+//!
+//! A bridge counts as replaced when this pass rebuilt it, when it was missing at an earlier pass,
+//! or when its kernel interface index is not the one seen before. The last two matter because
+//! NetworkManager may put the bridge back between two passes, so that the host never had to
+//! repair anything (RIG-36 on hardware, default mode).
 //!
 //! Only a session BlueRoute recorded as bridged into this network's own bridge, still listed as a
 //! NAP session of the same peer on the same interface with no master, is ever ended
@@ -29,20 +35,27 @@ pub(crate) struct OrphanWatch {
     recorded: Vec<RecordedClient>,
     /// Clients found orphaned, or that could not be checked, and not yet released.
     pending: Vec<RecordedClient>,
+    /// The kernel index of the bridge at the last pass that saw it.
+    seen_index: Option<u32>,
+    /// The bridge was missing at an earlier pass and has not been seen again since.
+    gone: bool,
 }
 
 impl OrphanWatch {
-    /// One pass of the running host check. `rebuilt` is true when this pass recreated the bridge.
-    /// Returns how many clients were released. An error leaves what still has to be done pending,
-    /// so the next pass resumes there.
+    /// One pass of the running host check. `rebuilt` is true when this pass recreated the bridge;
+    /// `index` is the bridge's kernel index now, `None` when it does not exist. Returns how many
+    /// clients were released. An error leaves what still has to be done pending, so the next pass
+    /// resumes there.
     pub(crate) async fn pass(
         &mut self,
         control: &dyn BnepControl,
         bluez: Option<&dyn DeviceDisconnect>,
         bridge: &NetworkInterfaceHandle,
         rebuilt: bool,
+        index: Option<u32>,
     ) -> Result<usize, CoreError> {
-        if rebuilt {
+        let replaced = self.observe_bridge(index) || rebuilt;
+        if replaced {
             // The ports of the new bridge prove nothing, so the record decides who to look at.
             for entry in &self.recorded {
                 if !self.pending.contains(entry) {
@@ -51,8 +64,10 @@ impl OrphanWatch {
             }
         }
         let released = self.release_pending(control, bluez).await;
-        if rebuilt {
-            // Keep the record until a healthy pass records who is bridged into the new bridge.
+        if replaced || index.is_none() {
+            // Keep the record until a healthy pass records who is bridged into the new bridge;
+            // while the bridge is missing there is nothing to record, and an empty list would
+            // erase who was there.
             return released;
         }
         match recorded_clients(control, bridge) {
@@ -62,6 +77,19 @@ impl OrphanWatch {
             }
             Err(error) => released.and(Err(error)),
         }
+    }
+
+    /// Note the bridge's kernel index and say whether it is a different bridge from the last one
+    /// seen: its index changed, or it was missing at an earlier pass and is back.
+    fn observe_bridge(&mut self, index: Option<u32>) -> bool {
+        let Some(now) = index else {
+            self.gone |= self.seen_index.is_some();
+            return false;
+        };
+        let replaced = self.gone || self.seen_index.is_some_and(|seen| seen != now);
+        self.seen_index = Some(now);
+        self.gone = false;
+        replaced
     }
 
     async fn release_pending(
@@ -89,7 +117,7 @@ impl OrphanWatch {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     use blueroute_core::ErrorKind;
     use blueroute_linux::{BNEP_ROLE_NAP, BackendFuture, BnepSession, PeerHandle};
@@ -113,6 +141,9 @@ mod tests {
         log: Mutex<Vec<String>>,
         bluez_refuses: AtomicBool,
         master_unreadable: AtomicBool,
+        /// How many times the bridge was replaced: each replacement is a new kernel index.
+        replacements: AtomicU32,
+        bridge_missing: AtomicBool,
     }
 
     impl World {
@@ -132,6 +163,19 @@ mod tests {
             for (_, master) in self.sessions.lock().unwrap().iter_mut() {
                 *master = None;
             }
+        }
+
+        /// The kernel index of the bridge now; `None` while it does not exist.
+        fn index(&self) -> Option<u32> {
+            (!self.bridge_missing.load(Ordering::SeqCst))
+                .then(|| 10 + self.replacements.load(Ordering::SeqCst))
+        }
+
+        /// The bridge is removed and put back by someone else (NetworkManager, not the daemon's
+        /// own repair): a new kernel index, and every port has lost its master.
+        fn replace_the_bridge(&self) {
+            self.remove_the_bridge();
+            self.replacements.fetch_add(1, Ordering::SeqCst);
         }
 
         /// BlueZ bridging a session into the new bridge.
@@ -225,7 +269,7 @@ mod tests {
     }
 
     fn pass(watch: &mut OrphanWatch, world: &World, rebuilt: bool) -> Result<usize, CoreError> {
-        block_on(watch.pass(world, Some(world), &bridge(), rebuilt))
+        block_on(watch.pass(world, Some(world), &bridge(), rebuilt, world.index()))
     }
 
     /// A healthy host with one client bridged in, recorded by a pass that rebuilt nothing.
@@ -359,5 +403,73 @@ mod tests {
         world.remove_the_bridge();
         assert_eq!(pass(&mut watch, &world, true).unwrap(), 1);
         assert_eq!(watch.recorded.len(), 1);
+    }
+
+    #[test]
+    fn a_bridge_put_back_by_someone_else_still_has_its_orphans_ended() {
+        // RIG-36 in default mode: NetworkManager restored the bridge before the host check ran,
+        // so the pass rebuilt nothing. The new kernel index is what shows the bridge was replaced.
+        let (world, mut watch) = recorded_host();
+        world.replace_the_bridge();
+        assert_eq!(pass(&mut watch, &world, false).unwrap(), 1);
+        assert_eq!(world.log(), ["bluez 02", "kernel 02"]);
+        assert!(!world.listed(CLIENT));
+    }
+
+    #[test]
+    fn a_bridge_seen_missing_and_then_back_has_its_orphans_ended() {
+        let (world, mut watch) = recorded_host();
+        world.remove_the_bridge();
+        world.bridge_missing.store(true, Ordering::SeqCst);
+        // While the bridge is missing nothing is ended and the record is kept.
+        assert_eq!(pass(&mut watch, &world, false).unwrap(), 0);
+        assert!(world.log().is_empty());
+        assert_eq!(
+            watch.recorded.len(),
+            1,
+            "an absent bridge must not erase the record"
+        );
+
+        world.bridge_missing.store(false, Ordering::SeqCst);
+        assert_eq!(pass(&mut watch, &world, false).unwrap(), 1);
+        assert_eq!(world.log(), ["bluez 02", "kernel 02"]);
+    }
+
+    #[test]
+    fn the_same_bridge_across_passes_is_not_a_replacement() {
+        let (world, mut watch) = recorded_host();
+        // Same index, a session that lost its master: not a replaced bridge, so not touched.
+        world.remove_the_bridge();
+        assert_eq!(pass(&mut watch, &world, false).unwrap(), 0);
+        assert_eq!(pass(&mut watch, &world, false).unwrap(), 0);
+        assert!(world.log().is_empty());
+        assert!(world.listed(CLIENT));
+    }
+
+    #[test]
+    fn the_first_pass_is_not_a_replacement_whatever_the_index() {
+        let world = World::default();
+        world.add("bnep0", CLIENT, None);
+        world.replacements.store(7, Ordering::SeqCst);
+        let mut watch = OrphanWatch::default();
+        assert_eq!(pass(&mut watch, &world, false).unwrap(), 0);
+        assert!(world.log().is_empty());
+        assert!(watch.recorded.is_empty());
+    }
+
+    #[test]
+    fn a_replacement_is_acted_on_once_and_the_record_is_refreshed_afterwards() {
+        let (world, mut watch) = recorded_host();
+        world.replace_the_bridge();
+        assert_eq!(pass(&mut watch, &world, false).unwrap(), 1);
+        // The client reconnects into the new bridge; the next pass records it and ends nothing.
+        world.add("bnep1", CLIENT, Some(BRIDGE));
+        assert_eq!(pass(&mut watch, &world, false).unwrap(), 0);
+        assert_eq!(watch.recorded.len(), 1);
+        assert_eq!(
+            world.log(),
+            ["bluez 02", "kernel 02"],
+            "nothing more was done"
+        );
     }
 }

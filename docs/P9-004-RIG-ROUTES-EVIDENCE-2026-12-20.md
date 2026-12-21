@@ -186,16 +186,44 @@ and C's link looks up to C although it leads nowhere. This is the situation the 
 `bnep.rs` (RIG-02) describes for a removed NAP. The repair of the bridge (`reassert_host`)
 recreates the bridge and its address only; it does nothing about the clients' BNEP sessions, and
 it repairs the Bluetooth side only when BlueZ itself restarted. The same cause is the likely one
-in default mode, which was not re-run with the check. This is an open defect; no fix has been
-written. A fix would have to end the stale sessions of the clients the host had bridged (known
-from before the break, because the new bridge no longer proves which sessions are its own) so
-that they reconnect into the new bridge, and it needs a rig run to confirm.
+in default mode, which was not re-run with the check. The fix and its first rig runs are in the
+next section.
+
+### RIG-36, the fix on the rig (parts 1 and 2)
+
+The fix ends the stale sessions of the clients the host had bridged (known from before the
+break, because the new bridge no longer proves which sessions are its own) so that they
+reconnect into the new bridge; see [the design](P9-004-RIG-36-ORPHANED-SESSIONS-DESIGN.md). The
+first build with it was run once in each mode, the bridge profile taken down about five seconds
+after the join both times.
+
+- **Routes mode, one run: recovered.** H's `bnep0` read "no master" at the break and had a master
+  again 8 s later, the new bridge had one port, C's link stayed established and its pings stayed
+  steady for the 4 minutes watched. H's journal shows `host_runtime_repaired` four seconds after
+  the break, BlueZ's "No matching connection for device" ten milliseconds later (the device
+  disconnect of the release), and a new `interface bnep0 added` into the new bridge 3.7 s after
+  that. The release itself logged nothing, so that this was the fix is read from the timing. Loss
+  was not recorded in that run (the script kept only the round-trip line).
+- **Default mode, one run: did not recover.** H's `bnep0` stayed "no master" and the bridge stayed
+  without ports for the whole run; C made eight reconnect attempts and none established, and the
+  final ping lost every packet. H's journal has **no** `host_runtime_repaired` and no release in
+  the window: the bridge and its address were back within 10 s and the host check found nothing to
+  repair, so the part-2 trigger ("this pass rebuilt the bridge") never fired. Most likely
+  NetworkManager put the bridge back itself; that was not shown. The control listener was
+  retired at the break and its rebind was refused with `InvalidState` about every 12 s to the end
+  of the window, which is a separate open question.
+
+So the first fix works only when the host is the one that rebuilds the bridge. The follow-up
+(part 5) treats the bridge as replaced when its kernel interface index changes or it was seen
+missing, and logs each release (`host_orphans_released`); it needs its own rig run.
 
 ## Open
 
 - **Throughput and latency under load in routes mode (open):** the cause of the differences
   below is not known.
-- **RIG-36:** a client does not reconnect after H's bridge is removed under it (above).
+- **RIG-36:** a client does not reconnect after H's bridge is removed under it (above); fixed in
+  software for a bridge the host rebuilds and, with part 5, for one NetworkManager puts back; the
+  part-5 build has not been on the rig.
 - Whether H's 15-second repair events stop after the fix on the running rig (the diagnostic
   window after the fixed build started was five seconds).
 
