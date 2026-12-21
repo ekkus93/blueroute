@@ -152,9 +152,10 @@ What the runs show, and what they do not:
 
 Test: with a client joined in routes mode, H's own NetworkManager bridge profile was taken down,
 so NetworkManager removed the bridge device (a harsher event than NetworkManager recreating a
-bridge by itself, which was not shown to happen). Four runs; the first judged recovery with a
+bridge by itself, which was not shown to happen). Five runs; the first judged recovery with a
 broken client check and the second stopped watching 30 s after the break, so the third is the
-complete one, the first agrees with it as far as it went, and the fourth is the default-mode run.
+complete one, the first agrees with it as far as it went, the fourth is the default-mode run
+and the fifth added the kernel BNEP check below.
 
 - **H recovered its side:** within 4 to 15 s a new bridge and a new MACVLAN (kernel index 2
   became 3) existed, a listener was bound again, and H stayed healthy. H's log has "NAP listener
@@ -164,7 +165,8 @@ complete one, the first agrees with it as far as it went, and the fourth is the 
   runs), then made seven reconnect attempts in 4.5 minutes, none established, and its pings
   inside the namespace returned nothing. Bringing the profile up again did not help.
 - **H's BlueZ** logged exactly one `interface bnep0 added`, at the original join, and none after
-  the repair, while logging "Device is already marked as connected" 56 times in the 4.5 minutes.
+  the repair. (It also logged "Device is already marked as connected" about every few seconds,
+  but it did so before the break as well, so that line says nothing about reconnecting.)
 
 **Default mode behaves the same.** The same test in default mode (H's address on the
 NetworkManager bridge itself, no routes mode) gave the same result: H rebuilt its bridge and
@@ -174,10 +176,20 @@ pings failed, and bringing the profile up again changed nothing. So RIG-36 is **
 routes mode. One default-mode run; the same build as the routes-mode runs; an older build was not
 tried, so whether it predates this work is not known.
 
-Not known, and not tested: why. Candidates are BlueZ's network-server registration after the
-repair and a stale BlueZ connected state for C. Layer 2 reachability of the new MACVLAN is no
-longer a candidate for the whole cause, since default mode has no MACVLAN. This is an open
-defect.
+**Cause observed (fifth run, routes mode).** Before the break H had one BNEP interface bridged
+into its bridge (one port) and C's PAN connection was active. From the moment the bridge was
+removed until the end, 4.5 minutes later, H's BNEP interface existed with **no master**, the
+rebuilt bridge had **no ports**, and C's PAN connection still read as active, while C made
+reconnect attempts and none established. Bringing the profile up again changed nothing. So the
+client's kernel BNEP session survives the bridge's removal as an orphan, attached to nothing,
+and C's link looks up to C although it leads nowhere. This is the situation the header of
+`bnep.rs` (RIG-02) describes for a removed NAP. The repair of the bridge (`reassert_host`)
+recreates the bridge and its address only; it does nothing about the clients' BNEP sessions, and
+it repairs the Bluetooth side only when BlueZ itself restarted. The same cause is the likely one
+in default mode, which was not re-run with the check. This is an open defect; no fix has been
+written. A fix would have to end the stale sessions of the clients the host had bridged (known
+from before the break, because the new bridge no longer proves which sessions are its own) so
+that they reconnect into the new bridge, and it needs a rig run to confirm.
 
 ## Open
 
