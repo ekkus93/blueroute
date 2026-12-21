@@ -86,8 +86,10 @@ journals of this rig show no such event.
   (address and port) is unchanged and supervision keeps it. The worker now records the child's
   index at bind time and reports the endpoint as not current once it changes, so the existing
   retire-and-rebind loop binds a new listener (`a02ad19`). A namespace test that replaces the
-  bridge under a bound listener fails without the change. A real NetworkManager recreating the
-  bridge was **not run** on the rig.
+  bridge under a bound listener fails without the change. On the rig the same event was then
+  provoked and the host side behaved as intended, but the client did not reconnect (see
+  [RIG-36](#a-bridge-removed-under-a-live-client--rig-36)), so this fix is **not** confirmed
+  on hardware.
 
 ## Routes mode, after the fix (stages 3 to 9)
 
@@ -146,10 +148,34 @@ What the runs show, and what they do not:
 - The queue settings of the MACVLAN and the Bluetooth link were **not read**; they are the next
   candidate.
 
+## A bridge removed under a live client — RIG-36
+
+Test: with a client joined in routes mode, H's own NetworkManager bridge profile was taken down,
+so NetworkManager removed the bridge device (a harsher event than NetworkManager recreating a
+bridge by itself, which was not shown to happen). Three runs; the first judged recovery with a
+broken client check and the second stopped watching 30 s after the break, so the third is the
+complete one, and the first agrees with it as far as it went.
+
+- **H recovered its side:** within 4 to 15 s a new bridge and a new MACVLAN (kernel index 2
+  became 3) existed, a listener was bound again, and H stayed healthy. H's log has "NAP listener
+  retired: InvalidState" one second after the break and a successful `host_runtime_repaired` a
+  second later.
+- **C did not reconnect:** it logged its lost control session 28 to 29 s after the break (both
+  runs), then made seven reconnect attempts in 4.5 minutes, none established, and its pings
+  inside the namespace returned nothing. Bringing the profile up again did not help.
+- **H's BlueZ** logged exactly one `interface bnep0 added`, at the original join, and none after
+  the repair, while logging "Device is already marked as connected" 56 times in the 4.5 minutes.
+
+Not known, and not tested: why. Candidates are BlueZ's network-server registration after the
+repair, a stale BlueZ connected state for C, and layer 2 reachability of the new MACVLAN. Whether
+default mode behaves the same was **not run**; a default-mode run of the same test would show
+whether this is specific to routes mode. This is an open defect.
+
 ## Open
 
 - **Throughput and latency under load in routes mode (open):** the cause of the differences
   below is not known.
+- **RIG-36:** a client does not reconnect after H's bridge is removed under it (above).
 - Whether H's 15-second repair events stop after the fix on the running rig (the diagnostic
   window after the fixed build started was five seconds).
 
