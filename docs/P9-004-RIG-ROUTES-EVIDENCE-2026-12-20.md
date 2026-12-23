@@ -217,13 +217,53 @@ So the first fix works only when the host is the one that rebuilds the bridge. T
 (part 5) treats the bridge as replaced when its kernel interface index changes or it was seen
 missing, and logs each release (`host_orphans_released`); it needs its own rig run.
 
+### The part-5 run was blocked: H's Bluetooth controller stopped working (2026-12-22 and 23)
+
+The part-5 build was installed on both machines, but no default-mode run got past the join, and
+then H's controller failed outright. The controller is an Intel AX200 (USB ID 8087:0029); this is
+one adapter's result and says nothing about other adapters.
+
+- **Advertising went silent.** H's LE advertisements were not heard by C (which heard 41 to 101
+  other devices in each scan) nor by an Android phone running a scanner app, for both the
+  BlueRoute advertisement (manufacturer data, company id 0xFFFF) and a plain test advertisement.
+  H itself heard C's test advertisement at -43 dBm, so its receive side worked. The join failed
+  with "no nearby device is advertising that BlueRoute network".
+- **The adapter said it was advertising.** A Bluetooth monitor capture on H showed every
+  advertising command succeed: extended advertising parameters (non-connectable, 1280 ms
+  interval, channels 37, 38 and 39, TX power 7 dBm), random address, data, enable, and later
+  disable and remove. No error status related to advertising appeared. Classic Bluetooth
+  transmit worked in the same capture (a classic connection to another device completed).
+- **BlueRoute said Healthy.** While nothing could discover it, BlueRoute reported Healthy and
+  hosting, because it only has the adapter's and BlueZ's word that the advertisement is on air
+  (see Open).
+- **What did not help.** Turning the adapter off and on through BlueZ, and unloading and
+  reloading the `btusb` driver (the adapter came back as a new index), did not bring the
+  advertisements back. H's kernel and BlueZ logs showed no errors before the failure.
+- **After a shutdown and start (twice), the controller did not initialise.** The kernel logged
+  `Reading Intel version command failed (-110)` and `command 0xfc05 tx timeout` about 7 seconds
+  into each boot, BlueZ listed no controller, and BlueRoute reported an error with no adapters
+  (`CapabilityUnavailable` at start-up, which is the correct response). Wi-Fi on the same machine
+  loaded its firmware normally.
+- **Not tried.** A full power drain (power cable and battery removed) and a BIOS Bluetooth
+  toggle; both were left for the maintainer. The cause (controller firmware or hardware) is not
+  established. Both machines also restarted at about the same time on 2026-12-22 for a reason
+  that was not established.
+
+Consequence: part 5 has software evidence only (the orphan-watch tests and the private-bus
+integration test) and no hardware evidence. Nothing in the rig results above is affected: they
+were taken before the failure.
+
 ## Open
 
 - **Throughput and latency under load in routes mode (open):** the cause of the differences
   below is not known.
 - **RIG-36:** a client does not reconnect after H's bridge is removed under it (above); fixed in
   software for a bridge the host rebuilds and, with part 5, for one NetworkManager puts back; the
-  part-5 build has not been on the rig.
+  part-5 build has not been on the rig, and H's controller cannot be used until it is reset
+  (see above).
+- **Discoverability is not checked:** BlueRoute reports Healthy and hosting while a host's
+  advertisement is not heard by anyone, because it trusts the adapter's success. Whether and how
+  to notice that (for example, a host that is never found by any joiner) is undecided.
 - Whether H's 15-second repair events stop after the fix on the running rig (the diagnostic
   window after the fixed build started was five seconds).
 
