@@ -1,7 +1,7 @@
 # P9-004 RIG-36: a client's BNEP session orphaned by a removed bridge
 
-Status: parts 1, 2 and 5 implemented (the `blueroute-linux` functions, the daemon's host runtime,
-and detecting a replaced bridge by its kernel index); part 3 not done; part 4, the rig run, passed
+Status: parts 1, 2, 3 and 5 implemented (the `blueroute-linux` functions, the daemon's host runtime,
+the private-bus integration test, and detecting a replaced bridge by its kernel index); part 4, the rig run, passed
 in routes mode and failed in default mode for parts 1 and 2 and has not been run for part 5. The
 evidence is in
 [the rig evidence](P9-004-RIG-ROUTES-EVIDENCE-2026-12-20.md#a-bridge-removed-under-a-live-client--rig-36).
@@ -68,7 +68,9 @@ removed that proof is gone, so it has to come from an earlier observation:
    not recreated.
 3. **SPEC and CLAUDE.md:** SPEC section on the running check gains this repair in the same
    change as the code. An integration test with a stand-in kernel BNEP table (like the host
-   actuator's) if the existing fakes can model a removed bridge.
+   actuator's) if the existing fakes can model a removed bridge. Done: `host_orphans::bus_tests` runs the real `BluezBackend` against a stand-in BlueZ and a
+   stand-in kernel table that tracks each session's bridge: after a replaced bridge only the client
+   that was not bridged again is released, BlueZ first, then the kernel session.
 4. **The rig:** the bridge-removal test again, in routes mode and in default mode, expecting the
    client to reconnect and a new BNEP interface bridged into the new bridge. First run of the
    part 1 and 2 build: routes mode recovered, default mode did not (see the evidence document):

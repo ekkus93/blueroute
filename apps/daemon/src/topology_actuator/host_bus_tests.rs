@@ -35,7 +35,7 @@ const SCENARIO: &str =
 
 type Managed = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
 
-fn radio(value: u8) -> [u8; 6] {
+pub(crate) fn radio(value: u8) -> [u8; 6] {
     [0x02, 0, 0, 0, 0, value]
 }
 
@@ -45,7 +45,7 @@ fn device_path(value: u8) -> String {
 
 /// What the stand-in BlueZ was asked to do.
 #[derive(Clone, Default)]
-struct Calls(Arc<Mutex<Vec<String>>>);
+pub(crate) struct Calls(pub(crate) Arc<Mutex<Vec<String>>>);
 
 struct ObjectManager;
 
@@ -143,7 +143,7 @@ impl BnepControl for StandInKernel {
     }
 }
 
-async fn stand_in_bluez(calls: &Calls, clients: &[u8]) -> Connection {
+pub(crate) async fn stand_in_bluez(calls: &Calls, clients: &[u8]) -> Connection {
     let mut builder = Builder::session()
         .unwrap()
         .name("org.bluez")

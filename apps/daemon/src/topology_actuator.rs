@@ -928,7 +928,7 @@ impl<B: LocalNapBackend> TopologyActuator<B> {
 }
 
 #[cfg(test)]
-mod host_bus_tests;
+pub(crate) mod host_bus_tests;
 
 #[cfg(test)]
 mod tests {

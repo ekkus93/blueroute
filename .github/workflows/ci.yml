@@ -146,6 +146,9 @@ jobs:
       - name: The running host's topology actuator releases a moved client through the real BlueZ backend on a private bus (P9-004 T6d3e)
         run: dbus-run-session -- cargo test -p blueroute-daemon --lib --locked -- --ignored --exact topology_actuator::host_bus_tests::the_host_actuator_releases_a_moved_client_over_a_private_bus
 
+      - name: A replaced bridge frees its orphaned clients through the real BlueZ backend on a private bus (P9-004 RIG-36)
+        run: dbus-run-session -- cargo test -p blueroute-daemon --lib --locked -- --ignored --exact host_orphans::bus_tests::a_replaced_bridge_frees_its_orphaned_clients_over_a_private_bus
+
       - name: A refused join does not block the next, through the real backends on a private bus (P6-011)
         run: dbus-run-session -- cargo test -p blueroute-daemon --lib --locked -- --ignored --exact join_network::refused_join_bus_tests::a_refused_join_does_not_block_the_next_over_a_private_bus
 
