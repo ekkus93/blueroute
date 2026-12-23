@@ -919,7 +919,10 @@ fn run_worker(
                     }
                     Ok(None) => {}
                     Err(error) => {
-                        eprintln!("BlueRoute NAP listener bind denied: {:?}", error.kind())
+                        eprintln!(
+                            "BlueRoute NAP listener bind denied: {:?}: {error}",
+                            error.kind()
+                        )
                     }
                 }
                 if listener.is_none() {
@@ -945,7 +948,10 @@ fn run_worker(
                         operations.as_ref(),
                     ))
             {
-                eprintln!("BlueRoute NAP listener retired: {:?}", error.kind());
+                eprintln!(
+                    "BlueRoute NAP listener retired: {:?}: {error}",
+                    error.kind()
+                );
                 sessions.clear();
                 registered_at.clear();
                 heartbeat_sent_at.clear();

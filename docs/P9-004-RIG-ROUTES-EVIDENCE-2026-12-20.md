@@ -264,6 +264,14 @@ were taken before the failure.
 - **Discoverability is not checked:** BlueRoute reports Healthy and hosting while a host's
   advertisement is not heard by anyone, because it trusts the adapter's success. Whether and how
   to notice that (for example, a host that is never found by any joiner) is undecided.
+- **Default-mode listener rebind (open):** after the bridge was removed and restored in default
+  mode, H retired its control listener (`InvalidState`) and every rebind was refused with
+  `InvalidState` about every 12 s to the end of the window. In that mode both the check that
+  retires the listener and the bind read the owned address from NetworkManager's profile, which
+  the host check reads as well; the log gave only the error kind, so the source of the
+  `InvalidState` is not known. The listener's retire and bind-denied lines now include the
+  error's message, so the next default-mode run names the failing check. Not reproduced in
+  software: the namespace tests do not model NetworkManager's profile.
 - Whether H's 15-second repair events stop after the fix on the running rig (the diagnostic
   window after the fixed build started was five seconds).
 
