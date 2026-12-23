@@ -118,6 +118,16 @@ impl TopologyRouteWorker {
         })
     }
 
+    /// Run `operation` on the worker's thread, inside its namespace, for tests that need a
+    /// socket there (a listener, or a connection that must leave through the namespace's routes).
+    #[cfg(test)]
+    pub(crate) fn in_namespace<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, CoreError> {
+        self.call(move |_| Ok(operation()))
+    }
+
     pub fn dial_control(
         &self,
         segment: SegmentId,

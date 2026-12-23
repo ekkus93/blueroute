@@ -250,6 +250,26 @@ attachments and forwarding lease to this boundary and provide explicit applicati
    (the graph builder) are built as part of T2 and T3. The wire keeps rejecting the new records
    until T5.
 
+## Two hubs against real namespaces (2026-12-23, software)
+
+`two_hub_namespace_tests` runs a host H, a member hub M (a client of H's segment and the hub of its
+own) and a client C of M, each with its own real route worker and namespace and the others' signed
+records. The real worker tick plans and applies the routes and M's forwarding; C connects to a
+listener in H's namespace across M, and when H withdraws M's router approval the routes and M's
+forwarding go within a few ticks. Carriers are bridges and veth pairs: no Bluetooth, no
+NetworkManager, no daemon process.
+
+**Finding (open question for the maintainer):** the test only passes when C also approves H
+directly. With C approving only its hub M, C never treats M as a router: the router flag reaches C
+as H's vouch for M, but a voucher admitted only through the member itself never counts (the rule
+that stops a member making itself a router with a second key), and H is admitted at C only through
+M. So C has no route to H's segment, although H and M both route correctly. Answer 4 says router
+approval is "carried network-wide like a vouch"; for a client of a member hub it is not, unless the
+client has its own trust path to the approving host. A joined client enrols the host it joined,
+which for C is M, not H. Choices: the client also enrols the network's creator when it joins;
+the router flag travels in a record the client's hub is trusted to relay; or clients of a member
+hub do not route and rely on M. Not decided, and nothing is changed in the rules.
+
 ## Out of scope
 
 Internet gateway and default routes (P18), IPv6 (P19), Babel or other routing daemons (P8-009),

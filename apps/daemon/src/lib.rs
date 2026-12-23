@@ -48,6 +48,8 @@ mod topology_exchange;
 mod topology_route_owner;
 mod topology_route_worker;
 mod topology_routes;
+#[cfg(test)]
+mod two_hub_namespace_tests;
 
 use std::fmt;
 use std::sync::atomic::AtomicU64;

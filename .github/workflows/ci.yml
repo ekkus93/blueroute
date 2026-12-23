@@ -188,6 +188,9 @@ jobs:
       - name: Routes mode, a host whose bridge was replaced still hears its client (P9-004 T7d)
         run: cargo test -p blueroute-daemon --features experimental-join --lib --locked -- --ignored --exact routes_namespace_tests::a_host_whose_bridge_was_replaced_still_hears_its_client
 
+      - name: Routes mode, a client of a member hub reaches the host across the hub until the router approval is withdrawn (P9-004 T7d)
+        run: cargo test -p blueroute-daemon --features experimental-join --lib --locked -- --ignored --exact two_hub_namespace_tests::a_client_of_a_member_hub_reaches_the_host_across_the_hub_until_the_router_approval_is_withdrawn
+
       - name: Validate CLI typed broker error exits
         run: dbus-run-session -- cargo test -p blueroute --test cli_exit_contract --locked cli_exit_statuses_propagate_typed_broker_failures -- --ignored --exact
 
