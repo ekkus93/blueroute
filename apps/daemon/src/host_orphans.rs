@@ -20,16 +20,58 @@
 //! then the kernel session ends ([`release_clients`]). A release that fails is retried on the
 //! next pass, without waiting for another rebuilt bridge.
 
-use blueroute_core::CoreError;
+use std::time::{Duration, Instant};
+
+use async_io::Timer;
+use blueroute_core::{CoreError, ErrorKind};
 use blueroute_linux::{
-    BnepControl, BridgedClient, NetworkInterfaceHandle, RecordedClient, orphaned_clients,
-    recorded_clients,
+    BackendFuture, BnepControl, BridgedClient, NetworkInterfaceHandle, PeerHandle, RecordedClient,
+    orphaned_clients, recorded_clients,
 };
+use futures_lite::future;
 
 use crate::client_leave::{DeviceDisconnect, release_clients};
 
+/// How long the host waits for BlueZ to drop one client before giving up on this pass. The host's
+/// check holds its transition guard while it releases clients, so a BlueZ call that never returns
+/// would stop the whole check and every control listener rebind (RIG-36 on hardware: one pass was
+/// stuck for four minutes). A client not dropped in time stays pending for the next pass.
+const BLUEZ_DISCONNECT_LIMIT: Duration = Duration::from_secs(15);
+
+/// BlueZ's disconnect, bounded and timed. Only the number of milliseconds and the outcome are
+/// logged.
+struct BoundedDisconnect<'a> {
+    inner: &'a dyn DeviceDisconnect,
+    limit: Duration,
+}
+
+impl DeviceDisconnect for BoundedDisconnect<'_> {
+    fn disconnect_device<'a>(&'a self, device: &'a PeerHandle) -> BackendFuture<'a, ()> {
+        Box::pin(async move {
+            let started = Instant::now();
+            let result = future::or(self.inner.disconnect_device(device), async {
+                Timer::after(self.limit).await;
+                Err(CoreError::new(
+                    ErrorKind::PanFailure,
+                    "BlueZ did not finish disconnecting a client in time",
+                ))
+            })
+            .await;
+            eprintln!(
+                "{}",
+                serde_json::json!({
+                    "component": "daemon_runtime",
+                    "event": "host_orphans_bluez_disconnect",
+                    "outcome": if result.is_ok() { "succeeded" } else { "failed" },
+                    "elapsed_ms": started.elapsed().as_millis() as u64,
+                })
+            );
+            result
+        })
+    }
+}
+
 /// What a running host remembers between passes of its check.
-#[derive(Default)]
 pub(crate) struct OrphanWatch {
     /// The clients bridged into the bridge at the last pass that did not rebuild it.
     recorded: Vec<RecordedClient>,
@@ -39,6 +81,23 @@ pub(crate) struct OrphanWatch {
     seen_index: Option<u32>,
     /// The bridge was missing at an earlier pass and has not been seen again since.
     gone: bool,
+    /// What the last logged pass looked like: recorded, pending, replaced.
+    logged: Option<(usize, usize, bool)>,
+    /// How long one BlueZ disconnect may take.
+    disconnect_limit: Duration,
+}
+
+impl Default for OrphanWatch {
+    fn default() -> Self {
+        Self {
+            recorded: Vec::new(),
+            pending: Vec::new(),
+            seen_index: None,
+            gone: false,
+            logged: None,
+            disconnect_limit: BLUEZ_DISCONNECT_LIMIT,
+        }
+    }
 }
 
 impl OrphanWatch {
@@ -55,6 +114,7 @@ impl OrphanWatch {
         index: Option<u32>,
     ) -> Result<usize, CoreError> {
         let replaced = self.observe_bridge(index) || rebuilt;
+        self.log_when_changed(replaced, rebuilt, index.is_some());
         if replaced {
             // The ports of the new bridge prove nothing, so the record decides who to look at.
             for entry in &self.recorded {
@@ -77,6 +137,33 @@ impl OrphanWatch {
             }
             Err(error) => released.and(Err(error)),
         }
+    }
+
+    /// Say in the journal what the watch holds when that changes: the rig showed a restored
+    /// bridge whose clients were not released, and the journal could not say why. Only counts and
+    /// flags are logged, once per change.
+    fn log_when_changed(&mut self, replaced: bool, rebuilt: bool, bridge_present: bool) {
+        let state = (self.recorded.len(), self.pending.len(), replaced);
+        if !self.changed_since_logged(state) {
+            return;
+        }
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                "component": "daemon_runtime",
+                "event": "host_orphans_watch",
+                "recorded": state.0,
+                "pending": state.1,
+                "replaced": replaced,
+                "rebuilt": rebuilt,
+                "bridge_present": bridge_present,
+            })
+        );
+    }
+
+    /// Whether `state` differs from the last one logged; remembers it.
+    fn changed_since_logged(&mut self, state: (usize, usize, bool)) -> bool {
+        self.logged.replace(state) != Some(state)
     }
 
     /// Note the bridge's kernel index and say whether it is a different bridge from the last one
@@ -108,7 +195,16 @@ impl OrphanWatch {
         }
         let clients: Vec<BridgedClient> =
             orphans.iter().map(|entry| entry.client.clone()).collect();
-        let released = release_clients(control, &clients, bluez).await?;
+        let bounded = bluez.map(|inner| BoundedDisconnect {
+            inner,
+            limit: self.disconnect_limit,
+        });
+        let released = release_clients(
+            control,
+            &clients,
+            bounded.as_ref().map(|bluez| bluez as &dyn DeviceDisconnect),
+        )
+        .await?;
         self.pending.clear();
         Ok(released)
     }
@@ -143,6 +239,8 @@ mod tests {
         sessions: Mutex<Vec<(BnepSession, Option<String>)>>,
         log: Mutex<Vec<String>>,
         bluez_refuses: AtomicBool,
+        /// BlueZ never answers a disconnect.
+        bluez_hangs: AtomicBool,
         master_unreadable: AtomicBool,
         /// How many times the bridge was replaced: each replacement is a new kernel index.
         replacements: AtomicU32,
@@ -263,6 +361,9 @@ mod tests {
                     .lock()
                     .unwrap()
                     .push(format!("bluez {}", &path[path.len() - 2..]));
+                if self.bluez_hangs.load(Ordering::SeqCst) {
+                    return std::future::pending().await;
+                }
                 if self.bluez_refuses.load(Ordering::SeqCst) {
                     return Err(CoreError::new(ErrorKind::PanFailure, "BlueZ refused"));
                 }
@@ -282,6 +383,16 @@ mod tests {
         let mut watch = OrphanWatch::default();
         assert_eq!(pass(&mut watch, &world, false).unwrap(), 0);
         (world, watch)
+    }
+
+    #[test]
+    fn the_watch_state_is_logged_once_per_change() {
+        let mut watch = OrphanWatch::default();
+        assert!(watch.changed_since_logged((0, 0, false)));
+        assert!(!watch.changed_since_logged((0, 0, false)));
+        assert!(watch.changed_since_logged((1, 0, false)));
+        assert!(watch.changed_since_logged((1, 1, true)));
+        assert!(!watch.changed_since_logged((1, 1, true)));
     }
 
     #[test]
@@ -356,6 +467,27 @@ mod tests {
             ["bluez 02", "bluez 02", "kernel 02"],
             "the retry drops the device again, then ends the session"
         );
+    }
+
+    #[test]
+    fn a_disconnect_that_never_returns_ends_the_pass_and_is_retried() {
+        let (world, mut watch) = recorded_host();
+        watch.disconnect_limit = Duration::from_millis(100);
+        world.remove_the_bridge();
+        world.bluez_hangs.store(true, Ordering::SeqCst);
+        let started = Instant::now();
+        assert!(pass(&mut watch, &world, true).is_err());
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the pass was not bounded"
+        );
+        // Nothing was ended behind BlueZ's back, and the client is still to be released.
+        assert!(world.listed(CLIENT));
+        assert_eq!(watch.pending.len(), 1);
+
+        world.bluez_hangs.store(false, Ordering::SeqCst);
+        assert_eq!(pass(&mut watch, &world, false).unwrap(), 1);
+        assert!(!world.listed(CLIENT));
     }
 
     #[test]

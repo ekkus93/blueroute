@@ -244,14 +244,42 @@ one adapter's result and says nothing about other adapters.
   into each boot, BlueZ listed no controller, and BlueRoute reported an error with no adapters
   (`CapabilityUnavailable` at start-up, which is the correct response). Wi-Fi on the same machine
   loaded its firmware normally.
-- **Not tried.** A full power drain (power cable and battery removed) and a BIOS Bluetooth
-  toggle; both were left for the maintainer. The cause (controller firmware or hardware) is not
-  established. Both machines also restarted at about the same time on 2026-12-22 for a reason
-  that was not established.
+- **What cleared it.** Unbinding and rebinding the controller's USB port (the one device, not the
+  driver) made BlueZ list a controller again, BlueRoute report Healthy with one adapter, and C
+  hear H's BlueRoute advertisement. A full power drain and a BIOS Bluetooth toggle were not
+  tried. Why the controller got stuck is not established (a stuck controller or a failing card are
+  both possible), so this is a reset, not a repair. Both machines also restarted at about the same
+  time on 2026-12-22 for a reason that was not established.
 
-Consequence: part 5 has software evidence only (the orphan-watch tests and the private-bus
-integration test) and no hardware evidence. Nothing in the rig results above is affected: they
-were taken before the failure.
+### RIG-36, part 5 on the rig (2026-12-23, default mode, one adapter pair)
+
+Five runs of the bridge-removal test in default mode, with the part-5 build on H (the last two
+with a build that also logs what the orphan watch holds, `host_orphans_watch`). Two recovered and
+three did not.
+
+- **Recovered (two runs).** The break was at second 0. The host check rebuilt the bridge about a
+  second later and logged `recorded: 1, replaced: true, rebuilt: true`; `host_orphans_released`
+  reported one client 3 to 4 seconds after the break; a new BNEP interface was bridged into the
+  new bridge and the client's link was established and pinging with no loss about 12 to 15 seconds
+  after the break. No listener rebind was refused. This is the first hardware evidence that
+  treating a restored bridge as replaced and releasing the recorded sessions works in default
+  mode.
+- **Not recovered (three runs, the last of them with the watch logging).** The watch had the
+  client recorded and counted the bridge as replaced, but the release did not finish until about
+  four minutes later, after the client's link had dropped. For all of that time the host check
+  held the host's transition guard, so every control-listener rebind was refused with
+  `InvalidState: a conflicting BlueRoute network transition is already in progress` (20 refusals
+  in one run). This explains the "`InvalidState` about every 12 s" seen in the 2026-12-20
+  default-mode run. The step that did not return is most likely BlueZ's `Disconnect` call on the
+  client's device, which had no time limit; the logs of those runs do not show it directly.
+- **Not explained.** Why the same code was stuck in three runs and not in two. Nothing in the
+  logs separates them: the number of devices the client had connected before the join was 1 in
+  one successful run and 0 in the other. Later runs were also further from the controller reset.
+- **What changed in the code.** The BlueZ disconnect during an orphan release is limited to 15
+  seconds; on a timeout the pass ends with an error, the guard is released, and the client stays
+  pending for the next pass (`host_orphans_bluez_disconnect` logs the time taken and the outcome).
+  The build with this limit has not been on the rig, so the hang itself has not been seen to end
+  in a retry.
 
 ## Open
 
@@ -259,19 +287,14 @@ were taken before the failure.
   below is not known.
 - **RIG-36:** a client does not reconnect after H's bridge is removed under it (above); fixed in
   software for a bridge the host rebuilds and, with part 5, for one NetworkManager puts back; the
-  part-5 build has not been on the rig, and H's controller cannot be used until it is reset
-  (see above).
+  part-5 build recovered in two of five default-mode runs (see above); the routes-mode run of
+  the part-5 build has not been done.
 - **Discoverability is not checked:** BlueRoute reports Healthy and hosting while a host's
   advertisement is not heard by anyone, because it trusts the adapter's success. Whether and how
   to notice that (for example, a host that is never found by any joiner) is undecided.
-- **Default-mode listener rebind (open):** after the bridge was removed and restored in default
-  mode, H retired its control listener (`InvalidState`) and every rebind was refused with
-  `InvalidState` about every 12 s to the end of the window. In that mode both the check that
-  retires the listener and the bind read the owned address from NetworkManager's profile, which
-  the host check reads as well; the log gave only the error kind, so the source of the
-  `InvalidState` is not known. The listener's retire and bind-denied lines now include the
-  error's message, so the next default-mode run names the failing check. Not reproduced in
-  software: the namespace tests do not model NetworkManager's profile.
+- **Default-mode listener rebind:** explained by the stuck release above (the host check holds the
+  transition guard, so the rebind is refused); the guard is now released after at most 15 seconds
+  per client. Whether the BlueZ call still hangs on the rig, and why only in some runs, is open.
 - Whether H's 15-second repair events stop after the fix on the running rig (the diagnostic
   window after the fixed build started was five seconds).
 
