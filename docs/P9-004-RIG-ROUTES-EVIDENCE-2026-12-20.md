@@ -290,6 +290,14 @@ three did not.
   first try, the client was released and bridged again about 57 s after the break with 0% loss.
   So the hang is intermittent: once in two runs on this build, and three stuck passes in five
   runs before the bound.
+- **Part 5 in routes mode (one run, 2026-12-23, bounded build).** The host recorded the client
+  while it was bridged, saw its bridge as replaced and rebuilt at the break, and released the
+  orphaned session two seconds later: BlueZ's disconnect succeeded in about 2.2 s, then the kernel
+  session ended. The client was bridged again about 55 s after the break, with 0% loss on a
+  10-packet ping (`recovered by itself`). This is the first routes-mode run of the part-5 code; the
+  2026-12-20 routes-mode run, before it, did not recover. One run, one adapter pair, and the
+  control listener's retire line at the break says the listener lost its durable ownership, the
+  same line that appears at the end of the run, so I did not investigate it further.
 
 ## Open
 
@@ -299,7 +307,7 @@ three did not.
   software for a bridge the host rebuilds and, with part 5, for one NetworkManager puts back; the
   part-5 build recovered in two of five default-mode runs and, with the 15 s bound, in both runs
   since (one hung disconnect was cut off and retried; see above); the routes-mode run of the part-5
-  build has not been done.
+  build recovered once (above); more runs are not done.
 - **Discoverability is not checked:** BlueRoute reports Healthy and hosting while a host's
   advertisement is not heard by anyone, because it trusts the adapter's success. Whether and how
   to notice that (for example, a host that is never found by any joiner) is undecided.
