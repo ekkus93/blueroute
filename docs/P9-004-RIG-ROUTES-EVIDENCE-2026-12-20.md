@@ -286,6 +286,10 @@ three did not.
   (`recovered by itself`). So the hang ended in a retry, as designed. One run only: the earlier
   runs failed three times in five, so more runs are needed before saying how often BlueZ hangs
   or whether the bound always recovers. Why BlueZ's first call hung is not known.
+  A second run on the bounded build did not hang: the disconnect succeeded in about 2.5 s on the
+  first try, the client was released and bridged again about 57 s after the break with 0% loss.
+  So the hang is intermittent: once in two runs on this build, and three stuck passes in five
+  runs before the bound.
 
 ## Open
 
@@ -293,8 +297,8 @@ three did not.
   below is not known.
 - **RIG-36:** a client does not reconnect after H's bridge is removed under it (above); fixed in
   software for a bridge the host rebuilds and, with part 5, for one NetworkManager puts back; the
-  part-5 build recovered in two of five default-mode runs and, with the 15 s bound, in the one run
-  since (a hung disconnect was cut off and retried; see above); the routes-mode run of the part-5
+  part-5 build recovered in two of five default-mode runs and, with the 15 s bound, in both runs
+  since (one hung disconnect was cut off and retried; see above); the routes-mode run of the part-5
   build has not been done.
 - **Discoverability is not checked:** BlueRoute reports Healthy and hosting while a host's
   advertisement is not heard by anyone, because it trusts the adapter's success. Whether and how
