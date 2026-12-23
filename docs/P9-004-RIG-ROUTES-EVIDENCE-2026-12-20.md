@@ -278,8 +278,14 @@ three did not.
 - **What changed in the code.** The BlueZ disconnect during an orphan release is limited to 15
   seconds; on a timeout the pass ends with an error, the guard is released, and the client stays
   pending for the next pass (`host_orphans_bluez_disconnect` logs the time taken and the outcome).
-  The build with this limit has not been on the rig, so the hang itself has not been seen to end
-  in a retry.
+- **The bounded build on the rig (one run, 2026-12-23).** The first BlueZ disconnect of the
+  orphaned client did not return and was cut off at the 15 s limit (`host_orphans_bluez_disconnect`,
+  `elapsed_ms` 15000, `failed`); the pass ended with an error, the host's transition guard was
+  freed, and the client stayed pending. The next pass retried: the disconnect succeeded in about
+  2 s, the client was released, and it was bridged again about 40 s after the break with 0% loss
+  (`recovered by itself`). So the hang ended in a retry, as designed. One run only: the earlier
+  runs failed three times in five, so more runs are needed before saying how often BlueZ hangs
+  or whether the bound always recovers. Why BlueZ's first call hung is not known.
 
 ## Open
 
@@ -287,8 +293,9 @@ three did not.
   below is not known.
 - **RIG-36:** a client does not reconnect after H's bridge is removed under it (above); fixed in
   software for a bridge the host rebuilds and, with part 5, for one NetworkManager puts back; the
-  part-5 build recovered in two of five default-mode runs (see above); the routes-mode run of
-  the part-5 build has not been done.
+  part-5 build recovered in two of five default-mode runs and, with the 15 s bound, in the one run
+  since (a hung disconnect was cut off and retried; see above); the routes-mode run of the part-5
+  build has not been done.
 - **Discoverability is not checked:** BlueRoute reports Healthy and hosting while a host's
   advertisement is not heard by anyone, because it trusts the adapter's success. Whether and how
   to notice that (for example, a host that is never found by any joiner) is undecided.
