@@ -259,16 +259,19 @@ listener in H's namespace across M, and when H withdraws M's router approval the
 forwarding go within a few ticks. Carriers are bridges and veth pairs: no Bluetooth, no
 NetworkManager, no daemon process.
 
-**Finding (open question for the maintainer):** the test only passes when C also approves H
-directly. With C approving only its hub M, C never treats M as a router: the router flag reaches C
-as H's vouch for M, but a voucher admitted only through the member itself never counts (the rule
-that stops a member making itself a router with a second key), and H is admitted at C only through
-M. So C has no route to H's segment, although H and M both route correctly. Answer 4 says router
-approval is "carried network-wide like a vouch"; for a client of a member hub it is not, unless the
-client has its own trust path to the approving host. A joined client enrols the host it joined,
-which for C is M, not H. Choices: the client also enrols the network's creator when it joins;
-the router flag travels in a record the client's hub is trusted to relay; or clients of a member
-hub do not route and rely on M. Not decided, and nothing is changed in the rules.
+**Finding, decided 2026-12-23:** the test only passes when C also approves H directly. With C
+approving only its hub M, C never treats M as a router: the router flag reaches C as H's vouch for
+M, but a voucher admitted only through the member itself never counts (the rule that stops a
+member making itself a router with a second key), and H is admitted at C only through M. So C has
+no route to H's segment, although H and M both route correctly. A joined client enrols only the
+host it joined, which for C is M.
+
+**Decision (maintainer, 2026-12-23):** a client of a member hub that should route beyond its hub
+enrols the approving host's key itself, the same independent confirmation it gave its own host
+(`peer enroll`). Nothing is added to the join, no key becomes trusted without that confirmation, and
+the vouch rules do not change. The code has no notion of a network creator, and a join that carried
+one would trust a key the client did not confirm, so that was rejected. Until a client has enrolled
+the approving host, it relies on its hub and reaches only that hub's segment.
 
 ## Out of scope
 

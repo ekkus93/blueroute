@@ -279,6 +279,8 @@ fn a_client_of_a_member_hub_reaches_the_host_across_the_hub_until_the_router_app
             revoked: BTreeSet::new(),
             radio: None,
         });
+        // C enrolled H's key itself, as well as its hub's: without that, H's vouch for M reaches C
+        // only through M, which never makes M a router at C (SPEC, router approval).
         c.sign(&LocalTopology {
             network,
             node: c.id(),
