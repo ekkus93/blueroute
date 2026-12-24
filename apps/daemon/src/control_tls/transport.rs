@@ -333,12 +333,23 @@ impl ControlTlsStream {
         if Instant::now() >= deadline {
             return Err(expired());
         }
-        self.socket.shutdown(Shutdown::Write)?;
+        peer_already_gone_is_fine(self.socket.shutdown(Shutdown::Write))?;
         self.socket.set_write_timeout(original_timeout)?;
         if Instant::now() >= deadline {
             return Err(expired());
         }
         Ok(())
+    }
+}
+
+/// The close-notify was flushed before the write side is shut. If the peer has closed the
+/// connection by then (the usual answer to a Goodbye it just read), the kernel reports
+/// `NotConnected` for the shutdown: nothing is left to shut and the notification was delivered,
+/// so that is success. Any other error still fails the close.
+fn peer_already_gone_is_fine(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::NotConnected => Ok(()),
+        other => other,
     }
 }
 
@@ -748,5 +759,22 @@ mod tests {
         );
         let _ = stream.write_all(b"x");
         assert!(server_thread.join().unwrap().is_err());
+    }
+
+    /// A peer that already closed after reading a Goodbye makes the final shutdown report
+    /// `NotConnected`; that is a delivered close, not a failure. Real errors still are.
+    #[test]
+    fn a_peer_that_already_closed_does_not_fail_the_close_notify() {
+        use io::ErrorKind::{BrokenPipe, ConnectionReset, NotConnected, TimedOut};
+        assert!(peer_already_gone_is_fine(Ok(())).is_ok());
+        assert!(peer_already_gone_is_fine(Err(io::Error::from(NotConnected))).is_ok());
+        for kind in [BrokenPipe, ConnectionReset, TimedOut] {
+            assert_eq!(
+                peer_already_gone_is_fine(Err(io::Error::from(kind)))
+                    .unwrap_err()
+                    .kind(),
+                kind
+            );
+        }
     }
 }
