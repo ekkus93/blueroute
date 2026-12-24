@@ -40,7 +40,7 @@ use zbus::{Connection, interface};
 
 const CHILD: &str = "BLUEROUTE_ADVERTISEMENT_LIFECYCLE_CHILD";
 const CHILD_BOUND: Duration = Duration::from_secs(120);
-const SCENARIOS: usize = 8;
+const SCENARIOS: usize = 9;
 const ADAPTER: &str = "/org/bluez/hci0";
 const SECOND_ADAPTER: &str = "/org/bluez/hci1";
 const NETWORK: [u8; 16] = [0x5a; 16];
@@ -64,6 +64,8 @@ struct Script {
     discovery_calls: Vec<&'static str>,
     /// Adapters removed from BlueZ: not listed, and their objects answer `UnknownObject`.
     removed: Vec<&'static str>,
+    /// `ActiveInstances` cannot be read (an older BlueZ without the property).
+    instances_unreadable: bool,
 }
 
 #[derive(Clone, Default)]
@@ -122,6 +124,16 @@ struct AdvertisingManager(Shared, &'static str);
 
 #[interface(name = "org.bluez.LEAdvertisingManager1")]
 impl AdvertisingManager {
+    /// BlueZ's count of registered advertising instances.
+    #[zbus(property)]
+    fn active_instances(&self) -> zbus::fdo::Result<u8> {
+        let script = self.0.lock();
+        if script.instances_unreadable {
+            return Err(zbus::fdo::Error::Failed("not supported".to_owned()));
+        }
+        Ok(u8::from(script.registered.is_some()))
+    }
+
     fn register_advertisement(
         &self,
         path: OwnedObjectPath,
@@ -544,5 +556,39 @@ fn scenario_an_advertisement_on_a_removed_adapter_stops_locally_and_moves() {
             .expect("the local object is gone, so hci1 can register it");
         assert_eq!(moved.adapter(), &second);
         assert!(script.lock().registered.is_some());
+    });
+}
+
+/// B: the host can ask BlueZ whether any advertising instance is active. Registered: yes. After
+/// BlueZ loses it: no. A BlueZ that cannot answer gives `None`, never a failure.
+#[test]
+#[ignore = "run by advertisement_lifecycle_scenarios_over_a_private_bus"]
+fn scenario_active_instances_follow_the_registration_and_an_unreadable_count_is_unknown() {
+    if !in_child() {
+        return;
+    }
+    async_io::block_on(async {
+        let script = Shared::default();
+        let _bluez = stand_in_bluez(&script).await;
+        let backend = BluezBackend::connect_system().await.unwrap();
+        assert_eq!(
+            backend.advertising_instances_active(&adapter()).await,
+            Some(false)
+        );
+        backend
+            .start_network_advertisement(adapter(), network())
+            .await
+            .unwrap();
+        assert_eq!(
+            backend.advertising_instances_active(&adapter()).await,
+            Some(true)
+        );
+        script.lock().registered = None; // BlueZ lost it
+        assert_eq!(
+            backend.advertising_instances_active(&adapter()).await,
+            Some(false)
+        );
+        script.lock().instances_unreadable = true;
+        assert_eq!(backend.advertising_instances_active(&adapter()).await, None);
     });
 }

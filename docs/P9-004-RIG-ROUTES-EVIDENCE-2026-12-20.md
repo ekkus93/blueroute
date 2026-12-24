@@ -375,9 +375,17 @@ three did not.
   part-5 build recovered in two of five default-mode runs and, with the 15 s bound, in both runs
   since (one hung disconnect was cut off and retried; see above); the routes-mode run of the part-5
   build recovered once (above); more runs are not done.
-- **Discoverability is not checked:** BlueRoute reports Healthy and hosting while a host's
-  advertisement is not heard by anyone, because it trusts the adapter's success. Whether and how
-  to notice that (for example, a host that is never found by any joiner) is undecided.
+- **Discoverability is only partly checked (2026-12-24):** BlueRoute still reports Healthy and
+  hosting while a host's advertisement is not heard by anyone, when the adapter accepted it but
+  the controller transmits nothing, because a host cannot hear its own advertisement (one adapter,
+  and its receive side worked in the fault, so a scan by the host would not have caught it either).
+  Two limited measures were chosen: the running host now reads BlueZ's `ActiveInstances` count
+  and registers the advertisement again when it is 0 (it counts other programs' advertisements
+  too, so it proves BlueZ lost everything, not that ours is registered, and an unreadable count is
+  trusted), and a join that finds no advertisement now says the host's controller may not be
+  transmitting although it reports Healthy. Seeing the advertisement from another computer, for
+  example a connected member reporting it, was not built; it would need a protocol change and
+  helps only hosts that already have a member.
 - **Default-mode listener rebind:** explained by the stuck release above (the host check holds the
   transition guard, so the rebind is refused); the guard is now released after at most 15 seconds
   per client. Whether the BlueZ call still hangs on the rig, and why only in some runs, is open.

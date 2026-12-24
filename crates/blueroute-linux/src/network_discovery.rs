@@ -138,6 +138,17 @@ impl BluezBackend {
         Ok(NetworkAdvertisement { adapter, network })
     }
 
+    /// Whether BlueZ reports any active advertising instance on `adapter` (the `ActiveInstances`
+    /// count of its advertising manager). `None` when BlueZ does not answer, so a host never
+    /// fails on a property an older BlueZ lacks. The count includes other programs'
+    /// advertisements, so `Some(false)` proves BlueZ has lost every instance, ours included;
+    /// `Some(true)` does not prove ours is registered, and neither says the controller transmits.
+    pub async fn advertising_instances_active(&self, adapter: &AdapterHandle) -> Option<bool> {
+        let manager = advertising_manager_proxy(self, adapter).await.ok()?;
+        let count: u8 = manager.get_property("ActiveInstances").await.ok()?;
+        Some(count > 0)
+    }
+
     /// Stops a previously registered BlueRoute network advertisement.
     pub async fn stop_network_advertisement(
         &self,

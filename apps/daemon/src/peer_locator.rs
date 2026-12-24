@@ -27,7 +27,9 @@ pub fn select_single_peer(mut peers: Vec<PeerHandle>) -> Result<PeerHandle, Core
         0 => Err(CoreError::new(
             ErrorKind::PanFailure,
             "no nearby device is advertising that BlueRoute network; check that the host is \
-             hosting it and in range, then try again",
+             hosting it and in range, then try again. If it is, its Bluetooth controller may \
+             not be transmitting the advertisement even though the host reports Healthy: \
+             BlueRoute cannot check that from the host",
         )),
         1 => Ok(peers.remove(0)),
         _ => Err(CoreError::new(
@@ -179,6 +181,8 @@ mod tests {
     fn none_is_retryable_and_several_are_refused() {
         let none = select_single_peer(Vec::new()).unwrap_err();
         assert_eq!(none.kind(), ErrorKind::PanFailure);
+        // B/C: the text names the silent-controller case a joiner cannot otherwise tell apart.
+        assert!(none.message().contains("may not be transmitting"));
         assert!(none.kind().is_retryable_transport_failure());
         let several = select_single_peer(vec![
             peer("/org/bluez/hci0/dev_AA_00_00_00_00_01"),

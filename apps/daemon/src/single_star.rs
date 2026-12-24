@@ -375,6 +375,11 @@ trait HostBluetooth: Sync {
         adapter: AdapterHandle,
         network: NetworkId,
     ) -> NetworkOperationFuture<'_, Self::Advertisement>;
+    /// Whether BlueZ has any active advertising instance on `adapter`; `None` when it cannot say.
+    fn advertising_instances_active<'a>(
+        &'a self,
+        adapter: &'a AdapterHandle,
+    ) -> NetworkOperationFuture<'a, Option<bool>>;
 }
 
 impl HostBluetooth for BluezBackend {
@@ -421,6 +426,13 @@ impl HostBluetooth for BluezBackend {
     ) -> NetworkOperationFuture<'_, NetworkAdvertisement> {
         Box::pin(self.start_network_advertisement(adapter, network))
     }
+
+    fn advertising_instances_active<'a>(
+        &'a self,
+        adapter: &'a AdapterHandle,
+    ) -> NetworkOperationFuture<'a, Option<bool>> {
+        Box::pin(async move { Ok(BluezBackend::advertising_instances_active(self, adapter).await) })
+    }
 }
 
 /// What the running host has registered with BlueZ.
@@ -461,7 +473,24 @@ async fn reassert_bluetooth<B: HostBluetooth>(
         }
     };
     if !owner_changed && !adapter_replaced && state.advertised {
-        return (state, Ok(false));
+        // BlueZ can lose the advertisement while keeping the NAP listed. When it reports no
+        // active advertising instance at all, ours is gone: register it again. When it cannot
+        // say, trust what was registered; this never proves that anyone hears it.
+        if !matches!(
+            bluez.advertising_instances_active(&state.adapter).await,
+            Ok(Some(false))
+        ) {
+            return (state, Ok(false));
+        }
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                "component": "daemon_runtime",
+                "event": "host_advertisement_not_active",
+                "outcome": "registering_again",
+            })
+        );
+        state.advertised = false;
     }
     // The old advertisement object may still be exported on our connection; BlueZ no longer knows
     // it (DoesNotExist is tolerated), so remove it before adding again.
@@ -4488,6 +4517,8 @@ mod tests {
             fail_stop: bool,
             /// Reading hci0's services fails with this kind (MissingAdapter: hci0 is gone).
             hci0_listing_error: Option<ErrorKind>,
+            /// What BlueZ says about active advertising instances (`None`: it cannot say).
+            instances_active: Option<bool>,
             /// The adapter `select_adapter` picks (hci0 if unset).
             selected: Option<&'static str>,
             /// The adapters the NAP and the advertisement were registered on, in order.
@@ -4580,6 +4611,13 @@ mod tests {
                     Ok(state.registrations)
                 })
             }
+
+            fn advertising_instances_active<'a>(
+                &'a self,
+                _adapter: &'a AdapterHandle,
+            ) -> NetworkOperationFuture<'a, Option<bool>> {
+                Box::pin(async move { Ok(self.0.lock().unwrap().instances_active) })
+            }
         }
 
         fn healthy() -> BluetoothHosting<u32> {
@@ -4638,6 +4676,42 @@ mod tests {
             // Fully repaired: nothing more to do.
             let (_, last) = pass(&bluez, &hosting, false);
             assert!(!last.unwrap());
+        }
+
+        /// B: BlueZ keeps the NAP listed but reports no active advertising instance. The host
+        /// registers the advertisement again; it does not call that a healthy host.
+        #[test]
+        fn an_advertisement_bluez_no_longer_has_active_is_registered_again() {
+            let bluez = FakeBluez::default();
+            {
+                let mut state = bluez.0.lock().unwrap();
+                state.nap_listed = true;
+                state.advertised = Some(0);
+                state.instances_active = Some(false);
+            }
+            let (hosting, repaired) = pass(&bluez, &healthy(), false);
+            assert!(repaired.unwrap(), "repair reported");
+            assert!(hosting.advertised);
+            let state = bluez.0.lock().unwrap();
+            assert_eq!(state.registrations, 1);
+            assert!(!state.log.contains(&"start nap"), "the NAP is untouched");
+        }
+
+        /// B: an active instance, or BlueZ not saying, leaves a complete host alone.
+        #[test]
+        fn an_active_or_unreadable_instance_count_changes_nothing() {
+            for instances in [Some(true), None] {
+                let bluez = FakeBluez::default();
+                {
+                    let mut state = bluez.0.lock().unwrap();
+                    state.nap_listed = true;
+                    state.instances_active = instances;
+                }
+                let (hosting, result) = pass(&bluez, &healthy(), false);
+                assert!(!result.unwrap(), "{instances:?}");
+                assert!(hosting.advertised);
+                assert_eq!(bluez.0.lock().unwrap().registrations, 0, "{instances:?}");
+            }
         }
 
         /// C-01-03 (ADV-02): a real cleanup failure is not completed cleanup. The pass fails,
