@@ -330,7 +330,14 @@ three did not.
   moved to a new MACVLAN), and retired the deaf listener so the control worker could bind a new one,
   which is the designed retire-and-rebind (T7d); the script's `listener=1` seven seconds later is
   the new one. Only the message was wrong, and it now says the endpoint moved. Read from the code
-  and the journals; the new message has not been seen on the rig.
+  and the journals. **Seen on the rig, 2026-12-24** (build `0ed3c6f` on both machines, C2 as the
+  client, routes mode, one run): at the break the host logged "active NAP listener's control
+  endpoint is no longer the one this network owns", then rebound, and the later "lost durable
+  network ownership" line appeared only when the network was left at the end of the run. BlueZ's
+  disconnect took 2.23 s, the host released the one client and repaired itself, and the client was
+  bridged again with 0% loss (`recovered by itself`). The same build in default mode, one run: the
+  host's BlueZ disconnect took 2.26 s and the client recovered by itself; the API reported 1.14 on
+  both machines. One run each, one adapter pair.
 
 - **Part 5 with a different client machine (one run, 2026-12-23, default mode, bounded build).**
   Client C2 is a second machine: Ubuntu 22.04, kernel 6.8, BlueZ 5.64 and its own Bluetooth
