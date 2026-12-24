@@ -233,9 +233,33 @@ async fn take_name(connection: &Connection) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The first take of a scenario follows the previous scenario, whose daemon connection was only
+/// dropped: the broker frees its name when it handles the closed socket, which can be a moment
+/// after the next test starts (the `BUS` lock orders the tests, not the broker). A request for the
+/// name in that moment is answered `NameTaken`. Retry until the name is free, bounded; any other
+/// failure, or a name still held at the bound, is reported.
+async fn take_name_once_the_last_owner_is_gone(
+    connection: &Connection,
+) -> Result<(), Box<dyn Error>> {
+    let by = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match take_name(connection).await {
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<zbus::Error>(),
+                    Some(zbus::Error::NameTaken)
+                ) && std::time::Instant::now() < by =>
+            {
+                Timer::after(Duration::from_millis(5)).await;
+            }
+            other => return other,
+        }
+    }
+}
+
 async fn rig() -> Result<Rig, Box<dyn Error>> {
     let a = Connection::session().await?;
-    take_name(&a).await?;
+    take_name_once_the_last_owner_is_gone(&a).await?;
     let b = Connection::session().await?;
     let client_connection = Connection::session().await?;
     client_connection
@@ -750,5 +774,42 @@ fn lc_owner_a_queued_loss_wins_over_a_failed_check() -> Result<(), Box<dyn Error
             }
         })
         .await
+    })
+}
+
+/// The first take of a scenario waits out a name the previous scenario's connection still holds
+/// for a moment: a plain take is refused `NameTaken` while it is held, and the retrying take
+/// succeeds once the holder lets go (150 ms later here).
+#[test]
+#[ignore = "needs a private bus: run with dbus-run-session"]
+fn the_first_take_waits_for_the_previous_owner_to_go() -> Result<(), Box<dyn Error>> {
+    let _bus = BUS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    future::block_on(async {
+        let previous = Connection::session().await?;
+        take_name(&previous).await?;
+        let next = Connection::session().await?;
+        let refused = take_name(&next).await.expect_err("the name is held");
+        assert!(
+            matches!(
+                refused.downcast_ref::<zbus::Error>(),
+                Some(zbus::Error::NameTaken)
+            ),
+            "{refused:?}"
+        );
+        let started = std::time::Instant::now();
+        let freeing = async {
+            Timer::after(Duration::from_millis(150)).await;
+            previous.release_name(DBUS_SERVICE_NAME).await?;
+            Ok::<(), Box<dyn Error>>(())
+        };
+        let (freed, taken) =
+            future::zip(freeing, take_name_once_the_last_owner_is_gone(&next)).await;
+        freed?;
+        taken?;
+        assert!(started.elapsed() >= Duration::from_millis(150));
+        next.release_name(DBUS_SERVICE_NAME).await?;
+        Ok(())
     })
 }

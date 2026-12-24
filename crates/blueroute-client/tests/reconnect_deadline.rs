@@ -183,6 +183,38 @@ async fn take_name(connection: &Connection) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The first take of a scenario follows the previous scenario, whose daemon connection was only
+/// dropped: the broker frees its name when it handles the closed socket, which can be a moment
+/// after the next test starts (the `BUS` lock orders the tests, not the broker). A request for the
+/// name in that moment is answered `NameTaken`. Retry until the name is free, bounded; any other
+/// failure, or a name still held at the bound, is reported.
+async fn take_name_once_the_last_owner_is_gone(
+    connection: &Connection,
+) -> Result<(), Box<dyn Error>> {
+    let by = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match take_name(connection).await {
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<zbus::Error>(),
+                    Some(zbus::Error::NameTaken)
+                ) && std::time::Instant::now() < by =>
+            {
+                Timer::after(Duration::from_millis(5)).await;
+            }
+            other => return other,
+        }
+    }
+}
+
+/// A scenario's first daemon: like [`daemon`], but waits for the previous scenario's connection
+/// to go (see [`take_name_once_the_last_owner_is_gone`]).
+async fn first_daemon(reply: ApiVersion) -> Result<(Connection, Arc<Script>), Box<dyn Error>> {
+    let connection = Connection::session().await?;
+    take_name_once_the_last_owner_is_gone(&connection).await?;
+    Ok((connection, Script::new(reply)))
+}
+
 /// A connection owning the daemon's name, with its script.
 async fn daemon(reply: ApiVersion) -> Result<(Connection, Arc<Script>), Box<dyn Error>> {
     let connection = Connection::session().await?;
@@ -201,7 +233,7 @@ where
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
-        let (a, script) = daemon(INITIAL).await?;
+        let (a, script) = first_daemon(INITIAL).await?;
         future::or(
             async {
                 serve(a.clone(), script.clone()).await?;
@@ -649,7 +681,7 @@ fn rc_a_command_whose_reply_was_lost_is_never_replayed() -> Result<(), Box<dyn E
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
-        let (a, a_script) = daemon(INITIAL).await?;
+        let (a, a_script) = first_daemon(INITIAL).await?;
         a_script.swallow_requests.store(true, Ordering::SeqCst);
         let a_served = a.clone();
         let a_daemon = a_script.clone();
@@ -1086,6 +1118,43 @@ fn rcd_a_timely_resumption_with_a_ready_owner_reply_negotiates_once() -> Result<
         );
         assert_eq!(after.daemon_versions, before.daemon_versions + 1);
         assert_eq!(script.request_calls(), 0);
+        Ok(())
+    })
+}
+
+/// The first take of a scenario waits out a name the previous scenario's connection still holds
+/// for a moment: a plain take is refused `NameTaken` while it is held, and the retrying take
+/// succeeds once the holder lets go (150 ms later here).
+#[test]
+#[ignore = "needs a private bus: run with dbus-run-session"]
+fn the_first_take_waits_for_the_previous_owner_to_go() -> Result<(), Box<dyn Error>> {
+    let _bus = BUS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    future::block_on(async {
+        let previous = Connection::session().await?;
+        take_name(&previous).await?;
+        let next = Connection::session().await?;
+        let refused = take_name(&next).await.expect_err("the name is held");
+        assert!(
+            matches!(
+                refused.downcast_ref::<zbus::Error>(),
+                Some(zbus::Error::NameTaken)
+            ),
+            "{refused:?}"
+        );
+        let started = std::time::Instant::now();
+        let freeing = async {
+            Timer::after(Duration::from_millis(150)).await;
+            previous.release_name(DBUS_SERVICE_NAME).await?;
+            Ok::<(), Box<dyn Error>>(())
+        };
+        let (freed, taken) =
+            future::zip(freeing, take_name_once_the_last_owner_is_gone(&next)).await;
+        freed?;
+        taken?;
+        assert!(started.elapsed() >= Duration::from_millis(150));
+        next.release_name(DBUS_SERVICE_NAME).await?;
         Ok(())
     })
 }
