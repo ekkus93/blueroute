@@ -1054,6 +1054,99 @@ mod tests {
         assert!(forwarding.is_empty());
     }
 
+    /// A client of a member hub that enrolled only its hub holds the host's router approval for
+    /// the hub as a vouch it cannot count, so it sees no router; once it has enrolled the
+    /// approving host too, it sees the hub as one (SPEC, router approval).
+    #[test]
+    fn a_client_that_enrolled_only_its_hub_sees_no_router_until_it_enrols_the_host() {
+        let (host, router, client) = (Node::new(1), Node::new(2), Node::new(3));
+        let bootstrap = prefix();
+        let router_segment = IpPrefix {
+            address: IpAddr::V4(Ipv4Addr::new(10, 44, 2, 0)),
+            ..prefix()
+        };
+        let now = 1_000;
+        let host_state = LocalTopology {
+            network: network(),
+            node: host.id(),
+            capabilities: caps(true),
+            hosted: Some(bootstrap),
+            uplink: None,
+            peers: [(router.id(), router.key())].into(),
+            approved: [(router.id(), router.key())].into(),
+            routers: [router.id()].into(),
+            revoked: BTreeSet::new(),
+            radio: None,
+        };
+        let router_state = LocalTopology {
+            network: network(),
+            node: router.id(),
+            capabilities: NodeCapabilities {
+                routing: Some(Sourced::new(true, CapabilitySource::Configured)),
+                ..caps(true)
+            },
+            hosted: Some(router_segment),
+            uplink: Some(host.id()),
+            peers: [(host.id(), host.key()), (client.id(), client.key())].into(),
+            approved: [(host.id(), host.key()), (client.id(), client.key())].into(),
+            routers: BTreeSet::new(),
+            revoked: BTreeSet::new(),
+            radio: None,
+        };
+        let host_signer = ControlRecordSigner::new(&host.identity).unwrap();
+        let router_signer = ControlRecordSigner::new(&router.identity).unwrap();
+        host.exchange
+            .refresh(&host_state, &host_signer, now)
+            .unwrap();
+        router
+            .exchange
+            .refresh(&router_state, &router_signer, now)
+            .unwrap();
+        let enrol = |also_host: bool| {
+            let mut approved: BTreeMap<NodeId, SpkiSha256> = [(router.id(), router.key())].into();
+            if also_host {
+                approved.insert(host.id(), host.key());
+            }
+            let signer = ControlRecordSigner::new(&client.identity).unwrap();
+            client
+                .exchange
+                .refresh(
+                    &LocalTopology {
+                        network: network(),
+                        node: client.id(),
+                        capabilities: caps(false),
+                        hosted: None,
+                        uplink: Some(router.id()),
+                        peers: [(router.id(), router.key())].into(),
+                        approved,
+                        routers: BTreeSet::new(),
+                        revoked: BTreeSet::new(),
+                        radio: None,
+                    },
+                    &signer,
+                    now + 1,
+                )
+                .unwrap();
+        };
+        enrol(false);
+        client.offer(&router, now + 2);
+        host.offer(&router, now + 2);
+        router.offer(&client, now + 3);
+        let only_hub = client.exchange.proposed(now + 4).unwrap();
+        assert!(
+            only_hub.routers.is_empty(),
+            "the hub is not a router at this client"
+        );
+        enrol(true);
+        router.offer(&client, now + 5);
+        let both = client.exchange.proposed(now + 6).unwrap();
+        assert_eq!(
+            both.routers,
+            vec![router.id()],
+            "enrolling the host makes the hub one"
+        );
+    }
+
     /// P9-004 T6d3b: the actuator's view. The records show the host with both clients attached
     /// (the active star), each client's uplink, and a proposal over the same members.
     #[test]
