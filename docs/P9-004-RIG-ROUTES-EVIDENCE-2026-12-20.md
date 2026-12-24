@@ -299,6 +299,17 @@ three did not.
   control listener's retire line at the break says the listener lost its durable ownership, the
   same line that appears at the end of the run, so I did not investigate it further.
 
+- **Part 5 with a different client machine (one run, 2026-12-23, default mode, bounded build).**
+  Client C2 is a second machine: Ubuntu 22.04, kernel 6.8, BlueZ 5.64 and its own Bluetooth
+  adapter, running a release build of the same commit made in an Ubuntu 22.04 container (the host's
+  build needs a newer glibc). H's side is unchanged. At the break the host saw its bridge as
+  replaced, BlueZ's disconnect succeeded in about 2.5 s, the orphaned session was released, and the
+  client was bridged again within about 10 s with 0% loss (`recovered by itself`). This is the
+  first part-5 result on a second client adapter. It is one run, and says nothing about other
+  adapters. A setup lesson: C2 and H must be paired while H's network is running, or C2's record
+  of H has no network service and the join is refused with "pair the two computers again while the
+  host has its network running".
+
 ## Open
 
 - **Throughput and latency under load in routes mode (open):** the cause of the differences
