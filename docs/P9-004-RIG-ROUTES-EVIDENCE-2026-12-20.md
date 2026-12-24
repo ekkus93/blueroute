@@ -339,6 +339,16 @@ three did not.
   host's BlueZ disconnect took 2.26 s and the client recovered by itself; the API reported 1.14 on
   both machines. One run each, one adapter pair.
 
+- **Part 5, a batch of six on the current build (2026-12-24).** Build `0ed3c6f` on both machines,
+  C2 as the client. One wrapper ran three rounds of default then routes mode back to back and saved
+  each run's journal. All six recovered by themselves, and the client's 10-ping check afterwards
+  lost nothing in any of them. BlueZ's disconnect succeeded every time and took 2.25 to 2.78 s
+  (default 2.66, 2.25 and 2.41 s; routes 2.70, 2.58 and 2.78 s); none hung to the 15 s bound, and
+  each run released one client. In all three routes runs the host logged "control endpoint is no
+  longer the one this network owns" at the break and "lost durable network ownership" only when the
+  network was left. With the two single runs earlier the same day, that is four of four in each
+  mode on this build. One adapter pair; this says nothing about other adapters.
+
 - **Part 5 with a different client machine (one run, 2026-12-23, default mode, bounded build).**
   Client C2 is a second machine: Ubuntu 22.04, kernel 6.8, BlueZ 5.64 and its own Bluetooth
   adapter, running a release build of the same commit made in an Ubuntu 22.04 container (the host's
