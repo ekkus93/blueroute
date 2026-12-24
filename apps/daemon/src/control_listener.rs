@@ -514,12 +514,9 @@ impl ObservedControlListener {
                     *sessions = owned;
                     Ok(active)
                 }
-                Ok(_) => {
+                Ok((observed_network, _)) => {
                     self.listener.take();
-                    Err(CoreError::new(
-                        ErrorKind::InvalidState,
-                        "active NAP listener lost durable network ownership",
-                    ))
+                    Err(listener_no_longer_current(self.network, observed_network))
                 }
                 Err(error) => {
                     self.listener.take();
@@ -683,6 +680,21 @@ impl ObservedControlListener {
 /// Read local durable NAP ownership on both sides of an independently
 /// guarded backend endpoint observation. Called before raw TCP accept and
 /// after authenticated TLS registration; neither snapshot is a lasting lease.
+/// Why a live NAP listener is retired: the network is no longer this node's (left, replaced or
+/// changed), or it still is and its control endpoint is no longer the one the listener is bound
+/// to, as when the host's bridge was replaced and the address moved to a new device. The second
+/// is the expected retire-and-rebind of a deaf listener, not a loss of ownership.
+fn listener_no_longer_current(expected: NetworkId, observed: Option<NetworkId>) -> CoreError {
+    CoreError::new(
+        ErrorKind::InvalidState,
+        if observed == Some(expected) {
+            "active NAP listener's control endpoint is no longer the one this network owns"
+        } else {
+            "active NAP listener lost durable network ownership"
+        },
+    )
+}
+
 async fn observe_durable_owned_endpoint(
     expected_network: NetworkId,
     membership: &NetworkMembershipStore,
@@ -933,6 +945,19 @@ mod tests {
                 ErrorKind::InvalidState
             );
             assert!(TcpStream::connect(addr).is_err());
+        }
+    }
+
+    /// A listener retired because its endpoint moved says so, instead of claiming the network
+    /// was lost (seen on the rig when a host's bridge was replaced).
+    #[test]
+    fn the_retire_reason_tells_a_moved_endpoint_from_a_lost_network() {
+        let moved = listener_no_longer_current(network(7), Some(network(7)));
+        assert!(moved.message().contains("control endpoint is no longer"));
+        assert!(!moved.message().contains("lost durable network ownership"));
+        for observed in [None, Some(network(9))] {
+            let lost = listener_no_longer_current(network(7), observed);
+            assert!(lost.message().contains("lost durable network ownership"));
         }
     }
 

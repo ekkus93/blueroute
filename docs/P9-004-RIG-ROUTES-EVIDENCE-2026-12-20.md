@@ -323,8 +323,14 @@ three did not.
   session ended. The client was bridged again about 55 s after the break, with 0% loss on a
   10-packet ping (`recovered by itself`). This is the first routes-mode run of the part-5 code; the
   2026-12-20 routes-mode run, before it, did not recover. One run, one adapter pair, and the
-  control listener's retire line at the break says the listener lost its durable ownership, the
-  same line that appears at the end of the run, so I did not investigate it further.
+  control listener's retire line at the break said the listener "lost durable network ownership",
+  the same words as at the end of the run, when the network really is left. At the break the
+  network was not lost: the supervision tick found the network still current but the control
+  endpoint no longer the one the listener was bound to (the bridge was replaced and the address
+  moved to a new MACVLAN), and retired the deaf listener so the control worker could bind a new one,
+  which is the designed retire-and-rebind (T7d); the script's `listener=1` seven seconds later is
+  the new one. Only the message was wrong, and it now says the endpoint moved. Read from the code
+  and the journals; the new message has not been seen on the rig.
 
 - **Part 5 with a different client machine (one run, 2026-12-23, default mode, bounded build).**
   Client C2 is a second machine: Ubuntu 22.04, kernel 6.8, BlueZ 5.64 and its own Bluetooth
