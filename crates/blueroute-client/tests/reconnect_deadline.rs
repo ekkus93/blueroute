@@ -1133,7 +1133,8 @@ fn the_first_take_waits_for_the_previous_owner_to_go() -> Result<(), Box<dyn Err
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
         let previous = Connection::session().await?;
-        take_name(&previous).await?;
+        // This take starts the test, so it follows the previous test's connection too.
+        take_name_once_the_last_owner_is_gone(&previous).await?;
         let next = Connection::session().await?;
         let refused = take_name(&next).await.expect_err("the name is held");
         assert!(

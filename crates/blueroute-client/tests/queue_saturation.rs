@@ -64,11 +64,16 @@ struct Script {
 struct Daemon {
     connection: Connection,
     script: Arc<Script>,
+    /// Set once `serve` is listening. A message that reaches the connection before its
+    /// `MessageStream` exists is never delivered to it, so a caller that starts talking to the
+    /// daemon from another thread must wait for this first.
+    listening: Arc<AtomicBool>,
 }
 
 impl Daemon {
     async fn serve(self) -> Result<(), Box<dyn Error>> {
         let mut calls = MessageStream::from(&self.connection);
+        self.listening.store(true, Ordering::SeqCst);
         while let Some(message) = calls.next().await {
             let message = message?;
             let header = message.header();
@@ -224,6 +229,7 @@ async fn with_daemon(
     let daemon = Daemon {
         connection: rig.a.clone(),
         script: rig.script.clone(),
+        listening: Arc::default(),
     };
     future::or(
         async {
@@ -371,7 +377,8 @@ fn qr_queue_the_first_take_waits_for_the_previous_owner_to_go() -> Result<(), Bo
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     future::block_on(async {
         let previous = Connection::session().await?;
-        take_name(&previous).await?;
+        // This take starts the test, so it follows the previous test's connection too.
+        take_name_once_the_last_owner_is_gone(&previous).await?;
         // A plain take is refused while the previous owner holds the name.
         let next = Connection::session().await?;
         let refused = take_name(&next).await.expect_err("the name is held");
@@ -673,9 +680,11 @@ struct DaemonThread {
 
 impl DaemonThread {
     fn spawn(rig: &Rig) -> Self {
+        let listening = Arc::new(AtomicBool::new(false));
         let daemon = Daemon {
             connection: rig.a.clone(),
             script: rig.script.clone(),
+            listening: listening.clone(),
         };
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
@@ -688,6 +697,16 @@ impl DaemonThread {
                 },
             ))
         });
+        // The thread is only useful once it is listening: the caller's first call to the daemon
+        // would otherwise race the thread's start-up and be lost when the machine is busy.
+        let by = std::time::Instant::now() + Duration::from_secs(5);
+        while !listening.load(Ordering::SeqCst) {
+            assert!(
+                std::time::Instant::now() < by,
+                "the daemon thread never started listening"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
         Self {
             stop,
             thread: Some(thread),
