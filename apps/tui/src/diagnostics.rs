@@ -466,12 +466,17 @@ mod tests {
             unserved: Vec::new(),
             partitions: vec![vec![hub, client]],
             plan_error: None,
+            uncounted_router_hub: Some(hub),
         });
         let text = format_diagnostics(&snapshot);
         assert!(text.contains(&format!("  hubs: {hub}")));
         assert!(text.contains(&format!("  links (client -> hub): {client} -> {hub}")));
         assert!(text.contains("  uplinks: none (no router approved)"));
         assert!(text.contains("  partitions: 1"));
+        assert!(
+            text.contains("peer enroll"),
+            "the note about an uncounted hub is shown"
+        );
     }
 
     #[test]

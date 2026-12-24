@@ -36,7 +36,7 @@ pub struct ApiVersion {
 impl ApiVersion {
     pub const CURRENT: Self = Self {
         major: 1,
-        minor: 13,
+        minor: 14,
     };
 
     pub const fn new(major: u16, minor: u16) -> Self {
@@ -319,6 +319,12 @@ pub struct DiagnosticProposedTopology {
     /// Why no plan could be computed from the records, if so; the lists are then empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_error: Option<String>,
+    /// API 1.14: this node's own hub, when that hub reports an uplink to another hub but this
+    /// node holds no router approval for it. The host's approval reaches a client of a member hub
+    /// only through that hub, which never counts, so it must enrol the approving host's key
+    /// itself to route beyond the hub (SPEC, router approval). Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncounted_router_hub: Option<NodeId>,
 }
 
 impl DiagnosticProposedTopology {
@@ -373,6 +379,13 @@ impl DiagnosticProposedTopology {
         lines.push(format!("partitions: {}", self.partitions.len()));
         for group in self.partitions.iter().take(SHOWN) {
             lines.push(format!("  {}", list(group, ToString::to_string)));
+        }
+        if let Some(hub) = self.uncounted_router_hub {
+            lines.push(format!(
+                "note: this node's hub {hub} reports an uplink to another hub, but this node holds \
+                 no router approval for it. Enrol the approving host's key here (peer enroll) to \
+                 route beyond that hub."
+            ));
         }
         lines
     }
@@ -660,9 +673,11 @@ mod tests {
             unserved: Vec::new(),
             partitions: vec![ids.clone()],
             plan_error: None,
+            uncounted_router_hub: None,
         };
         let json = serde_json::to_string(&proposed).unwrap();
         assert!(!json.contains("plan_error"));
+        assert!(!json.contains("uncounted_router_hub"));
         assert_eq!(
             serde_json::from_str::<DiagnosticProposedTopology>(&json).unwrap(),
             proposed
@@ -671,6 +686,21 @@ mod tests {
         assert!(lines[1].starts_with("records from 20: "));
         assert!(lines[1].ends_with("... 4 more"));
         assert!(lines.contains(&"uplinks: none (no router approved)".to_owned()));
+        assert!(!lines.iter().any(|line| line.starts_with("note:")));
+        // API 1.14: a hub this node cannot count as a router is named in a note, and the field
+        // round-trips; a snapshot from a 1.13 server, without it, decodes as absent.
+        let noted = DiagnosticProposedTopology {
+            uncounted_router_hub: Some(ids[1]),
+            ..proposed.clone()
+        };
+        let json = serde_json::to_string(&noted).unwrap();
+        assert_eq!(
+            serde_json::from_str::<DiagnosticProposedTopology>(&json).unwrap(),
+            noted
+        );
+        let note = noted.summary_lines().pop().unwrap();
+        assert!(note.starts_with(&format!("note: this node's hub {} ", ids[1])));
+        assert!(note.contains("peer enroll"));
         let failed = DiagnosticProposedTopology {
             plan_error: Some("invalid topology inputs".to_owned()),
             hubs: Vec::new(),

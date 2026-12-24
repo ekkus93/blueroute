@@ -675,9 +675,14 @@ mod tests {
             unserved: Vec::new(),
             partitions: vec![vec![hub]],
             plan_error: None,
+            uncounted_router_hub: Some(hub),
         });
         let output = format_diagnostics(&snapshot, false).unwrap();
         assert!(output.contains(&format!("\n  hubs: {hub}\n")));
+        assert!(
+            output.contains("peer enroll"),
+            "the note about an uncounted hub is shown"
+        );
         assert!(output.contains(&format!("  inputs digest: {}", "0f".repeat(32))));
         let json = format_diagnostics(&snapshot, true).unwrap();
         let decoded: DiagnosticSnapshot = serde_json::from_str(&json).unwrap();

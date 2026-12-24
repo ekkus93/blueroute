@@ -664,6 +664,14 @@ impl TopologyExchange {
         };
         let plan =
             build_policy_inputs(&reports).and_then(|inputs| connect_nap_stars(&inputs, &routers));
+        // This node's own hub reports an uplink to another hub but is no router here: the
+        // host's approval for it reaches this node only through that hub, which never counts.
+        let uncounted_router_hub = self.noted_uplink(now_ms).map(|(hub, _)| hub).filter(|hub| {
+            !routers.contains(hub)
+                && reports
+                    .iter()
+                    .any(|report| report.origin == *hub && report.uplink.is_some())
+        });
         let routers: Vec<NodeId> = routers.into_iter().collect();
         Some(match plan {
             Ok(plan) => DiagnosticProposedTopology {
@@ -690,6 +698,7 @@ impl TopologyExchange {
                     .map(|group| group.into_iter().collect())
                     .collect(),
                 plan_error: None,
+                uncounted_router_hub,
             },
             Err(error) => DiagnosticProposedTopology {
                 inputs_digest,
@@ -701,6 +710,7 @@ impl TopologyExchange {
                 unserved: Vec::new(),
                 partitions: Vec::new(),
                 plan_error: Some(error.message().to_owned()),
+                uncounted_router_hub,
             },
         })
     }
@@ -1128,6 +1138,7 @@ mod tests {
                 )
                 .unwrap();
         };
+        client.exchange.note_uplink(router.id(), router.key(), now);
         enrol(false);
         client.offer(&router, now + 2);
         host.offer(&router, now + 2);
@@ -1137,6 +1148,11 @@ mod tests {
             only_hub.routers.is_empty(),
             "the hub is not a router at this client"
         );
+        assert_eq!(
+            only_hub.uncounted_router_hub,
+            Some(router.id()),
+            "the client is told its hub is not counted as a router"
+        );
         enrol(true);
         router.offer(&client, now + 5);
         let both = client.exchange.proposed(now + 6).unwrap();
@@ -1144,6 +1160,10 @@ mod tests {
             both.routers,
             vec![router.id()],
             "enrolling the host makes the hub one"
+        );
+        assert_eq!(
+            both.uncounted_router_hub, None,
+            "and the notice goes once the host is enrolled"
         );
     }
 

@@ -9,7 +9,7 @@ The v1 local service uses:
 - service: `org.blueroute.Service1`
 - object: `/org/blueroute/Service1`
 - interface: `org.blueroute.Service1`
-- current semantic API version: `1.13`
+- current semantic API version: `1.14`
 
 Major versions are incompatible. Minor versions are additive. A client may use a server with the same major version when the client's minor version is less than or equal to the server's minor version. P5-005 is responsible for enforcing this negotiation before normal commands are sent.
 
@@ -99,6 +99,14 @@ together with the member. It also adds `routers` to `proposed_topology`: the rep
 this node holds a router approval for. A member never becomes a router only through a voucher
 it admitted itself. An older client ignores the field. A 1.12 server rejects a 1.13 client at
 version negotiation.
+
+API 1.14 adds `uncounted_router_hub` to `proposed_topology`: this node's own hub, when that hub
+reports an uplink to another hub but this node holds no router approval for it. The host's
+approval for a member hub reaches a client of that hub only through the hub, which never counts
+as a router, so the client must enrol the approving host's key itself to route beyond the hub.
+The field is absent otherwise and in builds without topology records. The CLI and TUI diagnostics
+print a note when it is set; it is information only and changes nothing. An older client ignores
+the field. A 1.13 server rejects a 1.14 client at version negotiation.
 
 ## Payload encoding
 
