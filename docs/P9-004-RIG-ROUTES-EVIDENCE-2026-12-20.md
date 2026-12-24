@@ -148,6 +148,33 @@ What the runs show, and what they do not:
 - The queue settings of the MACVLAN and the Bluetooth link were **not read**; they are the next
   candidate.
 
+### The same test with a second client machine (2026-12-23)
+
+The same four phases (default, routes, default, routes; receiver rates, 15 s each way, 20 pings
+before and after the load) with client C2, a second machine with its own adapter, in place of C.
+H is the same host and adapter. The radio was faster than on the earlier afternoon.
+
+| Run | C2→H | H→C2 | Ping before (avg) | Ping after the load (avg) |
+| --- | --- | --- | --- | --- |
+| default | 1.36 Mbit/s | 1.61 | 24 ms | 25 ms |
+| routes | 1.56 | 1.61 | 26 ms | 27 ms, worst 50 ms |
+| default | 1.42 | 1.53 | 22 ms | 29 ms |
+| routes | 1.49 | 1.63 | 28 ms | 27 ms |
+
+- **The difference seen with C did not appear.** Routes mode matched default mode within about
+  10% in both directions, and after the load no routes-mode run showed a backlog or lost pings (C
+  had 4 of 6 with a backlog or loss). The C→H shortfall in routes mode, and the ping backlog after
+  the load, are therefore not something routes mode does by itself on this host.
+- **Queue settings were read.** In both modes the Bluetooth device (`bnep0`) uses `fq_codel` with
+  a 10240-packet limit, the same in both modes; the MACVLANs, on both ends and in both
+  namespaces, use `noqueue`, so they add no queue of their own. The host MACVLAN's qdisc showed 0 dropped in
+  the first routes-mode run, the one I read in detail. The earlier candidate, a queue setting of the MACVLAN, is not
+  supported by this.
+- **What this does not show.** Why C's runs were slower in routes mode is still not explained: it
+  may have been C's adapter, its kernel or the radio conditions of that afternoon, and C is not
+  available on the rig now, so the earlier runs cannot be repeated. Two runs per mode with one
+  client adapter is not enough to say routes mode has no cost; a 10% difference would not show.
+
 ## A bridge removed under a live client — RIG-36
 
 Test: with a client joined in routes mode, H's own NetworkManager bridge profile was taken down,
@@ -316,8 +343,10 @@ three did not.
 
 ## Open
 
-- **Throughput and latency under load in routes mode (open):** the cause of the differences
-  below is not known.
+- **Throughput and latency under load in routes mode (open, narrowed):** the differences seen
+  with the first client did not appear with a second client machine (see above), so routes mode
+  is not slow by itself on this host; why the first client differed is not known, and that client
+  is not available to test.
 - **RIG-36:** a client does not reconnect after H's bridge is removed under it (above); fixed in
   software for a bridge the host rebuilds and, with part 5, for one NetworkManager puts back; the
   part-5 build recovered in two of five default-mode runs and, with the 15 s bound, in both runs
