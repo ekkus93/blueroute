@@ -309,6 +309,10 @@ three did not.
   adapters. A setup lesson: C2 and H must be paired while H's network is running, or C2's record
   of H has no network service and the join is refused with "pair the two computers again while the
   host has its network running".
+  The same client machine also recovered in routes mode (one run): the host released the session
+  3 s after the break (BlueZ's disconnect took about 2.5 s) and the client was bridged again
+  about 9 s after it, with 0% loss. The routes-mode switch on C2 was not read back from C2's
+  journal; the post-run ping, which goes through the client's routing namespace, passed.
 
 ## Open
 
